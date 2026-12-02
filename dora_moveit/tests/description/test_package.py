@@ -81,3 +81,19 @@ def test_bad_arm_file_reports_its_path(tmp_path):
 
 def test_fingerprint_matches_versions_table():
     assert load_versions()["package_manifest"].fingerprint == fingerprint(PACKAGE_MANIFEST_FIELDS)
+
+
+def test_newer_manifest_reported_before_unknown_key(tmp_path):
+    root = copy_ok(tmp_path)
+    edit_manifest(root, lambda d: d.update(manifest_version="1.1", provides_drivers=[]))
+    with pytest.raises(PackageError) as e:
+        load_package(root)
+    assert "1.1" in str(e.value) and "provides_drivers" not in str(e.value)
+
+
+def test_unmet_requires_reported_before_unknown_key(tmp_path):
+    root = copy_ok(tmp_path)
+    edit_manifest(root, lambda d: (d["requires"].update(arm_description=">=1.2,<2"), d.update(extra=1)))
+    with pytest.raises(PackageError) as e:
+        load_package(root)
+    assert ">=1.2,<2" in str(e.value) and "extra" not in str(e.value)

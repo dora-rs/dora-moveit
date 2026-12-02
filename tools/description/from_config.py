@@ -21,6 +21,8 @@ from dora_moveit.description.legacy import from_config_class
 HEADER = (
     "# Arm description (docs/ARM_DESCRIPTION.md), written by tools/description/from_config.py from {module}.\n"
     "# The config class and this file must stay equal (dora_moveit/tests/description/test_legacy.py).\n"
+    "# Simulation layout (ARM_QPOS_START, NUM_ACTUATORS, ...) is not in here: with ROBOT_DESCRIPTION the arm's joints\n"
+    "# start at qpos[0], one actuator per joint (docs/ARM_DESCRIPTION.md, Using a description).\n"
 )
 
 

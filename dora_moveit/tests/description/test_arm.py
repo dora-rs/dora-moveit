@@ -178,3 +178,78 @@ def test_joint_axis_bad_rejected(bad):
     data["chains"]["main"]["joints"][1]["axis"] = bad
     with pytest.raises(DescriptionError, match=r"joints\[1\]\.axis"):
         parse_arm_description(data)
+
+
+# Final review fixes: every accepted field takes effect, and a newer file gets the version error first.
+
+def test_prismatic_joint_rejected():
+    # The core models every joint as revolute: a prismatic joint would load and move wrongly.
+    data = fixture_data()
+    data["chains"]["main"]["joints"][0]["type"] = "prismatic"
+    with pytest.raises(DescriptionError, match=r"joints\[0\]\.type"):
+        parse_arm_description(data)
+
+
+def _second_chain(data):
+    right = copy.deepcopy(data["chains"]["main"])
+    right["mount"]["xyz"] = [0, -0.3, 0]
+    data["chains"]["right"] = right
+    return right
+
+
+@pytest.mark.parametrize("field,value", [("lower", -0.1), ("upper", 0.1), ("velocity", 1.0), ("effort", 5.0),
+                                         ("acceleration", 1.0)])
+def test_dual_chain_different_joint_limits_rejected(field, value):
+    # The core applies the first chain's limits to every chain.
+    data = fixture_data()
+    _second_chain(data)["joints"][0][field] = value
+    if field in ("lower", "upper"):
+        for pose in data["chains"]["right"]["named_poses"].values():
+            pose[0] = 0.0
+    with pytest.raises(DescriptionError, match=rf"chains\.right.*{field}"):
+        parse_arm_description(data)
+
+
+def test_dual_chain_different_tool_rejected():
+    data = fixture_data()
+    _second_chain(data)["tool"] = {"xyz": [0, 0, 0.2]}
+    with pytest.raises(DescriptionError, match=r"chains\.right\.tool"):
+        parse_arm_description(data)
+
+
+def test_single_chain_mount_must_be_identity():
+    data = fixture_data()
+    data["chains"]["main"]["mount"]["xyz"] = [1, 2, 3]
+    with pytest.raises(DescriptionError, match=r"chains\.main\.mount"):
+        parse_arm_description(data)
+
+
+def test_mount_parent_must_be_world():
+    data = fixture_data()
+    _second_chain(data)["mount"]["parent"] = "torso"
+    with pytest.raises(DescriptionError, match=r"chains\.right\.mount\.parent"):
+        parse_arm_description(data)
+
+
+def test_collision_link_names_follow_position():
+    # Entry i is placed on link i whatever it is called: a name that says otherwise is an error.
+    data = fixture_data()
+    data["chains"]["main"]["collision"][2]["link"] = "link3"
+    with pytest.raises(DescriptionError, match=r"collision\[2\]\.link"):
+        parse_arm_description(data)
+
+
+def test_newer_version_reported_before_unknown_top_level_key():
+    data = fixture_data()
+    data["version"] = "1.1"
+    data["margin_v2"] = 0.1
+    with pytest.raises(VersionError, match="1.1"):
+        parse_arm_description(data)
+
+
+def test_newer_major_reported_before_renamed_key():
+    data = fixture_data()
+    data["version"] = "2.0"
+    data["margin"] = data.pop("collision_margin")
+    with pytest.raises(VersionError, match="2.0"):
+        parse_arm_description(data)

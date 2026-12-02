@@ -12,7 +12,7 @@
 types:
   - name: joint_positions/v1
     encoding: float32[]
-    unit: rad (prismatic joints m)
+    unit: rad
     producers: [hardware node, simulator]
     consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
                 workflow.motion_commander]

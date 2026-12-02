@@ -47,10 +47,11 @@ Unknown keys are errors, with the key named.
 
 ### What dora-moveit checks, in this order
 
-1. The manifest exists and has only known keys.
-2. `manifest_version` is one dora-moveit reads.
-3. Every `requires` entry is an interface dora-moveit has, at a version inside the range. Every unmet entry is
+1. The manifest exists and `manifest_version` is one dora-moveit reads.
+2. Every `requires` entry is an interface dora-moveit has, at a version inside the range. Every unmet entry is
    reported as "the package needs X range, this dora-moveit has X version".
+3. The manifest has only known keys. (After the version checks: a manifest for a newer dora-moveit may carry keys
+   this one does not know, and gets the version message instead.)
 4. Only then are the package's other files looked at: each `provides.arms` path must be inside the package and
    exist. An arm description is parsed when it is used (`Package.arm(name)`), and its own `version` is checked
    again against `arm_description`.

@@ -14,7 +14,8 @@ import yaml
 from dora_moveit.description.versions import VersionError, format_version, load_versions, parse_version
 
 FORMAT = "arm_description"
-JOINT_TYPES = ("revolute", "prismatic")
+JOINT_TYPES = ("revolute",)  # the core models every joint as revolute
+MOUNT_PARENTS = ("world",)
 SHAPES = ("sphere",)
 
 # Field paths of the format; its fingerprint is in contracts/versions.yaml.
@@ -199,6 +200,9 @@ def _chain(r: _Reader, name: str, raw: Any) -> Chain:
     for i, c in enumerate(m["collision"]):
         cp = f"{path}.collision[{i}]"
         cm = r.mapping(c, cp, ("link", "shape", "size"))
+        expected_link = "base" if i == 0 else f"link{i}"
+        if cm["link"] != expected_link:
+            r.fail(f"{cp}.link", f"entry {i} is placed on {expected_link}, got {cm['link']!r}")
         if cm["shape"] not in SHAPES:
             r.fail(f"{cp}.shape", f"must be one of {SHAPES}, got {cm['shape']!r}")
         size = r.vector(cm["size"], f"{cp}.size", 1)
@@ -225,9 +229,13 @@ def _chain(r: _Reader, name: str, raw: Any) -> Chain:
         poses[pose_name] = q
     poses.setdefault("safe", poses["home"])
 
+    parent = r.text(mount["parent"], f"{path}.mount.parent")
+    if parent not in MOUNT_PARENTS:
+        r.fail(f"{path}.mount.parent", f"must be one of {MOUNT_PARENTS}, got {parent!r}")
+
     return Chain(
         name=name,
-        mount_parent=r.text(mount["parent"], f"{path}.mount.parent"),
+        mount_parent=parent,
         mount_xyz=r.vector(mount["xyz"], f"{path}.mount.xyz", 3),
         mount_rpy=r.vector(mount["rpy"], f"{path}.mount.rpy", 3),
         joints=joints,
@@ -237,8 +245,30 @@ def _chain(r: _Reader, name: str, raw: Any) -> Chain:
     )
 
 
+def _check_chains_agree(r: _Reader, chains: Tuple[Chain, ...]) -> None:
+    """The core applies the first chain's joint limits and tool to every chain: the others must match them."""
+    counts = {c.name: len(c.joints) for c in chains}
+    if len(set(counts.values())) > 1:
+        r.fail("chains", f"every chain must have the same number of joints, got {counts}")
+    first = chains[0]
+    for chain in chains[1:]:
+        for i, (a, b) in enumerate(zip(first.joints, chain.joints)):
+            for f in ("lower", "upper", "velocity", "effort", "acceleration"):
+                if getattr(a, f) != getattr(b, f):
+                    r.fail(f"chains.{chain.name}.joints[{i}].{f}",
+                           f"{getattr(b, f)} differs from chain {first.name}'s {getattr(a, f)}; "
+                           f"every chain must have the same joint limits")
+        if chain.tool_xyz != first.tool_xyz:
+            r.fail(f"chains.{chain.name}.tool", f"differs from chain {first.name}'s; every chain must have the same tool")
+
+
 def parse_arm_description(data: Any, source: str = "<dict>") -> ArmDescription:
     r = _Reader(source)
+    if not isinstance(data, dict):
+        r.fail("", "expected a mapping")
+    # A newer file gets the version error, not an error about a key this core does not know yet.
+    if "version" in data:
+        _check_version(r, data["version"])
     m = r.mapping(data, "", ("format", "version", "name", "collision_margin", "chains"))
     if m["format"] != FORMAT:
         r.fail("format", f"expected {FORMAT!r}, got {m['format']!r}")
@@ -246,9 +276,9 @@ def parse_arm_description(data: Any, source: str = "<dict>") -> ArmDescription:
     if not isinstance(m["chains"], dict) or not m["chains"]:
         r.fail("chains", "expected a non-empty mapping of chain name to chain")
     chains = tuple(_chain(r, str(name), raw) for name, raw in m["chains"].items())
-    counts = {c.name: len(c.joints) for c in chains}
-    if len(set(counts.values())) > 1:
-        r.fail("chains", f"every chain must have the same number of joints, got {counts}")
+    _check_chains_agree(r, chains)
+    if len(chains) == 1 and (chains[0].mount_xyz != (0.0, 0.0, 0.0) or chains[0].mount_rpy != (0.0, 0.0, 0.0)):
+        r.fail(f"chains.{chains[0].name}.mount", "a single chain is at the world origin: xyz and rpy must be zero")
     return ArmDescription(
         version=version,
         name=r.text(m["name"], "name"),

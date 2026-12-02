@@ -75,15 +75,12 @@ def load_package(path: Path, versions: Optional[Dict[str, InterfaceVersion]] = N
         raise PackageError(f"{source}: not valid YAML: {exc}") from None
     if not isinstance(data, dict):
         _fail(source, "expected a mapping")
-    for key in data:
-        if key not in _TOP_REQUIRED and key not in _TOP_OPTIONAL:
-            _fail(source, f"{key}: unknown key")
-    for key in _TOP_REQUIRED:
-        if key not in data:
-            _fail(source, f"{key}: missing")
 
+    # Versions first: a manifest for a newer dora-moveit gets the version error, not an unknown-key error.
     versions = versions if versions is not None else load_versions()
     core = versions["package_manifest"].version
+    if "manifest_version" not in data:
+        _fail(source, "manifest_version: missing")
     try:
         have = parse_version(data["manifest_version"])
     except VersionError as exc:
@@ -91,12 +88,21 @@ def load_package(path: Path, versions: Optional[Dict[str, InterfaceVersion]] = N
     if have[0] != core[0] or have[1] > core[1]:
         _fail(source, f"manifest {format_version(have)}, this dora-moveit reads manifest {format_version(core)}")
 
+    if "requires" not in data:
+        _fail(source, "requires: missing")
     requires = data["requires"]
     if not isinstance(requires, dict) or not all(isinstance(v, str) for v in requires.values()):
         _fail(source, "requires: expected a mapping of interface name to version range")
     errors = check_requires(requires, versions)
     if errors:
         _fail(source, "; ".join(errors))
+
+    for key in data:
+        if key not in _TOP_REQUIRED and key not in _TOP_OPTIONAL:
+            _fail(source, f"{key}: unknown key")
+    for key in _TOP_REQUIRED:
+        if key not in data:
+            _fail(source, f"{key}: missing")
 
     # From here on the package's own files may be read.
     name = data["package"]

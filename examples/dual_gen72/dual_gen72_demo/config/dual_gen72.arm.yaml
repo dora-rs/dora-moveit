@@ -1,5 +1,7 @@
 # Arm description (docs/ARM_DESCRIPTION.md), written by tools/description/from_config.py from dual_gen72_demo.config.dual_gen72.
 # The config class and this file must stay equal (dora_moveit/tests/description/test_legacy.py).
+# Simulation layout (ARM_QPOS_START, NUM_ACTUATORS, ...) is not in here: with ROBOT_DESCRIPTION the arm's joints
+# start at qpos[0], one actuator per joint (docs/ARM_DESCRIPTION.md, Using a description).
 format: arm_description
 version: '1.0'
 name: dual_gen72
