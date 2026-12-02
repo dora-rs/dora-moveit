@@ -217,7 +217,7 @@ class MoveGroup:
         is_executing = status.get("is_executing", True)
 
         if exec_count >= self._expected_exec_count and not is_executing:
-            self._exec_success = True
+            self._exec_success = status.get("success", True)
             self._exec_done = True
 
     def _handle_ik_solution(self, event):

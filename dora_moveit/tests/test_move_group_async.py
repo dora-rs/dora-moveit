@@ -1,5 +1,7 @@
 """Non-blocking motion: begin_motion_async fires plan (and async IK) without
 re-entering node.next(); completion is observed via the plan/exec flags."""
+import json
+
 import numpy as np
 
 from dora_moveit.workflow.move_group import MoveGroup
@@ -94,3 +96,14 @@ def test_begin_motion_async_pose_ik_failure_marks_plan_failed():
     assert "reach" in mg._plan_message
     # No plan_request was ever sent.
     assert "plan_request" not in mg._node.sent_ids()
+
+
+def test_terminal_execution_status_preserves_failure():
+    mg = _mg()
+    mg.begin_motion_async([0.0, -1.0, 0.0, -1.0, 0.0, 0.0])
+    status = {"execution_count": 1, "is_executing": False, "success": False}
+    value = _FakeArrow(np.frombuffer(json.dumps(status).encode("utf-8"), dtype=np.uint8))
+    mg.handle_event({"type": "INPUT", "id": "execution_status", "value": value})
+
+    assert mg._exec_done is True
+    assert mg._exec_success is False

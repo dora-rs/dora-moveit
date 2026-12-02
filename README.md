@@ -34,6 +34,7 @@ dora start dataflows/ur5e_example_mujoco.yml
 |---------|-------|-------------|
 | [move_group_demo](examples/move_group_demo/) | UR5e 6-DOF + Robotiq 2F-85 | Pick-and-place demo with MoveGroup API — named poses, joint goals, Cartesian paths, collision objects |
 | [hunter_with_arm](examples/hunter_with_arm/) | Hunter SE + GEN72 | Mobile robot with arm for multi-view inspection |
+| [lebai_lm3](examples/lebai_lm3/) | Lebai LM3 | Multi-view inspection in MuJoCo, L-Master, or on the physical arm |
 
 See the [examples README](examples/README.md) for details and a guide to creating your own.
 

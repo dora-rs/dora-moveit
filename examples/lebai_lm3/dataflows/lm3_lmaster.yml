@@ -1,0 +1,51 @@
+nodes:
+  - id: lm3
+    path: ../lebai_demo/nodes/sdk_driver.py
+    inputs:
+      tick: dora/timer/millis/150
+      trajectory: planner/trajectory
+    outputs: [joint_positions, execution_status]
+    env:
+      LEBAI_SIMULATION: "true"
+
+  - id: planning_scene
+    path: ../lebai_demo/nodes/planning_scene.py
+    inputs:
+      robot_state: lm3/joint_positions
+      scene_command: capture/scene_command
+      tick: dora/timer/millis/1000
+    outputs: [scene_update, command_result]
+    env:
+      ROBOT_CONFIG_MODULE: lebai_demo.config.lm3
+
+  - id: planner
+    path: ../lebai_demo/nodes/planner.py
+    inputs:
+      plan_request: capture/plan_request
+      scene_update: planning_scene/scene_update
+    outputs: [trajectory, plan_status]
+    env:
+      ROBOT_CONFIG_MODULE: lebai_demo.config.lm3
+
+  - id: ik_solver
+    path: ../lebai_demo/nodes/ik_solver.py
+    inputs:
+      joint_state: lm3/joint_positions
+      ik_request: capture/ik_request
+    outputs: [ik_solution, ik_status]
+    env:
+      ROBOT_CONFIG_MODULE: lebai_demo.config.lm3
+
+  - id: capture
+    path: ../lebai_demo/nodes/capture_demo.py
+    inputs:
+      joint_positions: lm3/joint_positions
+      plan_status: planner/plan_status
+      trajectory: planner/trajectory
+      execution_status: lm3/execution_status
+      ik_solution: ik_solver/ik_solution
+      ik_status: ik_solver/ik_status
+      command_result: planning_scene/command_result
+    outputs: [plan_request, ik_request, scene_command]
+    env:
+      ROBOT_CONFIG_MODULE: lebai_demo.config.lm3

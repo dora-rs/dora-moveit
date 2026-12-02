@@ -8,6 +8,7 @@ Example applications built with the [dora-moveit](../dora_moveit/) library.
 |---------|-------|-------------|
 | [move_group_demo](move_group_demo/) | GEN72 7-DOF | ROS MoveIt-style API demo (named poses, joint goals, Cartesian paths, collision objects) |
 | [hunter_with_arm](hunter_with_arm/) | Hunter SE + GEN72 7-DOF | Mobile robot with arm for multi-view inspection |
+| [lebai_lm3](lebai_lm3/) | Lebai LM3 | Multi-view inspection in MuJoCo, L-Master, or on the physical arm |
 
 ## Creating a New Example
 
