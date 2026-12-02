@@ -31,7 +31,7 @@ For the physical arm, set `LEBAI_IP` to its controller address before launching 
 LEBAI_IP=192.168.1.100 dora run examples/lebai_lm3/dataflows/lm3_real.yml
 ```
 
-Both SDK flows accept `LEBAI_ACCELERATION` (default `0.6` rad/s²) and `LEBAI_VELOCITY` (default `0.3` rad/s). The SDK extra uses the Lebai 0.2 API, whose connection accepts a flag selecting simulation or hardware.
+Both SDK flows accept `LEBAI_ACCELERATION` (default `0.6` rad/s²) and `LEBAI_VELOCITY` (default `0.3` rad/s). The SDK extra uses the Lebai 0.2 API, whose connection accepts a flag selecting simulation or hardware. The SDK node stops the controller when inspection ends. Press Ctrl+C to stop the overall dataflow or interrupt a run.
 
 ## Camera capture
 

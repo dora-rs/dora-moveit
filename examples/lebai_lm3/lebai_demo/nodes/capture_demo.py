@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
+from dora import Node
 
 from dora_moveit.workflow.move_group import MoveGroup
 
@@ -18,7 +20,8 @@ VIEWS = {
 
 
 def main():
-    group = MoveGroup("lm3")
+    node = Node()
+    group = MoveGroup("lm3", node=node)
     camera = None
     try:
         camera_index = os.getenv("CAPTURE_CAMERA_INDEX")
@@ -35,31 +38,46 @@ def main():
             pose = np.array(view, dtype=float)
             pose[3:] = np.deg2rad(pose[3:])
             joints = group.compute_ik(pose, timeout=20.0)
+            if group.is_stopped:
+                return
             if joints is None:
                 # Retry nearby positions if the original viewpoint is unreachable.
                 for offset in ((0, 0, -0.03), (0.03, 0, 0), (-0.03, 0, 0), (0, 0.03, 0)):
                     nearby = pose.copy()
                     nearby[:3] += offset
                     joints = group.compute_ik(nearby, timeout=20.0)
+                    if group.is_stopped:
+                        return
                     if joints is not None:
                         break
                 else:
                     raise RuntimeError(f"No reachable inspection pose for {name}")
-            if not group.go(joints, timeout=120.0):
+            moved = group.go(joints, timeout=120.0)
+            if group.is_stopped:
+                return
+            if not moved:
                 raise RuntimeError(f"Could not complete motion to {name}")
             print(f"[LM3] Reached {name}", flush=True)
 
             if camera is not None:
-                captured, frame = camera.read()
                 path = capture_dir / f"{name}_{datetime.now():%Y%m%d_%H%M%S_%f}.png"
-                if not captured or not cv2.imwrite(str(path), frame):
-                    raise RuntimeError(f"Failed to save capture for {name} to {path}")
-                print(f"[LM3] Saved {path}", flush=True)
+                try:
+                    captured, frame = camera.read()
+                    if captured and cv2.imwrite(str(path), frame):
+                        print(f"[LM3] Saved {path}", flush=True)
+                    else:
+                        print(f"[LM3] Could not save capture for {name} to {path}", flush=True)
+                except cv2.error as exc:
+                    print(f"[LM3] Camera error at {name}: {exc}", flush=True)
 
         group.set_named_target("home")
-        if not group.go(timeout=120.0):
+        moved = group.go(timeout=120.0)
+        if group.is_stopped:
+            return
+        if not moved:
             raise RuntimeError("Could not return the LM3 to its home position")
         print("[LM3] Inspection complete. Returned home.", flush=True)
+        node.send_output("done", pa.array([True], type=pa.bool_()))
     finally:
         if camera is not None:
             camera.release()

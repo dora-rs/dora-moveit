@@ -38,5 +38,6 @@ def test_handle_event_updates_joint_state():
 
 def test_handle_event_ignores_non_input_and_sets_stopped_on_stop():
     mg = MoveGroup("ur5e", node=FakeNode([0.0] * 16))
+    assert mg.is_stopped is False
     mg.handle_event({"type": "STOP"})  # must not raise
-    assert mg._stopped is True
+    assert mg.is_stopped is True

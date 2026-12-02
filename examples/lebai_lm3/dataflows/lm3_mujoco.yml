@@ -54,6 +54,6 @@ nodes:
       ik_solution: ik_solver/ik_solution
       ik_status: ik_solver/ik_status
       command_result: planning_scene/command_result
-    outputs: [plan_request, ik_request, scene_command]
+    outputs: [plan_request, ik_request, scene_command, done]
     env:
       ROBOT_CONFIG_MODULE: lebai_demo.config.lm3

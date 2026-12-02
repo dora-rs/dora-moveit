@@ -30,24 +30,29 @@ def test_mujoco_model_matches_planning_kinematics():
 
 
 class RecordingNode:
-    def __init__(self, trajectory):
+    def __init__(self, trajectory, stop_event=None):
         self.trajectory = pa.array(trajectory, type=pa.float32())
         self.outputs = []
+        self.stop_event = stop_event or {"type": "STOP"}
 
     def __iter__(self):
         yield {"type": "INPUT", "id": "trajectory", "value": self.trajectory}
-        yield {"type": "STOP"}
+        for _ in range(4):
+            yield {"type": "INPUT", "id": "tick"}
+        yield self.stop_event
 
     def send_output(self, name, value):
         self.outputs.append((name, value))
 
 
 class FakeArm:
-    def __init__(self, reject=False):
+    def __init__(self, reject=False, hold=False):
         self.reject = reject
+        self.hold = hold
         self.position = [0.0] * 6
         self.moves = []
-        self.waited_for = []
+        self.completed = []
+        self.stopped = False
 
     def get_kin_data(self):
         return {"actual_joint_pose": self.position}
@@ -59,8 +64,14 @@ class FakeArm:
         self.position = position
         return len(self.moves)
 
-    def wait_move(self, move_id):
-        self.waited_for.append(move_id)
+    def get_motion_state(self, move_id):
+        if self.hold:
+            return "RUNNING"
+        self.completed.append(move_id)
+        return "FINISHED"
+
+    def stop_move(self):
+        self.stopped = True
 
 
 @pytest.mark.parametrize(
@@ -86,5 +97,34 @@ def test_sdk_driver_reports_one_terminal_result(trajectory, reject, success, mov
     assert results[0]["success"] is success
     assert len(arm.moves) == moves
     if success:
-        assert arm.waited_for == [1, 2]
-        assert node.outputs[-2][1].to_pylist() == [0.25] * 6
+        assert arm.completed == [1, 2]
+        assert [value.to_pylist() for name, value in node.outputs
+                if name == "joint_positions"][-1] == [0.25] * 6
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "STOP"},
+    {"type": "INPUT", "id": "capture_done"},
+    {"type": "INPUT_CLOSED", "id": "capture_done"},
+])
+def test_sdk_driver_cancels_active_motion_on_shutdown(event):
+    from lebai_demo.nodes.sdk_driver import run
+
+    node = RecordingNode([0.0] * 6 + [0.25] * 6, stop_event=event)
+    arm = FakeArm(hold=True)
+    run(node, arm, acceleration=0.6, velocity=0.3)
+
+    assert arm.stopped
+    assert arm.moves == [[0.0] * 6]
+    assert all(name != "execution_status" for name, _ in node.outputs)
+
+
+def test_sdk_driver_accepts_float32_waypoints_at_joint_limits():
+    from lebai_demo.nodes.sdk_driver import run
+
+    goal = [-6.28, 6.28, 0.0, 0.0, 0.0, 0.0]
+    node = RecordingNode(goal)
+    arm = FakeArm()
+    run(node, arm, acceleration=0.6, velocity=0.3)
+
+    assert arm.moves == [goal]

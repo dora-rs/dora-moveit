@@ -121,6 +121,11 @@ class MoveGroup:
         self.handle_event(event)
         return event
 
+    @property
+    def is_stopped(self) -> bool:
+        """Whether Dora requested a stop or this group was shut down."""
+        return self._stopped
+
     def handle_event(self, event):
         """Dispatch one already-pulled dora event to the right handler.
 
@@ -369,7 +374,8 @@ class MoveGroup:
         deadline = time.time() + timeout
         plan_timeout = self._planning_time + 5.0
         if not self._poll_until(lambda: self._plan_done, timeout=plan_timeout):
-            print("[MoveGroup] Planning timed out")
+            if not self._stopped:
+                print("[MoveGroup] Planning timed out")
             return False
 
         if not self._plan_success:
@@ -379,7 +385,8 @@ class MoveGroup:
         # Wait for execution (use remaining time from overall timeout)
         exec_timeout = max(deadline - time.time(), 10.0)
         if not self._poll_until(lambda: self._exec_done, timeout=exec_timeout):
-            print("[MoveGroup] Execution timed out")
+            if not self._stopped:
+                print("[MoveGroup] Execution timed out")
             return False
 
         return self._exec_success
@@ -470,7 +477,8 @@ class MoveGroup:
         self._node.send_output("ik_request", pa.array(data, type=pa.float32()))
 
         if not self._poll_until(lambda: self._ik_done, timeout=timeout):
-            print("[MoveGroup] IK timed out")
+            if not self._stopped:
+                print("[MoveGroup] IK timed out")
             return None
 
         if self._ik_success and self._ik_solution is not None:
