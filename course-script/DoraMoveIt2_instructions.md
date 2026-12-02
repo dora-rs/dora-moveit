@@ -43,8 +43,8 @@ pip install dora-rs  # 安装dora数据流框架
 **第二步：克隆代码库并安装**
 
 ```bash
-git clone https://github.com/dora-rs/dora-moveit2.git
-cd dora-moveit2
+git clone https://github.com/dora-rs/dora-moveit.git
+cd dora-moveit
 
 # 安装核心库
 pip install -e dora_moveit/
