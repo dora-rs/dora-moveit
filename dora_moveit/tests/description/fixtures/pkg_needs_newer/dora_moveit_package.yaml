@@ -1,0 +1,9 @@
+# Test package: needs a newer arm description than this core reads; its arm file is deliberately malformed, so a
+# loader that reads files before checking versions reports the wrong error.
+manifest_version: "1.0"
+package: needs-newer-arm
+requires:
+  arm_description: ">=1.2,<2"
+verified: []
+provides:
+  arms: {ref_arm: arms/ref_arm.arm.yaml}

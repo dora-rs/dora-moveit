@@ -1,0 +1,119 @@
+# Port types 1.0: every port the core operators (dora_moveit/dora_moveit) send or receive, as they are at
+# the start of the hardware-decoupling work. Registered, not redesigned: the arm controller contract (A2)
+# adds stop / estop and measured arrival. A test scans the core's send_output("...") and input ids and fails
+# when a port is missing here or registered but unused.
+#
+# name       <port>/v1
+# encoding   the Arrow array: float32[] (numbers), uint8[] json (UTF-8 JSON bytes), null (a dora timer)
+# metadata   dora metadata keys the producer sets
+# unit       of the numbers (rad, m); json fields carry their own
+# producers  core operators (module) or "hardware node" / "simulator" / "app" / "dora timer"
+# consumers  as producers
+types:
+  - name: joint_positions/v1
+    encoding: float32[]
+    unit: rad (prismatic joints m)
+    producers: [hardware node, simulator]
+    consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
+                workflow.motion_commander]
+    note: today the simulator's full qpos; the core slices the arm joints with the sim layout fields
+  - name: joint_state/v1
+    encoding: float32[]
+    unit: rad
+    producers: [hardware node, simulator]
+    consumers: [ik_solver.ik_op]
+    note: the IK seed; same values as joint_positions
+  - name: robot_state/v1
+    encoding: float32[]
+    unit: rad
+    producers: [hardware node, simulator]
+    consumers: [motion_planner.planning_scene_op]
+    note: same values as joint_positions
+  - name: joint_commands/v1
+    encoding: float32[]
+    unit: rad
+    producers: [trajectory_execution.trajectory_executor]
+    consumers: [hardware node, simulator]
+    note: one setpoint per tick, padded to the simulator's actuator count; the first tick sends SAFE_CONFIG
+  - name: trajectory/v1
+    encoding: float32[]
+    metadata: [num_waypoints, num_joints]
+    unit: rad
+    producers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op]
+    consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group]
+    note: waypoints row-major, no timing
+  - name: cartesian_trajectory/v1
+    encoding: float32[]
+    metadata: [num_waypoints, num_joints]
+    unit: rad
+    producers: [workflow.move_group]
+    consumers: [trajectory_execution.trajectory_executor]
+    note: joint waypoints of a Cartesian path, same layout as trajectory
+  - name: plan_request/v1
+    encoding: uint8[] json
+    producers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+    consumers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op]
+    note: "{start, goal, planner, max_time} (joint values in rad, max_time in s)"
+  - name: plan_status/v1
+    encoding: uint8[] json
+    metadata: [success]
+    producers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op]
+    consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+  - name: ik_request/v1
+    encoding: float32[] or uint8[] json
+    unit: m, rad
+    producers: [workflow.move_group]
+    consumers: [ik_solver.ik_op]
+    note: "single arm: float32 [x,y,z,r,p,y] or [x,y,z,qw,qx,qy,qz]; dual arm: JSON per chain"
+  - name: ik_solution/v1
+    encoding: float32[]
+    metadata: [encoding, success, dual]
+    unit: rad
+    producers: [ik_solver.ik_op]
+    consumers: [workflow.move_group]
+  - name: ik_status/v1
+    encoding: uint8[] json
+    producers: [ik_solver.ik_op]
+    consumers: [workflow.move_group, workflow.motion_commander]
+  - name: scene_command/v1
+    encoding: uint8[] json
+    producers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+    consumers: [motion_planner.planning_scene_op]
+  - name: scene_update/v1
+    encoding: uint8[] json
+    metadata: [version]
+    producers: [motion_planner.planning_scene_op]
+    consumers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op,
+                collision_detection.collision_check_op]
+  - name: command_result/v1
+    encoding: uint8[] json
+    producers: [motion_planner.planning_scene_op]
+    consumers: [workflow.move_group, workflow.dual_move_group]
+  - name: execution_status/v1
+    encoding: uint8[] json
+    producers: [trajectory_execution.trajectory_executor]
+    consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+  - name: check_request/v1
+    encoding: float32[]
+    unit: rad
+    producers: [app]
+    consumers: [collision_detection.collision_check_op]
+  - name: collision_result/v1
+    encoding: uint8[] json
+    metadata: [in_collision]
+    producers: [collision_detection.collision_check_op]
+    consumers: [app]
+  - name: scene_info/v1
+    encoding: uint8[] json
+    producers: [collision_detection.collision_check_op]
+    consumers: [app]
+  - name: pointcloud/v1
+    encoding: float32[]
+    unit: m
+    producers: [hardware node, simulator]
+    consumers: [collision_detection.collision_check_op]
+    note: N x 3 points, row-major
+  - name: tick/v1
+    encoding: "null"
+    producers: [dora timer]
+    consumers: [trajectory_execution.trajectory_executor, motion_planner.planning_scene_op, workflow.motion_commander]
