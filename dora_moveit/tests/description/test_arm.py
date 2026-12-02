@@ -26,7 +26,7 @@ def test_load_reference_arm():
     assert d.version == (1, 0) and d.name == "ref_arm"
     c = d.chains[0]
     assert c.name == "main" and [j.name for j in c.joints] == ["joint1", "joint2", "joint3"]
-    assert len(c.collision) == len(c.joints) + 1
+    assert 1 <= len(c.collision) <= len(c.joints) + 1
     assert c.named_poses["safe"] == c.named_poses["home"]
     assert c.tool_xyz == (0.0, 0.0, 0.1)
     assert c.joints[1].effort is None and c.joints[0].acceleration == 5.0
@@ -75,11 +75,25 @@ def test_missing_home_rejected():
         parse_arm_description(data)
 
 
-def test_collision_count_mismatch_rejected():
+def test_collision_more_than_links_rejected():
     data = fixture_data()
-    data["chains"]["main"]["collision"].pop()
+    data["chains"]["main"]["collision"].append({"link": "link4", "shape": "sphere", "size": [0.02]})
     with pytest.raises(DescriptionError, match="collision"):
         parse_arm_description(data)
+
+
+def test_collision_empty_rejected():
+    data = fixture_data()
+    data["chains"]["main"]["collision"] = []
+    with pytest.raises(DescriptionError, match="collision"):
+        parse_arm_description(data)
+
+
+def test_collision_fewer_than_links_accepted():
+    # The core puts entry i on link i (base = link 0); links past the list have no geometry (SO-101, LeKiwi, Nano).
+    data = fixture_data()
+    data["chains"]["main"]["collision"].pop()
+    assert len(parse_arm_description(data).chains[0].collision) == 3
 
 
 def test_bad_joint_type_rejected():
@@ -149,3 +163,18 @@ def test_error_names_the_file(tmp_path):
 
 def test_fingerprint_matches_versions_table():
     assert load_versions()["arm_description"].fingerprint == fingerprint(ARM_DESCRIPTION_FIELDS)
+
+
+def test_joint_axis_optional_and_kept():
+    data = fixture_data()
+    data["chains"]["main"]["joints"][1]["axis"] = [0, 1, 0]
+    c = parse_arm_description(data).chains[0]
+    assert c.joints[0].axis is None and c.joints[1].axis == (0.0, 1.0, 0.0)
+
+
+@pytest.mark.parametrize("bad", [[0, 0, 0], [0, 1], "z"])
+def test_joint_axis_bad_rejected(bad):
+    data = fixture_data()
+    data["chains"]["main"]["joints"][1]["axis"] = bad
+    with pytest.raises(DescriptionError, match=r"joints\[1\]\.axis"):
+        parse_arm_description(data)

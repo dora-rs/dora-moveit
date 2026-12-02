@@ -22,7 +22,7 @@ chains:
     joints:                        # in joint order
       - {name: joint1, type: revolute, lower: -3.0, upper: 3.0, velocity: 3.14,
          effort: 20.0, acceleration: 5.0, origin: {xyz: [0, 0, 0.2], rpy: [0, 0, 0]}}
-    collision:                     # one entry per link: base, then the link after each joint
+    collision:                     # in link order: base, then the link after each joint (1 to joints + 1 entries)
       - {link: base, shape: sphere, size: [0.05]}
       - {link: link1, shape: sphere, size: [0.04]}
     tool: {xyz: [0, 0, 0.1]}       # optional: tool point in the last link's frame
@@ -40,15 +40,15 @@ chains:
 | `collision_margin` | yes | Safety margin around collision geometry, m |
 | `chains` | yes | Mapping of chain name to chain. Every chain must have the same number of joints (the planner assumes it) |
 | `chains.<c>.mount` | yes | `parent` frame name, `xyz`, `rpy` of the chain base |
-| `chains.<c>.joints[]` | yes | `name` (unique), `type` (`revolute` or `prismatic`), `lower` ≤ `upper`, `velocity` > 0; optional `effort` > 0, `acceleration` > 0; `origin` `{xyz, rpy}`: the joint frame relative to the previous link |
-| `chains.<c>.collision[]` | yes | Exactly joints + 1 entries: `link`, `shape` (`sphere` in 1.0), `size` (`[radius]`, > 0) |
+| `chains.<c>.joints[]` | yes | `name` (unique), `type` (`revolute` or `prismatic`), `lower` ≤ `upper`, `velocity` > 0; optional `effort` > 0, `acceleration` > 0, `axis` (3 numbers, not all zero; the joint's axis in its own frame, local Z when absent); `origin` `{xyz, rpy}`: the joint frame relative to the previous link |
+| `chains.<c>.collision[]` | yes | 1 to joints + 1 entries, in link order: entry 0 is on the base, entry i on the link after joint i. Links past the list have **no** collision geometry. Each entry: `link`, `shape` (`sphere` in 1.0), `size` (`[radius]`, > 0) |
 | `chains.<c>.tool` | no | `xyz` of the tool point in the last link's frame |
 | `chains.<c>.named_poses` | yes | Pose name to joint values. `home` required; every value within its joint's limits; `safe` defaults to `home` |
 
 ## Checks
 
 The loader rejects, naming the file and the key's path: unknown keys, missing keys, wrong types, `lower` above
-`upper`, duplicate joint names, a collision list that is not joints + 1 long, a named pose of the wrong length
+`upper`, duplicate joint names, an empty collision list or one longer than joints + 1, a named pose of the wrong length
 or outside the limits, chains with different joint counts, and a `version` this core cannot read.
 
 ## What is not in a description

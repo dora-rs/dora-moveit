@@ -1,0 +1,189 @@
+# Arm description (docs/ARM_DESCRIPTION.md), written by tools/description/from_config.py from move_group_demo.config.gen72.
+# The config class and this file must stay equal (dora_moveit/tests/description/test_legacy.py).
+format: arm_description
+version: '1.0'
+name: gen72
+collision_margin: 0.015
+chains:
+  main:
+    mount:
+      parent: world
+      xyz:
+      - 0.0
+      - 0.0
+      - 0.0
+      rpy:
+      - 0.0
+      - 0.0
+      - 0.0
+    joints:
+    - name: joint1
+      type: revolute
+      lower: -3.0014
+      upper: 3.0014
+      velocity: 3.141
+      effort: 25.0
+      acceleration: 5.0
+      origin:
+        xyz:
+        - 0.0
+        - 0.0
+        - 0.218
+        rpy:
+        - 0.0
+        - 0.0
+        - 0.0
+    - name: joint2
+      type: revolute
+      lower: -1.8323
+      upper: 1.8323
+      velocity: 3.141
+      effort: 25.0
+      acceleration: 5.0
+      origin:
+        xyz:
+        - 0.0
+        - 0.0
+        - 0.0
+        rpy:
+        - -1.5708
+        - 0.0
+        - 0.0
+    - name: joint3
+      type: revolute
+      lower: -3.0014
+      upper: 3.0014
+      velocity: 3.141
+      effort: 25.0
+      acceleration: 5.0
+      origin:
+        xyz:
+        - 0.0
+        - -0.28
+        - 0.0
+        rpy:
+        - 1.5708
+        - 0.0
+        - 0.0
+    - name: joint4
+      type: revolute
+      lower: -2.8792
+      upper: 0.9597
+      velocity: 3.141
+      effort: 25.0
+      acceleration: 5.0
+      origin:
+        xyz:
+        - 0.04
+        - 0.0
+        - 0.0
+        rpy:
+        - 1.5708
+        - 0.0
+        - 0.0
+    - name: joint5
+      type: revolute
+      lower: -3.0014
+      upper: 3.0014
+      velocity: 3.926
+      effort: 5.0
+      acceleration: 8.0
+      origin:
+        xyz:
+        - -0.019
+        - 0.2525
+        - 0.0
+        rpy:
+        - -1.5708
+        - 0.0
+        - 0.0
+    - name: joint6
+      type: revolute
+      lower: -1.707
+      upper: 1.783
+      velocity: 3.926
+      effort: 5.0
+      acceleration: 8.0
+      origin:
+        xyz:
+        - 0.0
+        - 0.0
+        - 0.0
+        rpy:
+        - 1.5708
+        - 0.0
+        - 0.0
+    - name: joint7
+      type: revolute
+      lower: -3.0014
+      upper: 3.0014
+      velocity: 3.926
+      effort: 5.0
+      acceleration: 8.0
+      origin:
+        xyz:
+        - 0.0905
+        - 0.067
+        - 0.0
+        rpy:
+        - 1.5708
+        - 0.0
+        - 1.5708
+    collision:
+    - link: base
+      shape: sphere
+      size:
+      - 0.055
+    - link: link1
+      shape: sphere
+      size:
+      - 0.045
+    - link: link2
+      shape: sphere
+      size:
+      - 0.045
+    - link: link3
+      shape: sphere
+      size:
+      - 0.045
+    - link: link4
+      shape: sphere
+      size:
+      - 0.04
+    - link: link5
+      shape: sphere
+      size:
+      - 0.035
+    - link: link6
+      shape: sphere
+      size:
+      - 0.03
+    - link: link7
+      shape: sphere
+      size:
+      - 0.025
+    named_poses:
+      home:
+      - 0.0
+      - -0.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.5
+      - 0.0
+      safe:
+      - 0.0
+      - -0.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.5
+      - 0.0
+      zero:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0

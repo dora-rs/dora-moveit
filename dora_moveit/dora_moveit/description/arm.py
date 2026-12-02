@@ -36,6 +36,7 @@ ARM_DESCRIPTION_FIELDS: Tuple[str, ...] = (
     "chains.*.joints[].velocity",
     "chains.*.joints[].effort",
     "chains.*.joints[].acceleration",
+    "chains.*.joints[].axis",
     "chains.*.joints[].origin",
     "chains.*.joints[].origin.xyz",
     "chains.*.joints[].origin.rpy",
@@ -66,6 +67,7 @@ class Joint:
     acceleration: Optional[float]
     origin_xyz: Vec3
     origin_rpy: Vec3
+    axis: Optional[Vec3] = None  # None: the joint turns about (slides along) its local Z
 
 
 @dataclass(frozen=True)
@@ -148,7 +150,7 @@ def _check_version(r: _Reader, text: Any) -> Tuple[int, int]:
 
 
 def _joint(r: _Reader, raw: Any, path: str) -> Joint:
-    m = r.mapping(raw, path, ("name", "type", "lower", "upper", "velocity", "origin"), ("effort", "acceleration"))
+    m = r.mapping(raw, path, ("name", "type", "lower", "upper", "velocity", "origin"), ("effort", "acceleration", "axis"))
     name = r.text(m["name"], f"{path}.name")
     if m["type"] not in JOINT_TYPES:
         r.fail(f"{path}.type", f"joint {name}: type must be one of {JOINT_TYPES}, got {m['type']!r}")
@@ -156,6 +158,11 @@ def _joint(r: _Reader, raw: Any, path: str) -> Joint:
     if lower > upper:
         r.fail(path, f"joint {name}: lower {lower} is above upper {upper}")
     origin = r.mapping(m["origin"], f"{path}.origin", ("xyz", "rpy"))
+    axis = None
+    if "axis" in m:
+        axis = r.vector(m["axis"], f"{path}.axis", 3)
+        if not any(axis):
+            r.fail(f"{path}.axis", f"joint {name}: axis must not be the zero vector")
     return Joint(
         name=name,
         type=m["type"],
@@ -168,6 +175,7 @@ def _joint(r: _Reader, raw: Any, path: str) -> Joint:
         ),
         origin_xyz=r.vector(origin["xyz"], f"{path}.origin.xyz", 3),
         origin_rpy=r.vector(origin["rpy"], f"{path}.origin.rpy", 3),
+        axis=axis,
     )
 
 
@@ -184,8 +192,9 @@ def _chain(r: _Reader, name: str, raw: Any) -> Chain:
             r.fail(f"{path}.joints", f"joint name {j.name} appears twice")
         seen.add(j.name)
 
-    if not isinstance(m["collision"], list) or len(m["collision"]) != len(joints) + 1:
-        r.fail(f"{path}.collision", f"expected {len(joints) + 1} entries (base + one per joint)")
+    # Entry i is on link i (base = 0, then the link after each joint); links past the list have no geometry.
+    if not isinstance(m["collision"], list) or not 1 <= len(m["collision"]) <= len(joints) + 1:
+        r.fail(f"{path}.collision", f"expected 1 to {len(joints) + 1} entries (base, then one per joint)")
     collision = []
     for i, c in enumerate(m["collision"]):
         cp = f"{path}.collision[{i}]"

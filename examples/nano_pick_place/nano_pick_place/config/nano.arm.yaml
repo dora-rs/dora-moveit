@@ -1,0 +1,191 @@
+# Arm description (docs/ARM_DESCRIPTION.md), written by tools/description/from_config.py from nano_pick_place.config.nano.
+# The config class and this file must stay equal (dora_moveit/tests/description/test_legacy.py).
+format: arm_description
+version: '1.0'
+name: nano
+collision_margin: 0.015
+chains:
+  main:
+    mount:
+      parent: world
+      xyz:
+      - 0.0
+      - 0.0
+      - 0.0
+      rpy:
+      - 0.0
+      - 0.0
+      - 0.0
+    joints:
+    - name: base_rotation
+      type: revolute
+      lower: -2.618
+      upper: 2.618
+      velocity: 5.0
+      effort: 3.0
+      acceleration: 8.0
+      axis:
+      - 0.0
+      - 0.0
+      - 1.0
+      origin:
+        xyz:
+        - -0.01025
+        - 0.0346
+        - -0.0328
+        rpy:
+        - 1.5708
+        - 0.0
+        - 0.0
+    - name: shoulder
+      type: revolute
+      lower: -2.618
+      upper: 2.618
+      velocity: 5.0
+      effort: 3.0
+      acceleration: 8.0
+      axis:
+      - 1.0
+      - 0.0
+      - 0.0
+      origin:
+        xyz:
+        - 0.0346
+        - 0.01025
+        - -0.0328
+        rpy:
+        - 3.1416
+        - 0.0
+        - 0.0
+    - name: elbow
+      type: revolute
+      lower: -2.618
+      upper: 2.618
+      velocity: 5.0
+      effort: 3.0
+      acceleration: 8.0
+      axis:
+      - 1.0
+      - 0.0
+      - 0.0
+      origin:
+        xyz:
+        - 0.0346
+        - -0.01307
+        - 0.03178
+        rpy:
+        - 0.0
+        - 0.0
+        - 0.0
+    - name: wrist_pitch
+      type: revolute
+      lower: -2.618
+      upper: 2.618
+      velocity: 5.0
+      effort: 3.0
+      acceleration: 8.0
+      axis:
+      - 1.0
+      - 0.0
+      - 0.0
+      origin:
+        xyz:
+        - 0.0346
+        - -0.03408
+        - 0.0044
+        rpy:
+        - 3.1416
+        - 0.0
+        - 0.0
+    - name: wrist_roll
+      type: revolute
+      lower: -2.618
+      upper: 2.618
+      velocity: 5.0
+      effort: 3.0
+      acceleration: 8.0
+      axis:
+      - 0.0
+      - 0.4226
+      - -0.9063
+      origin:
+        xyz:
+        - -0.029
+        - 0.00811
+        - 0.00687
+        rpy:
+        - 3.1416
+        - 0.0
+        - 0.0
+    - name: gripper
+      type: revolute
+      lower: -1.57
+      upper: 1.57
+      velocity: 5.0
+      effort: 3.0
+      acceleration: 8.0
+      axis:
+      - 0.0
+      - -0.9063
+      - -0.4226
+      origin:
+        xyz:
+        - -0.0328
+        - -0.02391
+        - 0.02703
+        rpy:
+        - -1.5708
+        - 0.0
+        - 0.0
+    collision:
+    - link: base
+      shape: sphere
+      size:
+      - 0.04
+    - link: link1
+      shape: sphere
+      size:
+      - 0.04
+    - link: link2
+      shape: sphere
+      size:
+      - 0.035
+    - link: link3
+      shape: sphere
+      size:
+      - 0.035
+    - link: link4
+      shape: sphere
+      size:
+      - 0.03
+    - link: link5
+      shape: sphere
+      size:
+      - 0.025
+    tool:
+      xyz:
+      - 0.0
+      - 0.0
+      - -0.03
+    named_poses:
+      home:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      safe:
+      - 0.0
+      - -0.3
+      - 0.3
+      - 0.0
+      - 0.0
+      - 0.0
+      zero:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0

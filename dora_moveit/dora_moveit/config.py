@@ -3,7 +3,8 @@ Robot configuration protocol and dynamic loader for dora-moveit.
 
 All robot-specific configuration must satisfy the RobotConfig protocol.
 Library operators load the config at startup via load_config(), which reads
-the ROBOT_CONFIG_MODULE environment variable to find the user's config class.
+either ROBOT_DESCRIPTION (path of an arm description, docs/ARM_DESCRIPTION.md)
+or ROBOT_CONFIG_MODULE (a Python module with the user's config class).
 
 Example:
     # In your app's config module (e.g., my_app/config/my_robot.py):
@@ -24,6 +25,7 @@ Example:
 
 import os
 import importlib
+from pathlib import Path
 import numpy as np
 from typing import Dict, List, Tuple, runtime_checkable
 from typing import Protocol
@@ -122,9 +124,16 @@ def get_arm_config(config, arm_name: str) -> dict:
 # Per-process cache
 _cached_config = None
 
+DESCRIPTION_ENV = "ROBOT_DESCRIPTION"
+
 
 def load_config(env_var: str = "ROBOT_CONFIG_MODULE"):
-    """Load robot configuration from the module specified by environment variable.
+    """Load robot configuration from an arm description or a config module.
+
+    ROBOT_DESCRIPTION names an arm description file (docs/ARM_DESCRIPTION.md);
+    the class built from it has no simulation layout fields. Otherwise the
+    config class is read from the module named by ``env_var``. Setting both
+    is an error.
 
     The env var should point to a Python module containing a class whose name
     ends with 'Config' (e.g., 'GEN72Config', 'LM3Config'). The module must
@@ -140,18 +149,38 @@ def load_config(env_var: str = "ROBOT_CONFIG_MODULE"):
         The robot config class satisfying RobotConfig protocol.
 
     Raises:
-        RuntimeError: If env var is not set or module cannot be imported.
+        RuntimeError: If neither or both are set, or the description or module
+            cannot be loaded.
     """
     global _cached_config
     if _cached_config is not None:
         return _cached_config
 
+    description_path = os.environ.get(DESCRIPTION_ENV)
     module_path = os.environ.get(env_var)
+    if description_path and module_path:
+        raise RuntimeError(
+            f"Both {DESCRIPTION_ENV} and {env_var} are set; set only one: "
+            f"{DESCRIPTION_ENV} (an arm description file) or {env_var} (a config module)."
+        )
+    if description_path:
+        from dora_moveit.description.arm import load_arm_description
+        from dora_moveit.description.legacy import to_robot_config
+
+        try:
+            description = load_arm_description(Path(description_path))
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"Cannot load arm description {description_path}: {e}") from e
+        _cached_config = to_robot_config(description)
+        return _cached_config
+
     if not module_path:
         raise RuntimeError(
-            f"Environment variable {env_var} is not set. "
-            f"Set it to a Python module path containing your robot config, "
-            f"e.g., ROBOT_CONFIG_MODULE=my_app.config.my_robot"
+            f"Neither {DESCRIPTION_ENV} nor {env_var} is set. "
+            f"Set {DESCRIPTION_ENV} to an arm description file "
+            f"(e.g., {DESCRIPTION_ENV}=config/my_arm.arm.yaml) or {env_var} to a "
+            f"Python module containing your robot config "
+            f"(e.g., {env_var}=my_app.config.my_robot)."
         )
 
     try:
