@@ -16,9 +16,12 @@ build/
 CLAUDE.md
 .claude/
 
-# Planning / course notes — not part of the repo
+# Planning / course notes — not part of the repo (interface docs under docs/ are)
 course/
-docs/
+docs/superpowers/
+
+# Local virtual environment
+.venv/
 
 # IDE
 .vscode/
