@@ -121,8 +121,9 @@ wider arrival tolerance than 0.02 rad sets `ARRIVAL_TOLERANCE` (all variables: `
 
 Every execution starts from the measured position. An arm resting on its hard stop may read a little outside a
 joint limit, and a planner that interpolates from that reading puts its first waypoints just as far out. The
-executor clamps the start and every waypoint that is at most `START_LIMIT_TOLERANCE` (0.05 rad, the contract's
-`start_limit_tolerance`) outside a limit to that limit; further out the execution fails
+executor clamps a start reading at most `START_LIMIT_TOLERANCE` (0.05 rad, the contract's `start_limit_tolerance`)
+outside a limit to that limit, and for that joint and that limit only, it clamps waypoints past the limit by at
+most the same amount. Any other waypoint past a limit, and anything further out, fails the execution
 (`start_out_of_limits:<chain>.<joint>` or `waypoint_out_of_limits`) and nothing is sent.
 
 ### 2. Implement the adapter

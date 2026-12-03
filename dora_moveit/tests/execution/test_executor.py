@@ -225,14 +225,13 @@ def test_waypoint_out_of_limits_fails(ex_with_state):
     assert not sent(out, "setpoint_out")
 
 
-def test_waypoint_slightly_outside_limits_is_clamped(ex_with_state):
-    ex = ex_with_state
+def test_waypoint_slightly_outside_limits_fails_when_start_is_inside(ex_with_state):
+    ex = ex_with_state            # measured start inside every limit: waypoints get no tolerance
     near = Q1.copy()
-    near[2] = 1.2 + 0.04          # within start_limit_tolerance of j3's upper limit
+    near[2] = 1.2 + 0.01          # j3 upper is 1.2
     ex.on_trajectory(flat([Q0, near, Q1]), 3, N, 0.0)
-    assert ex.status()["state"] == "accepted"
-    out = run_until(ex, ex.plan_duration, measured=lambda t: Q0)
-    assert max(m.chains["main"].position[2] for _, m in sent(out, "setpoint_out")) <= 1.2 + 1e-9
+    assert ex.status()["state"] == "failed" and ex.status()["reason"] == "waypoint_out_of_limits"
+    assert not sent(run_until(ex, 0.2, measured=lambda t: Q0), "setpoint_out")
 
 
 def _hard_stop_desc():
@@ -276,6 +275,22 @@ def test_planned_from_hard_stop_reading_is_clamped_and_succeeds():
     for p in positions:
         assert np.all(p >= lo - 1e-9) and np.all(p <= hi + 1e-9)
     assert ex.status()["state"] == "succeeded"
+
+
+@pytest.mark.parametrize("joint, value", [
+    (1, 2.0 + 0.01),     # the same joint, past the other (upper) limit
+    (2, -2.2 - 0.01),    # another joint, past its lower limit
+])
+def test_hard_stop_tolerance_only_for_that_joint_and_side(joint, value):
+    desc = _hard_stop_desc()
+    ex = make(desc)
+    start = np.array([0.3, -0.022, 0.6, 0.0])     # j2 resting 0.022 below its lower limit 0
+    bad = np.array([0.3, 0.5, 0.6, 0.0])
+    bad[joint] = value
+    ex.on_state(state(ex, start), 0.0)
+    ex.on_trajectory(flat([start, np.array([0.3, -0.01, 0.6, 0.0]), bad]), 3, N, 0.0)
+    assert ex.status()["state"] == "failed" and ex.status()["reason"] == "waypoint_out_of_limits"
+    assert not _simulated_arm_run(ex, start, 0.3)
 
 
 def test_planned_waypoint_too_far_below_limit_fails():
