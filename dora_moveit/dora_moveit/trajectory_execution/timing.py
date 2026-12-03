@@ -84,8 +84,18 @@ def time_parameterize(
     a_max = np.asarray(a_max, dtype=float)
     if wp.ndim != 2 or len(wp) == 0:
         raise ValueError("waypoints must be a non-empty (N, n_joints) array")
+    if wp.shape[1] == 0 or v_max.shape != (wp.shape[1],) or a_max.shape != (wp.shape[1],):
+        raise ValueError(
+            f"waypoints have {wp.shape[1]} joints but v_max has shape {v_max.shape}, a_max {a_max.shape}"
+        )
+    if not np.all(np.isfinite(wp)):
+        raise ValueError("waypoints must be finite")
+    if not (np.all(np.isfinite(v_max)) and np.all(np.isfinite(a_max))):
+        raise ValueError("v_max and a_max must be finite")
     if np.any(v_max <= 0) or np.any(a_max <= 0):
         raise ValueError("v_max and a_max must be positive")
+    if not (np.isfinite(corner_dt) and corner_dt > 0):
+        raise ValueError("corner_dt must be finite and > 0")
 
     keep = [0]
     for i in range(1, len(wp)):

@@ -13,7 +13,7 @@ def test_respects_velocity_and_acceleration():
     v = np.diff(q, axis=0) / 0.002
     assert np.all(np.abs(v) <= V * 1.01 + 1e-6)
     acc = np.diff(v, axis=0) / 0.002
-    assert np.percentile(np.abs(acc), 99, axis=0).tolist() <= (A * 1.05 + 0.5).tolist()
+    assert np.all(np.percentile(np.abs(acc), 99, axis=0) <= A * 1.05 + 0.5)
 
 
 def test_starts_and_ends_at_rest_on_waypoints():
@@ -52,3 +52,44 @@ def test_scales_applied_and_validated(ref_desc):
             limits_from_description(ref_desc, bad, 1.0)
         with pytest.raises(ValueError):
             limits_from_description(ref_desc, 1.0, bad)
+
+
+def test_corner_velocity_jump_bounded():
+    v_max = np.array([1.0, 1.0]); a_max = np.array([2.0, 2.0]); dt = 0.1
+    p = time_parameterize(np.array([[0, 0], [1.0, 0], [1.0, 1.0]]), v_max, a_max, corner_dt=dt)
+    tk, h = p.times[1], 1e-4
+    v_in = (p.sample(tk - 1e-6) - p.sample(tk - 1e-6 - h)) / h
+    v_out = (p.sample(tk + 1e-6 + h) - p.sample(tk + 1e-6)) / h
+    assert np.all(np.abs(v_out - v_in) <= a_max * dt + 1e-3)
+    assert np.max(np.abs(v_in)) < 0.5  # the corner is actually slowed, not taken at full speed
+
+
+@pytest.mark.parametrize("bad", [
+    [[0, 0], [np.nan, 1], [1, 1]],
+    [[0, 0], [np.inf, 1], [1, 1]],
+])
+def test_non_finite_waypoints_rejected(bad):
+    with pytest.raises(ValueError):
+        time_parameterize(np.array(bad, dtype=float), V, A)
+
+
+def test_bad_limits_rejected():
+    w = np.array([[0.0, 0.0], [1.0, 1.0]])
+    for v, a in [([np.nan, 1], [2, 2]), ([1, 1], [np.nan, 2]), ([np.inf, 1], [2, 2]),
+                 ([0, 1], [2, 2]), ([1, 1], [2, -1])]:
+        with pytest.raises(ValueError):
+            time_parameterize(w, np.array(v, dtype=float), np.array(a, dtype=float))
+
+
+@pytest.mark.parametrize("dt", [0.0, -0.01, np.nan, np.inf])
+def test_bad_corner_dt_rejected(dt):
+    with pytest.raises(ValueError):
+        time_parameterize(np.array([[0.0, 0.0], [1.0, 1.0]]), V, A, corner_dt=dt)
+
+
+def test_shape_mismatch_rejected():
+    w = np.array([[0.0, 0.0], [1.0, 1.0]])
+    with pytest.raises(ValueError):
+        time_parameterize(w, np.array([1.0]), A)
+    with pytest.raises(ValueError):
+        time_parameterize(w, V, np.array([1.0, 1.0, 1.0]))
