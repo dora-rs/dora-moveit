@@ -5,8 +5,11 @@
 
 For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the probe and the adapter under test,
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
-judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL`` (with ``(overridden: K=V)`` after it when ``--set`` changed a tolerance); the report is
-``DIR/report.json``. Exit 0: no FAIL; 1: a check failed; 2: usage or environment error.
+judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL`` (with
+``(overridden: K=V)`` after it when ``--set`` changed a tolerance); the report is ``DIR/report.json``. Exit 0: no
+FAIL; 1: a check failed; 2: usage or environment error; 130: interrupted. Ctrl-C: ``dora run`` gets one SIGINT and
+up to 15 s to stop the adapter gracefully (then SIGTERM, SIGKILL 5 s later); no further scenario starts and no
+report is written.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import math
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -45,6 +49,8 @@ ADAPTER_INPUTS = {
 }
 # the adapter is told its inputs closed when the probe exits; only ``upstream`` needs it to keep running after
 KEEP_RUNNING = {"upstream"}
+INTERRUPT_GRACE_S = 15.0    # after Ctrl-C: how long dora run gets to stop its nodes (the adapter's graceful exit)
+TERM_GRACE_S = 5.0          # then SIGTERM; SIGKILL this long after it
 
 
 class UsageError(Exception):
@@ -108,6 +114,60 @@ def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, o
     return path
 
 
+def _say(text: str) -> None:
+    print(f"[l1] {text}", file=sys.stderr, flush=True)
+
+
+def _wait_ignoring_ctrl_c(proc: subprocess.Popen, timeout: float) -> bool:
+    """Wait up to ``timeout`` s for ``proc``; further Ctrl-C are not forwarded. True: it exited."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+        except KeyboardInterrupt:
+            _say(f"still waiting for dora run to stop its nodes (at most {max(0.0, deadline - time.monotonic()):.0f}"
+                 f" s more); Ctrl-C again is not forwarded")
+
+
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    try:
+        os.killpg(proc.pid, sig)  # dora run leads its own process group: its nodes get it too
+    except ProcessLookupError:
+        pass
+
+
+def run_dora(cmd: Sequence[str], cwd: Path, env: Dict[str, str], log, grace_s: float = INTERRUPT_GRACE_S,
+             term_grace_s: float = TERM_GRACE_S) -> int:
+    """Run ``dora run`` to its end; returns its exit code.
+
+    On Ctrl-C (KeyboardInterrupt) dora run gets one SIGINT, so it stops the dataflow and the adapter node gets its
+    graceful stop (a real arm's node may damp and disable its motors). The child runs in its own process group, so
+    the terminal's Ctrl-C reaches only this process, which forwards exactly that one SIGINT. The runner then waits
+    up to ``grace_s`` without killing; only after that SIGTERM, and SIGKILL ``term_grace_s`` later. Then the
+    KeyboardInterrupt is raised again, so no further scenario starts and no report is written.
+    """
+    proc = subprocess.Popen(list(cmd), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                            stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+        _say(f"interrupted: sent SIGINT to dora run; waiting up to {grace_s:.0f} s for the adapter to stop")
+        if not _wait_ignoring_ctrl_c(proc, grace_s):
+            _say(f"dora run did not exit within {grace_s:.0f} s: SIGTERM")
+            _signal_group(proc, signal.SIGTERM)
+            if not _wait_ignoring_ctrl_c(proc, term_grace_s):
+                _say(f"dora run did not exit within {term_grace_s:.0f} s of SIGTERM: SIGKILL")
+                _signal_group(proc, signal.SIGKILL)
+                proc.wait()
+        _say(f"dora run exited ({proc.returncode})")
+        raise
+
+
 def run_scenario(dora: str, scn_dir: Path, scenario: str, length: float, denv: Dict[str, str]) -> dict:
     yml = scn_dir / "dataflow.yml"
     cmd = [dora, "run", str(yml), "--stop-after", f"{int(round((length + STARTUP_MARGIN_S) * 1000))}ms"]
@@ -115,8 +175,8 @@ def run_scenario(dora: str, scn_dir: Path, scenario: str, length: float, denv: D
         cmd.append("--exit-when-nodes-finish")
     t0 = time.time()
     with (scn_dir / "dora.log").open("w", encoding="utf-8") as log:
-        proc = subprocess.run(cmd, cwd=scn_dir, env=denv, stdout=log, stderr=subprocess.STDOUT)
-    return {"exit_code": proc.returncode, "length_s": round(length, 2), "wall_s": round(time.time() - t0, 2),
+        code = run_dora(cmd, scn_dir, denv, log)
+    return {"exit_code": code, "length_s": round(length, 2), "wall_s": round(time.time() - t0, 2),
             "command": " ".join(shlex.quote(c) for c in cmd)}
 
 
@@ -189,6 +249,7 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
 
     work = Path(work).resolve()
     work.mkdir(parents=True, exist_ok=True)
+    (work / "report.json").unlink(missing_ok=True)  # an interrupted run must not leave an earlier run's report
     runs = {}
     for s in scenarios:
         scn_dir = work / s
@@ -263,6 +324,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("interrupted: no further scenario started, no report written", file=sys.stderr)
+        return 130
     for c in report["checks"]:
         print(f"{c['status']} {c['id']} {c['detail']}")
     print(f"level: {report['level']}" + (f" (partial: --only {args.only})" if args.only else ""))

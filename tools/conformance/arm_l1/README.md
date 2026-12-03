@@ -63,6 +63,16 @@ every run: the truth log appends) and `dora.log` (dora's output, with the nodes'
 scenarios but `upstream` also pass `--exit-when-nodes-finish`, so the run ends there. In `upstream` the probe's
 exit is the event under test and the adapter keeps running until `--stop-after`.
 
+**Ctrl-C (an operator at a real arm).** Press Ctrl-C once and wait. `dora run` runs in its own process group, so
+the terminal's Ctrl-C reaches only `run.py`, which sends `dora run` exactly one SIGINT. dora then stops the
+dataflow and the adapter node gets its normal stop event, so it can stop the arm its own way (a real arm's node
+may damp and disable its motors; the node's exit lines are in `<work>/<scenario>/dora.log`). `run.py` waits up to
+15 s for `dora run` to exit and kills nothing in that time; further Ctrl-C presses are not forwarded (it prints
+how long it still waits). Only after 15 s it sends SIGTERM to `dora run` and its nodes, and SIGKILL 5 s later.
+Then it stops: no further scenario starts, no `report.json` is written (one left from an earlier run in the same
+`--work` is removed at the start of every run), and it exits with code 130. A hardware cut-off (the arm's power
+switch) is the operator's means when the node does not stop the arm; the runner's escalation is not one.
+
 The probe starts its script at the first `arm_joint_state` it receives and builds the motion from that measured
 position, first moved 0.01 rad inside the limits if it reads past one (an arm resting on a hard stop), so that no
 command but the `limits` scenario's leaves the limits: each joint moves 20 % of its range toward the middle of the range (clipped 0.01 rad inside the limits),
