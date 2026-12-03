@@ -215,6 +215,34 @@ def test_dual_needs_its_chains(dual_description_env):
         DualMoveGroup(left_name="no_such_chain", node=ScriptedNode())
 
 
+def test_dual_refuses_swapped_chain_names(dual_description_env):
+    from dora_moveit.workflow.dual_move_group import DualMoveGroup
+
+    # the description lists left_arm first: naming them the other way round would swap the arms' targets
+    with pytest.raises(RuntimeError, match="order"):
+        DualMoveGroup(left_name="right_arm", right_name="left_arm", node=ScriptedNode())
+
+
+def test_dual_refuses_description_with_other_chain_order(monkeypatch, tmp_path):
+    import yaml
+
+    from ..conftest import DUAL_DESCRIPTION, _use_description
+    from dora_moveit.workflow.dual_move_group import DualMoveGroup
+
+    data = yaml.safe_load(DUAL_DESCRIPTION.read_text())
+    data["chains"] = dict(reversed(list(data["chains"].items())))  # right_arm first
+    path = tmp_path / "dual_reversed.arm.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    spec = _use_description(monkeypatch, path)
+    assert list(spec) == ["right_arm", "left_arm"]
+    with pytest.raises(RuntimeError, match="order"):
+        DualMoveGroup(node=ScriptedNode([arm_state_event(zero_state(spec))]))
+    # naming the chains in the description's order is accepted
+    dmg = DualMoveGroup(left_name="right_arm", right_name="left_arm",
+                        node=ScriptedNode([arm_state_event(zero_state(spec))]))
+    assert dmg._current_joints is not None
+
+
 # ------------------------------------------------------------------ IK seed and planning scene
 
 def test_ik_seed_from_state_by_name(ur5e_description_env):

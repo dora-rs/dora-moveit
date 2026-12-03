@@ -71,6 +71,11 @@ class DualMoveGroup(GateRequests):
         if missing:
             raise RuntimeError(f"[DualMoveGroup] chains {missing} are not in the arm description "
                                f"(chains: {list(self._state_input.spec)})")
+        # The plan's joint vector is (left, right) concatenated; the executor splits it in the description's chain
+        # order. Any other order would drive each arm to the other arm's targets.
+        if [left_name, right_name] != list(self._state_input.spec):
+            raise RuntimeError(f"[DualMoveGroup] (left_name, right_name) = ({left_name!r}, {right_name!r}) must "
+                               f"be the arm description's chains in its order: {list(self._state_input.spec)}")
 
         # Planner settings
         self._planner_id = "rrt_connect"
