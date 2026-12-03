@@ -123,6 +123,57 @@ nodes:
 | `actuator_controls` | `pa.array(float64)` | Current actuator commands | `timestamp` |
 | `sensor_data` | `pa.array(float64)` | Sensor readings (if available) | `timestamp` |
 
+## Arm controller contract (`ROBOT_DESCRIPTION`)
+
+With `ROBOT_DESCRIPTION` set to an arm description file (`docs/ARM_DESCRIPTION.md`), the node is also a
+**setpoint-mode adapter** of the arm controller contract 1.0 (`docs/ARM_CONTROLLER_CONTRACT.md`): the arm is
+addressed by the description's chain and joint names, and the node keeps the contract's stop, estop and release
+rules (`dora_mujoco/arm_adapter.py`, on `dora_moveit.controller.adapter_core.SetpointAdapterCore`). Without
+`ROBOT_DESCRIPTION` nothing of this is active and the node behaves as before.
+
+| Direction | Port | Content |
+|---|---|---|
+| in | `tick` | the control cycle (`dora/timer/millis/10`); the physics advances on `tick` only |
+| in | `joint_setpoint`, `stop`, `estop`, `release` | contract messages (UTF-8 JSON in `uint8[]`) |
+| out | `arm_joint_state` | every tick: positions and measured velocities (`qvel`) of the description's joints |
+| out | `arm_status` | on every change, else every 0.1 s |
+| in | `control_input` | **ignored** in this mode (one warning) |
+| in/out | `wheel_control`, `joint_positions`, `joint_velocities`, `actuator_controls`, `sensor_data`, NAV_MODE outputs | as before; the outputs are sent on every tick |
+
+| Variable | |
+|---|---|
+| `ROBOT_DESCRIPTION` | arm description file; turns the contract mode on |
+| `ARM_JOINT_MAP` | optional YAML `{<chain>: {<description joint>: <MuJoCo joint>}}` for joints whose MuJoCo name differs; joints not listed are looked up by their own name. A joint missing from the model, or without a position actuator, stops the node with an error that lists the model's joints |
+| `SIM_INITIAL_POSE` | optional named pose of the description to start in (sets `qpos` and the actuators' `ctrl`); wins over the model's keyframe and the old 6-joint start pose |
+| `ARM_TRUTH_LOG` | optional ground-truth log for the L1 conformance checks (`tools/conformance/arm_l1`) |
+
+What the simulated arm does in this mode:
+
+- Until the first valid setpoint the arm's actuators hold the start position; the arm does not move.
+- The physics runs in real time: each `tick` advances the simulation by the wall time since the previous tick (at
+  most 50 ms), because the contract's times are wall time. `PHYSICS_STEPS` is ignored in this mode.
+- Setpoints reach the actuators through a drive profile with the description's velocity and acceleration limits
+  (a joint without an acceleration reaches full speed in 0.5 s); a smooth stream within the limits is followed
+  closely, a step is not passed on as a jump.
+- The arm joints' gravity and other bias forces are compensated, as a real arm's servo does.
+- The arm joints' damping (10 for every hinge in this node) is lowered to half of force limit / description
+  velocity where that is smaller, so that a joint can reach its description velocity.
+- `stop`, `estop` and an expired setpoint brake the arm (raised damping, time constant about 5 ms) and hold it
+  where it came to rest. A stop or estop is reported `confirmed` once every joint is slower than 0.05 rad/s, both
+  measured now and on average over the last tick.
+
+L1 (from the repository root; about 30 s):
+
+```bash
+PATH=$PWD/.venv/bin:$PATH MUJOCO_HEADLESS=1 .venv/bin/python tools/conformance/arm_l1/run.py \
+    --adapter dora-mujoco/dora_mujoco/main.py --mode setpoint \
+    --description examples/move_group_demo/move_group_demo/config/gen72.arm.yaml \
+    --env MODEL_NAME=$PWD/examples/move_group_demo/models/GEN72_base.xml --work /tmp/arm_l1_mujoco
+```
+
+With the default 10 ms tick no tuning was needed: `A2.state_rate` measured a 95th-percentile interval of about
+10.5 ms (limit 70 ms).
+
 ## Configuration Options
 
 ### Environment Variables
