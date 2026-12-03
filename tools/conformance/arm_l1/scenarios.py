@@ -208,10 +208,12 @@ def _motion(arm: Arm, q0: np.ndarray, mode: str, d: ContractDefaults, until: Opt
 # ---------------------------------------------------------------- scenarios
 
 def boot(arm, q0, mode, d) -> List[Action]:
+    """Listens 3 s and sends nothing: the arm must stay still."""
     return [End(BOOT_LISTEN_S)]
 
 
 def follow(arm, q0, mode, d) -> List[Action]:
+    """Streams setpoints along a ramp (each joint 20 % of its range toward the middle), then watches 1.2 s."""
     target = offset_target(arm, q0)
     T = ramp_time(arm, q0, target)
     length = max(FOLLOW_STREAM_S, T + 0.3)
@@ -220,6 +222,7 @@ def follow(arm, q0, mode, d) -> List[Action]:
 
 
 def traj(arm, q0, mode, d) -> List[Action]:
+    """Sends a ramp (each joint 20 % of its range toward the middle) as one trajectory, waits for its end."""
     target = offset_target(arm, q0)
     T = ramp_time(arm, q0, target)
     return [Send(START, "joint_trajectory", ramp_trajectory(arm, TRAJ_ID, q0, target, T, d)),
@@ -229,12 +232,14 @@ def traj(arm, q0, mode, d) -> List[Action]:
 
 
 def expiry(arm, q0, mode, d) -> List[Action]:
+    """Streams the ramp's target (a step) for 0.3 s, then stops sending: the arm must stop on the expiry."""
     target = offset_target(arm, q0)
     acts = stream(arm, START, START + EXPIRY_STREAM_S, lambda t: target, d.setpoint_expiry_s)
     return acts + [End(acts[-1].t + d.setpoint_expiry_s + d.stop_confirm_timeout_s + d.still_window_s + 0.1)]
 
 
 def stop(arm, q0, mode, d) -> List[Action]:
+    """Moves along the ramp and sends stop at its middle (peak speed): the arm must stop and hold."""
     acts, mid, _, _ = _motion(arm, q0, mode, d)
     return acts + [Send(mid, "stop", {"id": STOP_ID}),
                    WaitStatus(status_pred("stop", ("confirmed", "failed"), STOP_ID), d.stop_confirm_timeout_s + 0.2,
@@ -271,6 +276,7 @@ def _latched_trajectory(arm: Arm, target: np.ndarray, d: ContractDefaults) -> Ca
 
 
 def estop(arm, q0, mode, d) -> List[Action]:
+    """Moves along the ramp, estop at its middle, commands while latched, release, then a 0.1 rad move."""
     acts, far = _estop_at_speed(arm, q0, mode, d, {"reason": ESTOP_REASON})
     # after confirmed: LATCH_S of commands toward the motion's target, which a latched adapter must drop
     if mode == "setpoint":
@@ -295,6 +301,7 @@ def estop(arm, q0, mode, d) -> List[Action]:
 
 
 def estop_bad(arm, q0, mode, d) -> List[Action]:
+    """Moves along the ramp and sends a malformed estop at its middle: the arm must still stop."""
     acts, _ = _estop_at_speed(arm, q0, mode, d, MALFORMED_ESTOP)
     return acts + [End(0.2)]
 
@@ -310,6 +317,7 @@ def limit_joint(arm: Arm, q0: np.ndarray) -> Tuple[int, float, float]:
 
 
 def limits(arm, q0, mode, d) -> List[Action]:
+    """Commands one joint 0.1 rad past a limit: the adapter must refuse it and the arm stay where it is."""
     j, limit, dist = limit_joint(arm, q0)
     bad = q0.copy()
     bad[j] = limit + (LIMIT_EXCESS if limit == arm.upper[j] else -LIMIT_EXCESS)
@@ -325,6 +333,7 @@ def limits(arm, q0, mode, d) -> List[Action]:
 
 
 def upstream(arm, q0, mode, d) -> List[Action]:
+    """Moves along the ramp; the probe exits at its middle: the arm must stop when its input is lost."""
     if mode == "setpoint":
         acts, mid, _, _ = _motion(arm, q0, mode, d)
         return acts + [End(mid)]

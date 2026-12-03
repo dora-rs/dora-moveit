@@ -2,6 +2,7 @@
 
     python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \\
         --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <id prefix>]
+        [--confirm-each]
 
 For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the probe and the adapter under test,
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
@@ -37,7 +38,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
-from arm_l1.scenarios import MODE_SCENARIOS, Arm, planned_duration  # noqa: E402
+from arm_l1.scenarios import MODE_SCENARIOS, SCENARIOS, Arm, planned_duration  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
 from dora_moveit.controller.truth import read_truth  # noqa: E402
 from dora_moveit.description.arm import load_arm_description  # noqa: E402
@@ -213,6 +214,23 @@ def run_dora(cmd: Sequence[str], cwd: Path, env: Dict[str, str], log, grace_s: f
             signal.signal(s, h)
 
 
+def scenario_summary(name: str) -> str:
+    """The first line of the scenario's docstring (what it will do to the arm)."""
+    doc = (SCENARIOS[name].build.__doc__ or "").strip()
+    return doc.splitlines()[0].strip() if doc else ""
+
+
+def _confirm(i: int, n: int, scenario: str) -> None:
+    """--confirm-each: name the next scenario and wait for Enter; ``q`` (or end of input) stops like Ctrl-C."""
+    sys.stderr.write(f"\n[l1] [{i}/{n}] {scenario}: {scenario_summary(scenario)}\n"
+                     f"[l1] check that the arm is still and clear; Enter runs it, q + Enter stops: ")
+    sys.stderr.flush()
+    line = sys.stdin.readline()
+    if not line or line.strip().lower() == "q":
+        _say(f"stopped before {scenario}")
+        raise KeyboardInterrupt
+
+
 def run_scenario(dora: str, scn_dir: Path, scenario: str, length: float, denv: Dict[str, str]) -> dict:
     yml = scn_dir / "dataflow.yml"
     cmd = [dora, "run", str(yml), "--stop-after", f"{int(round((length + STARTUP_MARGIN_S) * 1000))}ms"]
@@ -262,8 +280,16 @@ def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenar
 
 
 def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional[Dict[str, str]] = None,
-           only: Optional[str] = None, log: Callable[[str], None] = print, d: ContractDefaults = DEFAULTS) -> dict:
-    """Run the scenarios, judge, write ``work/report.json``; returns the report."""
+           only: Optional[str] = None, log: Callable[[str], None] = print, d: ContractDefaults = DEFAULTS,
+           confirm_each: bool = False) -> dict:
+    """Run the scenarios, judge, write ``work/report.json``; returns the report.
+
+    ``confirm_each``: before each scenario, name it and wait for Enter on the terminal (stdin); ``q`` stops the run
+    like Ctrl-C. Refused (UsageError) when stdin is not a terminal.
+    """
+    if confirm_each and not (sys.stdin is not None and sys.stdin.isatty()):
+        raise UsageError("--confirm-each waits for Enter before each scenario and needs a terminal on stdin; "
+                         "refusing to run non-interactively")
     if mode not in MODE_SCENARIOS:
         raise UsageError(f"--mode must be setpoint or trajectory, not {mode!r}")
     description = Path(description).resolve()
@@ -296,7 +322,9 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     work.mkdir(parents=True, exist_ok=True)
     (work / "report.json").unlink(missing_ok=True)  # an interrupted run must not leave an earlier run's report
     runs = {}
-    for s in scenarios:
+    for i, s in enumerate(scenarios, 1):
+        if confirm_each:
+            _confirm(i, len(scenarios), s)
         scn_dir = work / s
         scn_dir.mkdir(parents=True, exist_ok=True)
         for f in ("record.jsonl", "truth.jsonl"):  # the truth log appends: every run starts fresh
@@ -315,7 +343,8 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     if overridden:
         level += " (overridden: " + ", ".join(f"{k}={v:g}" for k, v in overridden.items()) + ")"
     report = {"adapter": adapter, "mode": mode, "description": str(description), "env": env or {}, "only": only,
-              "level": level, "failed": failed, "defaults_overridden": overridden, "partial": bool(only), "scenarios": runs,
+              "level": level, "failed": failed, "defaults_overridden": overridden, "partial": bool(only),
+              "confirm_each": confirm_each, "scenarios": runs,
               "checks": [{"id": r.id, "status": r.status, "detail": r.detail} for r in results]}
     (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
@@ -361,11 +390,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--set", action="append", default=[], metavar="K=V", dest="overrides",
                    help="override a contract tolerance, e.g. arrival_tolerance=0.04 (repeatable); recorded in the report")
     p.add_argument("--only", help="only checks whose id starts with this (and the scenarios they need)")
+    p.add_argument("--confirm-each", action="store_true",
+                   help="before each scenario, name it and wait for Enter on the terminal (q + Enter stops); "
+                        "use it on a real arm")
     args = p.parse_args(argv)
     try:
         d = parse_overrides(args.overrides)
         report = run_l1(args.adapter, args.mode, Path(args.description), Path(args.work), _env_pairs(args.env),
-                        args.only, d=d)
+                        args.only, d=d, confirm_each=args.confirm_each)
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

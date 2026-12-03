@@ -1,4 +1,5 @@
 import dataclasses
+import io
 import json
 import os
 import signal
@@ -252,3 +253,82 @@ def test_dora_run_gets_sigint_when_the_runner_is_killed(tmp_path):
     while "exit" not in _signals(tmp_path) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert _signals(tmp_path) == ["ready", "INT", "exit"]
+
+
+# ---------------------------------------------------------------- --confirm-each (a person at a real arm)
+
+class _Stdin(io.StringIO):
+    def __init__(self, text, tty=True):
+        super().__init__(text)
+        self.tty = tty
+        self.reads = 0
+
+    def isatty(self):
+        return self.tty
+
+    def readline(self, *a):
+        self.reads += 1
+        return super().readline(*a)
+
+
+def _record_scenarios(monkeypatch):
+    _stub(monkeypatch)
+    ran = []
+
+    def fake(dora, scn_dir, scenario, length, denv):
+        ran.append(scenario)
+        return {"exit_code": 0, "length_s": length, "wall_s": 0.0, "command": "stub"}
+
+    monkeypatch.setattr(run, "run_scenario", fake)
+    return ran
+
+
+ARGS = ["--adapter", "x.py", "--mode", "setpoint", "--description", str(REF_ARM)]
+
+
+def test_confirm_each_prompts_before_every_scenario(tmp_path, monkeypatch, capsys):
+    ran = _record_scenarios(monkeypatch)
+    stdin = _Stdin("\n" * 20)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert run.main(ARGS + ["--work", str(tmp_path), "--confirm-each"]) == 0
+    setpoint = list(run.MODE_SCENARIOS["setpoint"])
+    assert ran == setpoint and stdin.reads == len(setpoint)
+    err = capsys.readouterr().err
+    for i, s in enumerate(setpoint):
+        assert f"[{i + 1}/{len(setpoint)}] {s}:" in err
+    assert "Streams the ramp's target (a step) for 0.3 s" in err    # the expiry scenario's docstring line
+    assert json.loads((tmp_path / "report.json").read_text())["confirm_each"] is True
+
+
+@pytest.mark.parametrize("answer", ["q\n", "Q\n", ""])   # "" is end of input (Ctrl-D)
+def test_confirm_each_q_aborts_like_ctrl_c(tmp_path, monkeypatch, capsys, answer):
+    ran = _record_scenarios(monkeypatch)
+    (tmp_path / "report.json").write_text('{"level": "L1 PASS"}')
+    monkeypatch.setattr(sys, "stdin", _Stdin("\n" + answer))
+    assert run.main(ARGS + ["--work", str(tmp_path), "--confirm-each"]) == 130
+    assert ran == ["boot"]
+    assert not (tmp_path / "report.json").exists()
+    out = capsys.readouterr()
+    assert "PASS" not in out.out and "no report written" in out.err
+
+
+def test_confirm_each_refuses_without_a_terminal(tmp_path, monkeypatch, capsys):
+    ran = _record_scenarios(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", _Stdin("\n" * 20, tty=False))
+    assert run.main(ARGS + ["--work", str(tmp_path), "--confirm-each"]) == 2
+    assert ran == [] and "terminal" in capsys.readouterr().err
+
+
+def test_without_confirm_each_nothing_is_read(tmp_path, monkeypatch):
+    ran = _record_scenarios(monkeypatch)
+    stdin = _Stdin("", tty=False)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert run.main(ARGS + ["--work", str(tmp_path)]) == 0
+    assert ran == list(run.MODE_SCENARIOS["setpoint"]) and stdin.reads == 0
+    assert json.loads((tmp_path / "report.json").read_text())["confirm_each"] is False
+
+
+def test_every_scenario_has_a_one_line_description():
+    from arm_l1.scenarios import SCENARIOS
+    for name, s in SCENARIOS.items():
+        assert run.scenario_summary(name), name

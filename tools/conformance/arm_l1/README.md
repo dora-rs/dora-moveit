@@ -14,13 +14,13 @@ dora 1.1.
 
 ```bash
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \
-    --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>]
+    --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>] [--confirm-each]
 .venv/bin/python tools/conformance/arm_l1/selftest.py [--work DIR] [--case NAME ...]
 ```
 
 | Command | What it does |
 |---|---|
-| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)` |
+| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)`. `--confirm-each`: see "Running it for a real arm package" |
 | `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes; every check PASS or SKIP) and against each of 9 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 5 minutes |
 
 Examples (the reference stand-ins on the reference arm):
@@ -53,6 +53,14 @@ order (`dora_moveit.controller.truth.TruthLog`). Pass whatever selects the fake 
 gets `ROBOT_DESCRIPTION` (the `--description` file) and `ARM_TRUTH_LOG`, and these inputs:
 `tick` (`dora/timer/millis/10`), `joint_setpoint` or `joint_trajectory`, `stop`, `estop`, `release`. It must send
 `arm_joint_state` and `arm_status`.
+
+**`--confirm-each` (use it on a real arm).** Before each scenario `run.py` prints which scenario runs next and what
+it will do (one line, e.g. `[l1] [3/8] expiry: Streams the ramp's target (a step) for 0.3 s, then stops sending:
+the arm must stop on the expiry.`), then waits for Enter on the terminal. The pause lets the person at the arm see
+that the previous scenario's stop has finished (a node may still be damping the motors) before the next one starts
+the adapter again. `q` + Enter (or Ctrl-D, or Ctrl-C) stops the run like Ctrl-C: no further scenario, no report,
+exit 130. Without a terminal on stdin the flag is refused (exit 2), so it cannot be skipped by accident in a
+script. The report records `"confirm_each": true`. Without the flag nothing is asked.
 
 ## Dataflow and timing
 

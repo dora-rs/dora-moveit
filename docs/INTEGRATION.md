@@ -221,6 +221,9 @@ adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_
     --mode trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1
 ```
 
+On a real arm, run with `--confirm-each`: it names each scenario and waits for Enter before starting it (`q`
+stops), so the previous scenario's stop can finish first.
+
 `--env` goes to the adapter only (use it to select the fake hardware). The run prints one line per check and
 `level: L1 PASS|FAIL` (plus `(overridden: ...)` when `--set` was used), writes `report.json` under `--work`, and exits 0 when no check failed. Scenarios, checks and
 the truth log format: [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
