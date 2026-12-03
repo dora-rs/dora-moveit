@@ -64,7 +64,8 @@ def test_every_registered_port_is_used():
 
 def test_deprecated_ports_carry_a_reason():
     deprecated = {t.name: t.deprecated for t in load_port_types() if t.deprecated}
-    assert set(deprecated) == {"joint_commands/v1", "joint_positions/v1", "joint_state/v1", "robot_state/v1"}
+    # joint_state and robot_state stay: since A2 they carry arm_joint_state JSON (IK seed, planning scene)
+    assert set(deprecated) == {"joint_commands/v1", "joint_positions/v1"}
     assert all(deprecated.values())
 
 

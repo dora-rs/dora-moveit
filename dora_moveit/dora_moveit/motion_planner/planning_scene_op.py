@@ -18,7 +18,9 @@ Responsibilities:
 This is the "brain" that coordinates all other operators.
 
 Inputs:
-    - robot_state: Current robot joint positions
+    - robot_state: Current robot joint positions: the adapter's arm_joint_state (docs/ARM_CONTROLLER_CONTRACT.md,
+      wired from the adapter since A2), read by chain and joint name against the arm description
+      (ROBOT_DESCRIPTION); without a description it is refused
     - add_object: Add collision object to scene
     - remove_object: Remove object from scene
     - attach_object: Attach object to robot
@@ -48,7 +50,7 @@ from dora_moveit.collision_detection.collision_lib import (
     create_cylinder
 )
 from dora_moveit.config import load_config
-from dora_moveit.config import is_dual_arm
+from dora_moveit.controller.state_input import StateInput, description_from_env
 
 
 class ObjectState(Enum):
@@ -292,6 +294,19 @@ class PlanningSceneOperator:
                 self.robot_state.joint_positions_per_chain = {}
             self.robot_state.joint_positions_per_chain[chain_name] = joint_positions.copy()
     
+    def update_from_chains(self, positions: Dict[str, np.ndarray]):
+        """Update the robot state from positions per chain, in the description's chain order.
+
+        One chain: that chain is the robot state. Several: each chain is stored per chain and the robot state is
+        their concatenation.
+        """
+        if len(positions) == 1:
+            self.update_robot_state(np.asarray(next(iter(positions.values())), dtype=float))
+            return
+        for chain_name, q in positions.items():
+            self.update_robot_state(np.asarray(q, dtype=float), chain_name=chain_name)
+        self.robot_state.joint_positions = np.concatenate([np.asarray(q, dtype=float) for q in positions.values()])
+
     def get_scene_state(self) -> PlanningSceneState:
         """Get the complete current scene state"""
         return PlanningSceneState(
@@ -402,8 +417,12 @@ def main():
     print("=== Dora-MoveIt Planning Scene Operator ===")
     
     node = Node()
-    config = load_config()
+    load_config()
     scene_op = PlanningSceneOperator()
+    description = description_from_env()
+    state_input = StateInput.from_description(description, "Scene")
+    if description is None:
+        print("[Scene] no ROBOT_DESCRIPTION: robot_state (arm_joint_state) cannot be read by name and is refused")
     
     # Broadcast initial scene
     print("Broadcasting initial scene state...")
@@ -415,36 +434,11 @@ def main():
             input_id = event["id"]
             
             if input_id == "robot_state":
-                # Update robot state
-                try:
-                    joints = event["value"].to_numpy()
-                    # Dual-arm: extract per-chain joints
-                    if is_dual_arm(config):
-                        chain_starts = getattr(config, "ARM_QPOS_START_PER_CHAIN", {})
-                        for chain_name in config.ARM_CHAINS:
-                            start = chain_starts.get(chain_name, 0)
-                            chain_joints = joints[start:start + config.NUM_JOINTS]
-                            scene_op.update_robot_state(chain_joints, chain_name=chain_name)
-                        # Also store full concatenated state
-                        all_joints = np.concatenate([
-                            joints[chain_starts.get(c, 0):chain_starts.get(c, 0) + config.NUM_JOINTS]
-                            for c in config.ARM_CHAINS
-                        ])
-                        scene_op.robot_state.joint_positions = all_joints
-                    else:
-                        # Single-arm extraction
-                        arm_start = getattr(config, "ARM_QPOS_START", 0)
-                        if arm_start > 0:
-                            arm_joints = joints[arm_start:arm_start + config.NUM_JOINTS]
-                        elif len(joints) >= 20:
-                            # Legacy: Hunter model — skip freejoint(7) + wheels(6) = 13
-                            arm_joints = joints[13:13 + config.NUM_JOINTS]
-                        else:
-                            arm_joints = joints[:config.NUM_JOINTS]
-                        scene_op.update_robot_state(arm_joints)
-                except Exception as e:
-                    print(f"[Scene] Robot state error: {e}")
-                    
+                # arm_joint_state, by chain and joint name; None: refused, reason printed
+                positions = state_input.read(event["value"])
+                if positions is not None:
+                    scene_op.update_from_chains(positions)
+
             elif input_id == "scene_command":
                 # Process scene command
                 try:

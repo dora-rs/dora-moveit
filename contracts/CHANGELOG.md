@@ -11,6 +11,11 @@
   `setpoint_out`, `trajectory_out`). New
   optional key `deprecated` on an entry; `joint_commands`, `joint_positions`, `joint_state`, `robot_state` carry it.
   A package manifest that requires `port_types: ">=1.0,<2"` is rejected from now on.
+- `port_types` 2.0, the encoding change the entry above announced: `joint_state` (IK seed) and `robot_state`
+  (planning scene) are now `uint8[] json` in the `arm_joint_state` format, read by joint name against the arm
+  description; dataflows wire the adapter's `arm_joint_state` to them. They are no longer `deprecated` (the core
+  reads them). `joint_positions` has no core consumer any more (MoveGroup, DualMoveGroup and MotionCommander read
+  `arm_joint_state`). No further version change: this is part of the 2.0 step.
 
 ## 2026-12-02
 

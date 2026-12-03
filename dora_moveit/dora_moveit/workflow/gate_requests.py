@@ -1,0 +1,92 @@
+"""stop / estop / release through the safety gate, shared by MoveGroup and DualMoveGroup.
+
+Outputs ``stop_request`` ``{"id"}``, ``estop_request`` ``{"reason"}``, ``release_request`` ``{"id"}``; input
+``gate_status`` (docs/ARM_CONTROLLER_CONTRACT.md, Core side). The gate forwards a request id unchanged and reports
+the adapter's last ``arm_status`` in ``gate_status.adapter``, so a stop is confirmed when that shows our id as
+``confirmed``.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import os
+from typing import Optional
+
+from dora_moveit.controller.messages import encode_estop, encode_request
+
+_request_counter = itertools.count(1)
+
+
+def request_id(kind: str) -> str:
+    """An id unique in this process and across calls (the gate and the adapter match answers by id)."""
+    return f"mg-{kind}-{os.getpid()}-{next(_request_counter)}"
+
+
+def _decode_json(value) -> dict:
+    if hasattr(value, "to_pylist"):
+        raw = bytes(value.to_pylist())
+    else:
+        raw = bytes(value)
+    return json.loads(raw.decode("utf-8"))
+
+
+class GateRequests:
+    """Mixin: needs ``self._node`` and ``self._poll_until(condition, timeout)``."""
+
+    _gate_status: Optional[dict] = None
+    _gate_status_count = 0  # gate_status messages received so far
+
+    def _handle_gate_status(self, event) -> None:
+        status = _decode_json(event["value"])
+        if not isinstance(status, dict):
+            raise ValueError("gate_status: expected a JSON object")
+        self._gate_status = status
+        self._gate_status_count += 1
+
+    def _adapter_stop(self) -> Optional[dict]:
+        adapter = (self._gate_status or {}).get("adapter") or {}
+        stop = adapter.get("stop")
+        return stop if isinstance(stop, dict) else None
+
+    def stop(self, wait: bool = True, timeout: float = 3.0) -> bool:
+        """Stop the arm: send ``stop_request`` and wait until the adapter confirms it is still.
+
+        Returns True when the adapter reports this stop ``confirmed``; False when it reports ``failed`` or no
+        answer arrives within ``timeout`` s. With ``wait=False`` the request is sent and True is returned.
+        """
+        rid = request_id("stop")
+        self._node.send_output("stop_request", encode_request(rid))
+        if not wait:
+            return True
+        answer = {}
+
+        def answered() -> bool:
+            stop = self._adapter_stop()
+            if stop is not None and stop.get("id") == rid and stop.get("state") in ("confirmed", "failed"):
+                answer["state"] = stop["state"]
+                return True
+            return False
+
+        self._poll_until(answered, timeout=timeout)
+        return answer.get("state") == "confirmed"
+
+    def estop(self, reason: str = "move_group") -> None:
+        """Emergency stop: send ``estop_request``. The gate latches until ``release()``."""
+        self._node.send_output("estop_request", encode_estop(reason))
+
+    def release(self, timeout: float = 3.0) -> bool:
+        """Clear the estop latch: send ``release_request`` and wait for a ``gate_status`` with ``latched`` false.
+
+        Only a gate_status received after the request counts. Returns False when the gate is still latched after
+        ``timeout`` s (for example the adapter refused the release). The arm does not resume an earlier motion.
+        """
+        rid = request_id("release")
+        seen = self._gate_status_count
+        self._node.send_output("release_request", encode_request(rid))
+
+        def unlatched() -> bool:
+            return (self._gate_status_count > seen and self._gate_status is not None
+                    and self._gate_status.get("latched") is False)
+
+        return self._poll_until(unlatched, timeout=timeout)

@@ -1,7 +1,7 @@
 # Port types 2.0: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
 # ports as they were at the start of the hardware-decoupling work; 2.0 adds the arm controller contract's ports
-# (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state change to JSON when the
-# core switches to the contract (a major change); until then they keep their 1.0 entries. A test scans the
+# (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state changed from float32[] to
+# JSON (arm_joint_state) when the core switched to the contract (a major change, A2). A test scans the
 # core's send_output("...") and input ids and fails when a port is missing here or registered but unused
 # (a `deprecated` port may be unused).
 #
@@ -17,24 +17,24 @@ types:
     encoding: float32[]
     unit: rad
     producers: [hardware node, simulator]
-    consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
-    note: the simulator's full qpos; the core slices the arm joints with the sim layout fields (the executor reads
-      arm_joint_state since A2)
+    consumers: [app]
+    note: the simulator's full qpos; until A2 the core sliced the arm joints out of it with the sim layout fields.
+      Since A2 the core reads arm_joint_state; example apps that read the simulator's qpos still use this port
     deprecated: "A2: core no longer reads/sends it"
   - name: joint_state/v1
-    encoding: float32[]
-    unit: rad
-    producers: [hardware node, simulator]
+    encoding: uint8[] json
+    unit: rad, rad/s
+    producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [ik_solver.ik_op]
-    note: the IK seed; same values as joint_positions
-    deprecated: "A2: core no longer reads/sends it"
+    note: "the IK seed. A2: the adapter's arm_joint_state wired in under this input name, read by joint name
+      against the description (was float32[] qpos, the same values as joint_positions)"
   - name: robot_state/v1
-    encoding: float32[]
-    unit: rad
-    producers: [hardware node, simulator]
+    encoding: uint8[] json
+    unit: rad, rad/s
+    producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [motion_planner.planning_scene_op]
-    note: same values as joint_positions
-    deprecated: "A2: core no longer reads/sends it"
+    note: "A2: the adapter's arm_joint_state wired in under this input name, read by chain and joint name against
+      the description (was float32[] qpos, the same values as joint_positions)"
   - name: joint_commands/v1
     encoding: float32[]
     unit: rad
@@ -137,8 +137,7 @@ types:
   - name: arm_status/v1
     encoding: uint8[] json
     producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
-    consumers: [safety.arm_gate, trajectory_execution.trajectory_executor, workflow.move_group,
-                workflow.dual_move_group]
+    consumers: [safety.arm_gate, trajectory_execution.trajectory_executor]
     note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault}; on change, else at least every 0.2 s"
   - name: joint_setpoint/v1
     encoding: uint8[] json
@@ -176,6 +175,8 @@ types:
     encoding: uint8[] json
     producers: [safety.arm_gate]
     consumers: [workflow.move_group, workflow.dual_move_group, app]
+    note: "{stamp, mode, latched, latch_reason, dropped, last_drop, adapter: the adapter's last arm_status or null};
+      MoveGroup.stop() waits for adapter.stop with its id, release() for latched false"
   - name: setpoint_out/v1
     encoding: uint8[] json
     unit: rad
