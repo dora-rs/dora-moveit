@@ -7,14 +7,15 @@ For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the pr
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
 judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL`` (with
 ``(overridden: K=V)`` after it when ``--set`` changed a tolerance); the report is ``DIR/report.json``. Exit 0: no
-FAIL; 1: a check failed; 2: usage or environment error; 130: interrupted. Ctrl-C: ``dora run`` gets one SIGINT and
-up to 15 s to stop the adapter gracefully (then SIGTERM, SIGKILL 5 s later); no further scenario starts and no
-report is written.
+FAIL; 1: a check failed; 2: usage or environment error; 130: interrupted. Ctrl-C, SIGTERM or SIGHUP: ``dora run``
+gets one SIGINT and up to 15 s to stop the adapter gracefully (then SIGTERM, SIGKILL 5 s later); no further scenario
+starts and no report is written. On Linux ``dora run`` also gets SIGINT if this process is killed.
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import dataclasses
 import json
 import math
@@ -24,6 +25,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
@@ -115,21 +117,51 @@ def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, o
 
 
 def _say(text: str) -> None:
-    print(f"[l1] {text}", file=sys.stderr, flush=True)
+    try:
+        print(f"[l1] {text}", file=sys.stderr, flush=True)
+    except OSError:
+        pass  # the terminal is gone (SIGHUP): stopping the arm matters more than the message
 
 
-def _wait_ignoring_ctrl_c(proc: subprocess.Popen, timeout: float) -> bool:
-    """Wait up to ``timeout`` s for ``proc``; further Ctrl-C are not forwarded. True: it exited."""
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-            return True
-        except subprocess.TimeoutExpired:
-            return False
-        except KeyboardInterrupt:
-            _say(f"still waiting for dora run to stop its nodes (at most {max(0.0, deadline - time.monotonic()):.0f}"
-                 f" s more); Ctrl-C again is not forwarded")
+# Ctrl-C, a closed terminal and a plain kill all take the same graceful path while a scenario runs.
+GRACEFUL_SIGNALS = tuple(getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n))
+_PR_SET_PDEATHSIG = 1
+
+
+def _ignore_graceful_signals() -> None:
+    for s in GRACEFUL_SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+
+
+def _interrupted(signum, frame) -> None:
+    _ignore_graceful_signals()  # first thing: a fast second signal cannot escape the forward and the wait
+    raise KeyboardInterrupt
+
+
+def _pdeathsig_preexec() -> Optional[Callable[[], None]]:
+    """Linux: ``dora run`` gets SIGINT when this process dies, even by SIGKILL (prctl PR_SET_PDEATHSIG)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+    except (OSError, AttributeError):
+        return None
+    parent = os.getpid()
+
+    def preexec() -> None:
+        prctl(_PR_SET_PDEATHSIG, int(signal.SIGINT), 0, 0, 0)
+        if os.getppid() != parent:  # the runner died before prctl took effect: do not start dora at all
+            os._exit(1)
+    return preexec
+
+
+def _wait(proc: subprocess.Popen, timeout: float) -> bool:
+    """Wait up to ``timeout`` s for ``proc``. True: it exited."""
+    try:
+        proc.wait(timeout=timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
@@ -143,29 +175,42 @@ def run_dora(cmd: Sequence[str], cwd: Path, env: Dict[str, str], log, grace_s: f
              term_grace_s: float = TERM_GRACE_S) -> int:
     """Run ``dora run`` to its end; returns its exit code.
 
-    On Ctrl-C (KeyboardInterrupt) dora run gets one SIGINT, so it stops the dataflow and the adapter node gets its
-    graceful stop (a real arm's node may damp and disable its motors). The child runs in its own process group, so
-    the terminal's Ctrl-C reaches only this process, which forwards exactly that one SIGINT. The runner then waits
-    up to ``grace_s`` without killing; only after that SIGTERM, and SIGKILL ``term_grace_s`` later. Then the
-    KeyboardInterrupt is raised again, so no further scenario starts and no report is written.
+    On Ctrl-C, SIGTERM or SIGHUP (a closed terminal) dora run gets one SIGINT, so it stops the dataflow and the
+    adapter node gets its graceful stop (a real arm's node may damp and disable its motors). The child runs in its
+    own process group, so the terminal's Ctrl-C reaches only this process, which forwards exactly that one SIGINT;
+    on Linux the child also gets SIGINT if this process dies (even by SIGKILL). From the first signal on, further
+    ones are ignored. The runner waits up to ``grace_s`` without killing; only after that SIGTERM, and SIGKILL
+    ``term_grace_s`` later. Then the handlers are restored and KeyboardInterrupt is raised again, so no further
+    scenario starts and no report is written.
     """
-    proc = subprocess.Popen(list(cmd), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
-                            stderr=subprocess.STDOUT, start_new_session=True)
+    main_thread = threading.current_thread() is threading.main_thread()
+    saved = {s: signal.getsignal(s) for s in GRACEFUL_SIGNALS} if main_thread else {}
     try:
-        return proc.wait()
-    except KeyboardInterrupt:
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGINT)
-        _say(f"interrupted: sent SIGINT to dora run; waiting up to {grace_s:.0f} s for the adapter to stop")
-        if not _wait_ignoring_ctrl_c(proc, grace_s):
-            _say(f"dora run did not exit within {grace_s:.0f} s: SIGTERM")
-            _signal_group(proc, signal.SIGTERM)
-            if not _wait_ignoring_ctrl_c(proc, term_grace_s):
-                _say(f"dora run did not exit within {term_grace_s:.0f} s of SIGTERM: SIGKILL")
-                _signal_group(proc, signal.SIGKILL)
-                proc.wait()
-        _say(f"dora run exited ({proc.returncode})")
-        raise
+        for s in saved:
+            signal.signal(s, _interrupted)
+        proc = subprocess.Popen(list(cmd), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=_pdeathsig_preexec())
+        try:
+            return proc.wait()
+        except KeyboardInterrupt:
+            if main_thread:
+                _ignore_graceful_signals()
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+            _say(f"interrupted: sent SIGINT to dora run; waiting up to {grace_s:.0f} s for the adapter to stop "
+                 f"(further Ctrl-C is ignored)")
+            if not _wait(proc, grace_s):
+                _say(f"dora run did not exit within {grace_s:.0f} s: SIGTERM")
+                _signal_group(proc, signal.SIGTERM)
+                if not _wait(proc, term_grace_s):
+                    _say(f"dora run did not exit within {term_grace_s:.0f} s of SIGTERM: SIGKILL")
+                    _signal_group(proc, signal.SIGKILL)
+                    proc.wait()
+            _say(f"dora run exited ({proc.returncode})")
+            raise
+    finally:
+        for s, h in saved.items():
+            signal.signal(s, h)
 
 
 def run_scenario(dora: str, scn_dir: Path, scenario: str, length: float, denv: Dict[str, str]) -> dict:
@@ -325,7 +370,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("interrupted: no further scenario started, no report written", file=sys.stderr)
+        try:
+            print("interrupted: no further scenario started, no report written", file=sys.stderr)
+        except OSError:
+            pass
         return 130
     for c in report["checks"]:
         print(f"{c['status']} {c['id']} {c['detail']}")

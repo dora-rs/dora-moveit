@@ -2,6 +2,7 @@ import dataclasses
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -112,8 +113,8 @@ def _stub_cmd(tmp_path, mode):
     return [sys.executable, str(script), str(tmp_path / "signals.txt"), mode]
 
 
-def _ctrl_c_after_ready(tmp_path, times=1, gap=0.2):
-    """What a terminal Ctrl-C does to this process: SIGINT, once the stub child has its handlers."""
+def _ctrl_c_after_ready(tmp_path, times=1, gap=0.2, sig=signal.SIGINT):
+    """What a terminal Ctrl-C does to this process: SIGINT (or ``sig``), once the stub child has its handlers."""
     def fire():
         deadline = time.monotonic() + 10
         while "ready" not in _signals(tmp_path):
@@ -121,7 +122,7 @@ def _ctrl_c_after_ready(tmp_path, times=1, gap=0.2):
                 return  # the child never started: do not interrupt the test session
             time.sleep(0.02)
         for _ in range(times):
-            os.kill(os.getpid(), signal.SIGINT)
+            os.kill(os.getpid(), sig)
             time.sleep(gap)
     th = threading.Thread(target=fire, daemon=True)
     th.start()
@@ -189,3 +190,65 @@ def test_interrupted_run_writes_no_report_and_exits_130(tmp_path, monkeypatch, c
     assert not (tmp_path / "report.json").exists()
     out = capsys.readouterr()
     assert "PASS" not in out.out and "interrupted" in out.err
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_sigterm_and_sighup_take_the_graceful_path(tmp_path, sig):
+    # a closed terminal (SIGHUP) or a plain kill (SIGTERM) must stop the arm like Ctrl-C does
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    log = (tmp_path / "dora.log").open("w")
+    th = _ctrl_c_after_ready(tmp_path, sig=sig)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    th.join()
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+    assert {s: signal.getsignal(s) for s in before} == before    # handlers restored afterwards
+
+
+def test_signals_are_ignored_from_the_interrupt_on(tmp_path, monkeypatch):
+    # a fast second Ctrl-C must not escape between catching the first one and entering the wait
+    seen = []
+    monkeypatch.setattr(run, "_say", lambda text: seen.append(
+        (text, [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)])))
+    log = (tmp_path / "dora.log").open("w")
+    _ctrl_c_after_ready(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    assert seen and all(h == [signal.SIG_IGN] * 3 for _, h in seen)
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_rapid_ctrl_c_presses_do_not_escape(tmp_path):
+    log = (tmp_path / "dora.log").open("w")
+    th = _ctrl_c_after_ready(tmp_path, times=20, gap=0.0)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    th.join()
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+
+
+WRAPPER = r'''
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from arm_l1 import run
+with open(sys.argv[2], "w") as log:
+    run.run_dora(sys.argv[3:], os.getcwd(), dict(os.environ), log)
+'''
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
+def test_dora_run_gets_sigint_when_the_runner_is_killed(tmp_path):
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(WRAPPER)
+    parent = subprocess.Popen([sys.executable, str(wrapper), str(run.HERE.parent), str(tmp_path / "dora.log")]
+                              + _stub_cmd(tmp_path, "graceful"), cwd=tmp_path)
+    deadline = time.monotonic() + 10
+    while "ready" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "ready" in _signals(tmp_path)
+    parent.kill()                                                # SIGKILL: no handler of the runner runs
+    parent.wait()
+    deadline = time.monotonic() + 5
+    while "exit" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]

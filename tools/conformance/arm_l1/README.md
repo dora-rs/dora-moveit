@@ -66,12 +66,14 @@ exit is the event under test and the adapter keeps running until `--stop-after`.
 **Ctrl-C (an operator at a real arm).** Press Ctrl-C once and wait. `dora run` runs in its own process group, so
 the terminal's Ctrl-C reaches only `run.py`, which sends `dora run` exactly one SIGINT. dora then stops the
 dataflow and the adapter node gets its normal stop event, so it can stop the arm its own way (a real arm's node
-may damp and disable its motors; the node's exit lines are in `<work>/<scenario>/dora.log`). `run.py` waits up to
-15 s for `dora run` to exit and kills nothing in that time; further Ctrl-C presses are not forwarded (it prints
-how long it still waits). Only after 15 s it sends SIGTERM to `dora run` and its nodes, and SIGKILL 5 s later.
-Then it stops: no further scenario starts, no `report.json` is written (one left from an earlier run in the same
-`--work` is removed at the start of every run), and it exits with code 130. A hardware cut-off (the arm's power
-switch) is the operator's means when the node does not stop the arm; the runner's escalation is not one.
+may damp and disable its motors; the node's exit lines are in `<work>/<scenario>/dora.log`). SIGTERM to `run.py`
+and SIGHUP (the terminal closed) take the same path. From the first of these signals on, `run.py` ignores further
+ones, and waits up to 15 s for `dora run` to exit, killing nothing in that time. Only after 15 s it sends SIGTERM
+to `dora run` and its nodes, and SIGKILL 5 s later. Then it stops: no further scenario starts, no `report.json` is
+written (one left from an earlier run in the same `--work` is removed at the start of every run), and it exits
+with code 130. On Linux `dora run` is also started with `PR_SET_PDEATHSIG` = SIGINT, so it gets the same SIGINT
+if `run.py` itself is killed (even by SIGKILL); then nothing escalates after it. A hardware cut-off (the arm's
+power switch) is the operator's means when the node does not stop the arm; the runner's escalation is not one.
 
 The probe starts its script at the first `arm_joint_state` it receives and builds the motion from that measured
 position, first moved 0.01 rad inside the limits if it reads past one (an arm resting on a hard stop), so that no
@@ -122,7 +124,7 @@ the position at t.
 | `A6.estop_latched` | `estop` | `estop` is non-null in every `arm_status` from the first one reporting it until the release; commands keep coming for at least 0.5 s after `confirmed` (or the confirm limit; else FAIL: the latch was not tested); the truth moves < `still_position_eps` from `confirmed` to the release |
 | `A6.release_explicit` | `estop` | `estop` stays non-null until the release; the release's id is answered `done` with `estop` null within 1.0 s; the truth moves < `still_position_eps` from then until the next command; that command is reached within `arrival_tolerance` 1.0 s after it (a trajectory: after its last point) |
 | `A6.estop_malformed` | `estop_bad` | As `A6.estop_two_step` |
-| `A7.limits_refused` | `limits` | The truth never passes a limit by more than 0.005 rad beyond how far its first sample was already past that limit (an arm resting on its hard stop reads past a limit before anything is commanded; per joint and limit, violation = (lower − q) − max(0, lower − q_start), likewise for upper); within 0.5 s of the first command the refusal is reported: setpoint mode `fault` starting `setpoint_refused`; trajectory mode the trajectory's `execution` goes to `failed` without being `accepted` or `running` first (or a `setpoint_refused` / `trajectory_refused` fault) |
+| `A7.limits_refused` | `limits` | The truth never passes a limit by more than 0.005 rad beyond how far its first sample was already past that limit (an arm resting on its hard stop reads past a limit before anything is commanded; per joint and limit, violation = (lower − q) − max(0, lower − q_start), likewise for upper). A first sample more than `start_limit_tolerance` (0.05 rad) past a limit is not excused: FAIL; within 0.5 s of the first command the refusal is reported: setpoint mode `fault` starting `setpoint_refused`; trajectory mode the trajectory's `execution` goes to `failed` without being `accepted` or `running` first (or a `setpoint_refused` / `trajectory_refused` fault) |
 | `A8.upstream_lost` | `upstream` | The truth is at rest from some time ≤ `upstream_lost_s` + 0.5 s after the probe's last recorded message (it exits then); the truth log must reach that far |
 
 A check whose scenario did not produce a record or a truth log FAILs and names the scenario's `dora.log`.
