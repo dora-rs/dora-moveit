@@ -55,17 +55,10 @@ def test_core_operators_only_use_registered_ports():
     assert used <= registered, sorted(used - registered)
 
 
-# Contract ports whose core users land in later A2 tasks (executor, gate).
-# Each task deletes the entries it makes real; this set is empty when A2 is done.
-NOT_YET_USED_A2 = {
-    "gate_status", "stop_request", "estop_request", "release_request",
-}
-
-
 def test_every_registered_port_is_used():
     # a deprecated port is one the core no longer reads or sends: it may have no core user
     registered = {t.name.split("/")[0] for t in load_port_types() if not t.deprecated}
-    unused = registered - ports_used_by_core() - NOT_YET_USED_A2
+    unused = registered - ports_used_by_core()
     assert not unused, sorted(unused)
 
 

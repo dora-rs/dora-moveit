@@ -188,6 +188,18 @@ types:
     producers: [trajectory_execution.trajectory_executor]
     consumers: [safety.arm_gate]
     note: same message as joint_trajectory, before the gate
+  - name: setpoint_in/v1
+    encoding: uint8[] json
+    unit: rad
+    producers: [trajectory_execution.trajectory_executor]
+    consumers: [safety.arm_gate]
+    note: the gate's input name for the executor's setpoint_out (wired in the dataflow)
+  - name: trajectory_in/v1
+    encoding: uint8[] json
+    unit: rad, s
+    producers: [trajectory_execution.trajectory_executor]
+    consumers: [safety.arm_gate]
+    note: the gate's input name for the executor's trajectory_out (wired in the dataflow)
   - name: stop_request/v1
     encoding: uint8[] json
     producers: [workflow.move_group, workflow.dual_move_group, app]
