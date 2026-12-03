@@ -14,13 +14,13 @@ dora 1.1.
 
 ```bash
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \
-    --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--only <check id prefix>]
+    --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>]
 .venv/bin/python tools/conformance/arm_l1/selftest.py [--work DIR] [--case NAME ...]
 ```
 
 | Command | What it does |
 |---|---|
-| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL`. Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable) |
+| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL`. Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)` |
 | `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes; every check PASS or SKIP) and against each of 9 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 5 minutes |
 
 Examples (the reference stand-ins on the reference arm):
@@ -31,6 +31,15 @@ Examples (the reference stand-ins on the reference arm):
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m dora_moveit.controller.reference_trajectory" \
     --mode trajectory --description tools/conformance/arm_l1/ref_arm.arm.yaml --work /tmp/arm_l1_tr
 ```
+
+A real arm that arrives within 0.04 rad instead of 0.02 checks against its own tolerance:
+
+```bash
+.venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
+    --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 --set arrival_tolerance=0.04
+```
+
+Set the same value for the executor (`ARRIVAL_TOLERANCE`).
 
 Exit codes: 0 no FAIL (for `selftest.py`: every case as expected); 1 a FAIL (a case not as expected); 2 usage or
 environment error (bad arguments, description that does not load, `dora` not found), with one line on stderr.

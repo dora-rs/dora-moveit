@@ -1,7 +1,7 @@
 """L1 conformance run of an arm adapter node against the arm controller contract (docs/ARM_CONTROLLER_CONTRACT.md).
 
     python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \\
-        --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--only <id prefix>]
+        --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <id prefix>]
 
 For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the probe and the adapter under test,
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
@@ -12,7 +12,9 @@ judges the probe's record and the truth log. Prints one line per check and ``lev
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
+import math
 import os
 import shlex
 import shutil
@@ -201,9 +203,13 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     results = judge(mode, spec, {c: np.array(v) for c, v in lower.items()},
                     {c: np.array(v) for c, v in upper.items()}, d, work, scenarios, only)
     failed = any(r.status == "FAIL" for r in results)
+    overridden = {f.name: getattr(d, f.name) for f in dataclasses.fields(d)
+                  if getattr(d, f.name) != getattr(DEFAULTS, f.name)}
     level = "L1 FAIL" if failed else "L1 PASS"
+    if overridden:
+        level += " (overridden: " + ", ".join(f"{k}={v:g}" for k, v in overridden.items()) + ")"
     report = {"adapter": adapter, "mode": mode, "description": str(description), "env": env or {}, "only": only,
-              "level": level, "partial": bool(only), "scenarios": runs,
+              "level": level, "defaults_overridden": overridden, "partial": bool(only), "scenarios": runs,
               "checks": [{"id": r.id, "status": r.status, "detail": r.detail} for r in results]}
     (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
@@ -219,6 +225,26 @@ def _env_pairs(values: Sequence[str]) -> Dict[str, str]:
     return out
 
 
+def parse_overrides(values: Sequence[str]) -> ContractDefaults:
+    """``K=V`` pairs (``--set``) -> the contract defaults with those fields replaced; V a finite positive number."""
+    names = [f.name for f in dataclasses.fields(ContractDefaults)]
+    kv = {}
+    for v in values:
+        k, sep, val = v.partition("=")
+        if not sep:
+            raise UsageError(f"--set {v!r}: expected K=V")
+        if k not in names:
+            raise UsageError(f"--set {k}: unknown field; choose from {', '.join(names)}")
+        try:
+            x = float(val)
+        except ValueError:
+            raise UsageError(f"--set {v!r}: {val!r} is not a number") from None
+        if not math.isfinite(x) or x <= 0:
+            raise UsageError(f"--set {v!r}: the value must be a finite number above 0")
+        kv[k] = x
+    return dataclasses.replace(DEFAULTS, **kv)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     p = argparse.ArgumentParser(description="L1 conformance run of an arm adapter node (arm controller contract).")
     p.add_argument("--adapter", required=True, help='dora node path, or "python -m <module>"')
@@ -226,11 +252,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--description", required=True, help="arm description file (arm.yaml)")
     p.add_argument("--work", required=True, help="work directory (dataflows, records, truth logs, report.json)")
     p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra env for the adapter node")
+    p.add_argument("--set", action="append", default=[], metavar="K=V", dest="overrides",
+                   help="override a contract tolerance, e.g. arrival_tolerance=0.04 (repeatable); recorded in the report")
     p.add_argument("--only", help="only checks whose id starts with this (and the scenarios they need)")
     args = p.parse_args(argv)
     try:
+        d = parse_overrides(args.overrides)
         report = run_l1(args.adapter, args.mode, Path(args.description), Path(args.work), _env_pairs(args.env),
-                        args.only)
+                        args.only, d=d)
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

@@ -207,7 +207,7 @@ adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_
 # the adapter as a dora node path
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter my_arm_adapter.py \
     --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
-    [--env K=V ...] [--only <check id prefix>]
+    [--env K=V ...] [--set K=V ...] [--only <check id prefix>]
 
 # the adapter as a Python module
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
@@ -218,10 +218,12 @@ adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_
 `level: L1 PASS|FAIL`, writes `report.json` under `--work`, and exits 0 when no check failed. Scenarios, checks and
 the truth log format: [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
 
-The checks use the contract's default tolerances; `run.py` has no option to change them yet. An arm that cannot
-meet a default (for example arrival within 0.02 rad) records in its L1 report which checks fail only for that
-reason, with the measured value, and sets the wider value for the executor (`ARRIVAL_TOLERANCE`). Record a passing
-run under `verified` in the manifest.
+The checks use the contract's default tolerances unless overridden with `--set K=V` (repeatable; any field of
+`ContractDefaults`, a finite positive number). An arm that cannot meet a default (for example arrival within
+0.02 rad) runs with the wider value, e.g. `--set arrival_tolerance=0.04`, and sets the same value for the executor
+(`ARRIVAL_TOLERANCE`). The report then carries `defaults_overridden` and a level such as
+`L1 PASS (overridden: arrival_tolerance=0.04)`, so a relaxed pass is never mistaken for a default one. Record a
+passing run under `verified` in the manifest.
 
 ### 5. Write down the remaining risks
 
@@ -236,7 +238,7 @@ accepts, at least:
 - **Estop is not a brake.** The contract's estop is a software stop through the adapter. If the hardware's
   "stop" only damps or holds with motor torque (no mechanical brake, no power cut), say so, and what happens when
   torque is lost. It does not replace the machine's hardware emergency stop.
-- **Changed tolerances** and every L1 check that fails or is skipped for the arm, with the reason.
+- **Changed tolerances** (the `--set` values and why) and every L1 check that fails or is skipped for the arm, with the reason.
 - **What L1 does not check, or checks only in part** (contract checklist items 12, 15, 17, 18): restart while
   latched (item 12; L1 checks the latch, not a restart); refusal of bad names, non-finite values and a bad
   `expires_in` (item 15: L1 checks it only in part, with an out-of-limit value, `A7.limits_refused`); link loss
