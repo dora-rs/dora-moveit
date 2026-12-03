@@ -479,3 +479,43 @@ def test_contract_node_status_cadence(node):
     assert sum(1 for p, _ in node.sent if p == "arm_joint_state") == 51
     node.feed(_input("estop", encode_estop("x")))
     assert decode_status(_last(node.sent, "arm_status")).estop.reason == "x"
+
+
+def test_contract_node_repeated_stop_and_estop_are_one(node):
+    # the gate re-sends stop (same id) and estop until the adapter reports them; a copy changes nothing
+    home = np.array(load_arm_description(GEN72_DESC).chains[0].named_poses["home"])
+    goal = home + np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    for seq in range(30):
+        node.feed(_input("joint_setpoint", encode(Setpoint(seq, 0.1, {"main": ChainTarget(GEN72_NAMES,
+                                                                                            tuple(goal))}))))
+        node.tick()
+    n0 = len(node.sent)
+    node.feed(_input("stop", encode_request("s1")))
+    node.tick(2)
+    node.feed(_input("stop", encode_request("s1")))  # re-sent while the first may still be issued
+    node.tick(40)
+    assert decode_status(_last(node.sent, "arm_status")).stop.state == "confirmed"
+    held = decode_state(_last(node.sent, "arm_joint_state")).chains["main"].position
+    node.feed(_input("stop", encode_request("s1")))  # a late copy
+    node.tick(50)
+    states = [decode_status(v).stop.state for p, v in node.sent[n0:] if p == "arm_status"]
+    k = states.index("confirmed")
+    assert set(states[:k]) == {"issued"} and set(states[k:]) == {"confirmed"}  # never back to issued
+    now = decode_state(_last(node.sent, "arm_joint_state")).chains["main"].position
+    assert np.max(np.abs(np.array(now) - np.array(held))) < 0.002
+
+    node.feed(_input("estop", encode_estop("a")))
+    node.tick(30)
+    node.feed(_input("estop", encode_estop("b")))  # re-sent (or a second source): the first reason stays
+    st = decode_status(_last(node.sent, "arm_status"))
+    assert st.estop.reason == "a" and st.estop.state == "confirmed"
+
+
+def test_contract_node_huge_integer_is_refused_not_a_crash(node):
+    node.tick(2)
+    raw = b'{"seq":1,"expires_in":0.1,"chains":{"main":{"names":["joint1"],"position":[1' + b"0" * 400 + b']}}}'
+    assert node.feed(_input("joint_setpoint", pa.array(list(raw), type=pa.uint8()))) is True
+    assert decode_status(_last(node.sent, "arm_status")).fault == "setpoint_refused:not_finite"
+    big_expiry = Setpoint(2, 100.0, {"main": ChainTarget(GEN72_NAMES, tuple([0.0] * 7))})
+    assert node.feed(_input("joint_setpoint", encode(big_expiry))) is True
+    assert decode_status(_last(node.sent, "arm_status")).fault == "setpoint_refused:format"

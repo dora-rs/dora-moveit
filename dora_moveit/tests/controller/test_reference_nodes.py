@@ -325,6 +325,21 @@ def test_reference_trajectory_refused_and_stopped(tmp_path):
     assert r.moved_after(t_c) < 0.01
 
 
+def test_reference_trajectory_repeated_stop_is_one_stop(tmp_path):
+    # the gate re-sends a stop with the same id until it is answered; a later copy changes nothing
+    at = combine(once(0.1, trajectory_ev("x5", [0.0, 2.0], [HOME, FAR])),
+                 once(0.6, _ev("stop", encode_request("s1"))),
+                 once(0.8, _ev("stop", encode_request("s1"))),
+                 once(1.6, _ev("stop", encode_request("s1"))))
+    r = Run(reference_trajectory, tmp_path, 2.5, at=at)
+    t_c, _ = r.first_status(lambda s: s.stop and s.stop.state == "confirmed")
+    assert t_c is not None and t_c < 1.6
+    after = [s.stop.state for t, s in r.statuses if t >= t_c]
+    assert set(after) == {"confirmed"}, after  # never back to issued
+    assert {s.execution.state for t, s in r.statuses if t >= 0.6} == {"stopped"}
+    assert r.moved_after(t_c) < 0.01
+
+
 def test_reference_trajectory_estop_drops_trajectories(tmp_path):
     at = combine(once(0.1, _ev("estop", encode_estop("op"))),
                  once(0.3, trajectory_ev("x4", [0.0, 0.5], [HOME, TARGET])))

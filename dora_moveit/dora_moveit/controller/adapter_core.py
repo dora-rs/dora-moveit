@@ -16,7 +16,9 @@ Rules:
 - ``stop``: hold the current measured position, ``stop = (id, issued)``; ``confirmed`` once the arm is still,
   ``failed`` if it is not within ``stop_confirm_timeout_s``. Only setpoints received after the stop are followed;
   one that resumes tracking while the stop is still ``issued`` settles it as ``failed`` at once (stillness counts
-  for a stop only while the adapter holds for it).
+  for a stop only while the adapter holds for it). A repeated ``stop`` with the id of the current stop, while the
+  adapter still holds for it (``issued`` or ``confirmed``, no setpoint followed since), changes nothing: the gate
+  re-sends a stop until it is answered.
 - ``estop`` and a latching fault: ``estop = (reason, issued)``, ``command`` is ``estop``; ``confirmed`` once still.
   While latched every setpoint is dropped without a fault. Only ``release`` clears the latch: then hold the
   current measured position, ``release = (id, done)``. A release with nothing latched is ``done`` and changes
@@ -94,6 +96,7 @@ class SetpointAdapterCore:
 
         self._stop: Optional[Ack] = None
         self._stop_t = 0.0
+        self._stop_holding = False  # the adapter still holds for self._stop (no setpoint followed since)
         self._estop: Optional[EstopState] = None
         self._estop_t = 0.0
         self._release: Optional[Ack] = None
@@ -144,6 +147,7 @@ class SetpointAdapterCore:
             self._fault = None
         if self._stop is not None and self._stop.state == "issued":
             self._stop = Ack(self._stop.id, "failed")  # overtaken: the arm moves on, it never held for this stop
+        self._stop_holding = False
         self._kind, self._target = "track", q
         self._sp_received, self._sp_expires_in = now, sp.expires_in
 
@@ -164,10 +168,18 @@ class SetpointAdapterCore:
 
     def on_stop(self, id: str, now: float) -> None:
         self._update(now)
+        if self.is_repeated_stop(id):
+            return  # the same stop again (re-sent): the hold, its timer and its answer stay
         self._stop, self._stop_t = Ack(id, "issued"), now
+        self._stop_holding = True
         self._not_before = now
         if not self.latched:  # while latched the estop's hold target stays
             self._hold()
+
+    def is_repeated_stop(self, id: str) -> bool:
+        """``id`` is the current stop's, which is ``issued`` or ``confirmed`` and still held for."""
+        s = self._stop
+        return s is not None and s.id == id and self._stop_holding and s.state in ("issued", "confirmed")
 
     def on_estop(self, reason: str, now: float) -> None:
         self._update(now)

@@ -123,6 +123,8 @@ class TrajectoryStandIn(StandIn):
         self.exec = ExecState(id, "failed", "refused:" + reason)
 
     def do_stop(self, id: str, now: float) -> None:
+        if self.core.is_repeated_stop(id):
+            return  # a re-sent stop: nothing new
         self._end("stopped", "stop")
         super().do_stop(id, now)
 

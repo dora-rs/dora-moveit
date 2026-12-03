@@ -322,3 +322,46 @@ def test_stop_confirmed_before_newer_setpoint_stays_confirmed(core_with_state):
     assert core.status(1.0).stop == Ack("s1", "confirmed")
     core.on_setpoint(sp(Q0 + 0.1, expires_in=1.0), 1.1)
     assert core.status(1.1).stop == Ack("s1", "confirmed") and core.command(1.1).kind == "track"
+
+
+# ---------------------------------------------------------------- a re-sent stop (the gate re-sends until answered)
+
+def test_repeated_stop_same_id_keeps_timer_and_hold(core_with_state):
+    core = core_with_state
+    core.on_setpoint(sp(Q0 + 0.5, expires_in=1.0), 1.0)
+    core.on_state({"main": Q0 + 0.02}, MOVING, 1.05)
+    core.on_stop("s1", 1.1)
+    core.on_state({"main": Q0 + 0.04}, MOVING, 1.3)
+    core.on_stop("s1", 1.3)  # re-sent while issued: the hold target and the timeout stay those of the first
+    assert _hold_at(core.command(1.3), Q0 + 0.02)
+    t = 1.1 + DEFAULTS.stop_confirm_timeout_s + 0.01
+    core.on_state({"main": Q0 + 0.05}, MOVING, t)
+    assert core.status(t).stop == Ack("s1", "failed")
+
+
+def test_repeated_stop_after_confirmed_stays_confirmed(core_with_state):
+    core = core_with_state
+    core.on_stop("s1", 1.0)
+    core.on_state({"main": Q0}, STILL, 1.05)
+    assert core.status(1.05).stop == Ack("s1", "confirmed")
+    core.on_state({"main": Q0 + 0.001}, STILL, 1.1)
+    core.on_stop("s1", 1.2)  # late copy of the same stop
+    assert core.status(1.2).stop == Ack("s1", "confirmed")
+    assert _hold_at(core.command(1.2), Q0)
+
+
+def test_same_stop_id_after_tracking_or_failure_is_a_new_stop(core_with_state):
+    core = core_with_state
+    core.on_stop("s1", 1.0)
+    core.on_state({"main": Q0}, STILL, 1.05)
+    core.on_setpoint(sp(Q0 + 0.3, expires_in=1.0), 1.1)  # followed: the arm no longer holds for s1
+    core.on_state({"main": Q0 + 0.02}, MOVING, 1.15)
+    core.on_stop("s1", 1.2)  # an id reused by a new stop (for example "malformed_stop")
+    assert core.status(1.2).stop == Ack("s1", "issued")
+    assert _hold_at(core.command(1.2), Q0 + 0.02)
+    # a stop that failed is not repeated either: the same id again is a new stop with a new timeout
+    t = 1.2 + DEFAULTS.stop_confirm_timeout_s + 0.01
+    core.on_state({"main": Q0 + 0.03}, MOVING, t)
+    assert core.status(t).stop == Ack("s1", "failed")
+    core.on_stop("s1", t + 0.1)
+    assert core.status(t + 0.1).stop == Ack("s1", "issued")

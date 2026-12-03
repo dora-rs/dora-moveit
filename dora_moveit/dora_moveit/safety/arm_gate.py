@@ -18,6 +18,13 @@ Rules:
   trajectory until the adapter reports that stop id ``confirmed`` or ``failed``, or ``stop_confirm_timeout_s`` +
   0.5 s pass without an answer (``last_drop = "stop_unanswered"``). Setpoints already in flight when the stop went
   out would otherwise overtake it and make the adapter settle the stop as ``failed``.
+- A setpoint or trajectory dropped because a stop is pending or an estop is latched also sends ``halt`` to the
+  executor (``{"reason": "stop_pending"}`` or ``{"reason": "estop_latched"}``, at most every ``HALT_REPEAT_S``), so
+  the executor ends that execution as ``stopped``. Without it an execution that started during the hold would keep
+  advancing its path time and resume mid-path, with a position step, once the hold ends.
+- A forwarded ``estop`` is sent again every ``RESEND_S`` until the adapter reports ``estop``; a forwarded ``stop``
+  (same id) until the adapter reports that id ``confirmed`` or ``failed`` or the stop hold times out. A lost
+  message is then repaired; adapters treat a repeated estop or a repeated stop with the same id as one.
 - Nothing from before the latch is replayed after a release.
 - Setpoints and trajectories must match the arm description (chains, joints), be finite and lie within the limits
   (no tolerance: the executor has clamped already); others are dropped, with the reason in ``last_drop``.
@@ -54,12 +61,16 @@ from dora_moveit.controller.messages import (
     decode_trajectory,
     encode,
     order_by_description,
+    valid_expires_in,
 )
 
 Outputs = List[Tuple[str, object]]
 MODE_CHOICES = ("local", "external")
 STOP_ANSWER_MARGIN_S = 0.5
 MALFORMED_STOP = "malformed_stop"
+HALT_REPEAT_S = 0.2  # least interval between two halts sent for dropped motion
+RESEND_S = 0.2       # interval of re-sending an estop or stop the adapter has not acknowledged
+_EPS = 1e-9
 
 
 class ArmGate:
@@ -81,6 +92,9 @@ class ArmGate:
         self._adapter_estop_seen = False  # external mode: the adapter has reported the latched estop
         self._stop_id: Optional[str] = None  # a forwarded stop the adapter has not answered yet
         self._stop_deadline = 0.0
+        self._stop_sent_at = 0.0
+        self._estop_sent_at = 0.0
+        self._drop_halt_at: Optional[float] = None
         self._sent_sig: Optional[tuple] = None
         self._sent_at: Optional[float] = None
 
@@ -128,6 +142,7 @@ class ArmGate:
     def _forward_stop(self, id: str, now: float) -> None:
         self._stop_id = id
         self._stop_deadline = now + DEFAULTS.stop_confirm_timeout_s + STOP_ANSWER_MARGIN_S
+        self._stop_sent_at = now
 
     def _stop_hold(self, now: float) -> bool:
         if self._stop_id is not None and now >= self._stop_deadline:
@@ -139,11 +154,31 @@ class ArmGate:
         self.dropped += 1
         self.last_drop = reason
 
+    def _drop_and_halt(self, reason: str, now: float) -> Outputs:
+        """Drop held-back motion and end the execution that sent it (rate-limited halt)."""
+        self._drop(reason)
+        if self._drop_halt_at is None or now - self._drop_halt_at >= HALT_REPEAT_S - _EPS:
+            self._drop_halt_at = now
+            return [("halt", {"reason": reason})]
+        return []
+
+    def _resend(self, now: float) -> Outputs:
+        """Re-send an estop or stop the adapter has not acknowledged yet."""
+        out: Outputs = []
+        if self.latched and not self._adapter_estop_seen and now - self._estop_sent_at >= RESEND_S - _EPS:
+            self._estop_sent_at = now
+            out.append(("estop", {"reason": self.latch_reason}))
+        if self._stop_hold(now) and now - self._stop_sent_at >= RESEND_S - _EPS:
+            self._stop_sent_at = now
+            out.append(("stop", {"id": self._stop_id}))
+        return out
+
     # ------------------------------------------------------------ requests
 
     def on_estop_request(self, reason: str, now: float) -> Outputs:
         self._latch(reason)
         self._adapter_estop_seen = False
+        self._estop_sent_at = now
         return self._finish([("estop", {"reason": reason}), ("halt", {"reason": f"estop:{reason}"})], now)
 
     def on_stop_request(self, id: str, now: float) -> Outputs:
@@ -218,12 +253,11 @@ class ArmGate:
 
     def on_setpoint(self, sp: Setpoint, now: float) -> Outputs:
         if self.latched:
-            self._drop("estop_latched")
-            return []
+            return self._drop_and_halt("estop_latched", now)
         if self._stop_hold(now):
-            self._drop("stop_pending")
-            return []
-        reason = self._check(sp.chains)
+            return self._drop_and_halt("stop_pending", now)
+        reason = None if valid_expires_in(sp.expires_in) else f"bad_expires_in: {sp.expires_in!r}"
+        reason = reason or self._check(sp.chains)
         if reason:
             self._drop(reason)
             return []  # the reason goes out with the next tick's gate_status (a stream of bad setpoints must not flood)
@@ -231,11 +265,9 @@ class ArmGate:
 
     def on_trajectory(self, tr: Trajectory, now: float) -> Outputs:
         if self.latched:
-            self._drop("estop_latched")
-            return []
+            return self._drop_and_halt("estop_latched", now)
         if self._stop_hold(now):
-            self._drop("stop_pending")
-            return []
+            return self._drop_and_halt("stop_pending", now)
         reason = self._trajectory_problem(tr)
         if reason:
             self._drop(reason)
@@ -263,8 +295,7 @@ class ArmGate:
         return []
 
     def tick(self, now: float) -> Outputs:
-        self._stop_hold(now)
-        return self._finish([], now, heartbeat=True)
+        return self._finish(self._resend(now), now, heartbeat=True)
 
 
 # ---------------------------------------------------------------- dora node

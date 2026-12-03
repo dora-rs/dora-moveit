@@ -81,14 +81,15 @@ def test_estop_request_latches_and_halts(gate):
     assert ("estop", ANY) in [(p, ANY) for p, _ in out]
     assert dict(out)["estop"] == {"reason": "button"}
     assert dict(out)["halt"] == {"reason": "estop:button"}
-    assert gate.on_setpoint(_sp(gate), 0.1) == []
+    assert gate.on_setpoint(_sp(gate), 0.1) == [("halt", {"reason": "estop_latched"})]
     assert gate.latched
 
 
 def test_setpoints_dropped_while_latched(gate):
     gate.on_estop_request("button", 0.0)
-    for i in range(3):
-        assert gate.on_setpoint(_sp(gate), 0.1 + i * 0.02) == []
+    assert gate.on_setpoint(_sp(gate), 0.1) == [("halt", {"reason": "estop_latched"})]
+    for i in range(1, 3):
+        assert gate.on_setpoint(_sp(gate), 0.1 + i * 0.02) == []  # the halt is rate-limited
     assert gate.on_trajectory(_traj(gate), 0.2) == []
     out = gate.tick(0.3)
     st = status_of(out)
@@ -165,7 +166,8 @@ def test_adapter_side_estop_latches_gate(gate):
     assert gate.latched
     assert dict(out)["halt"] == {"reason": "estop:overtemp"}
     assert "estop" not in ports(out)  # the adapter already has it
-    assert gate.on_setpoint(_sp(gate), 0.1) == []
+    assert ports(gate.on_setpoint(_sp(gate), 0.1)) == ["halt"]
+    assert "estop" not in ports(gate.tick(0.5))  # never re-sent: the adapter reported it
 
 
 def test_adapter_side_estop_latches_gate_external(gate_external):
@@ -297,7 +299,7 @@ def test_node_failed_sends_stop_per_affected_input(gate):
 
 def test_in_flight_setpoint_after_stop_is_dropped(gate):
     gate.on_stop_request("s1", 0.0)
-    assert gate.on_setpoint(_sp(gate), 0.02) == []
+    assert gate.on_setpoint(_sp(gate), 0.02) == [("halt", {"reason": "stop_pending"})]
     assert gate.on_trajectory(_traj(gate), 0.03) == []
     st = status_of(gate.tick(0.3))
     assert st["last_drop"] == "stop_pending" and st["dropped"] == 2
@@ -306,7 +308,7 @@ def test_in_flight_setpoint_after_stop_is_dropped(gate):
 def test_motion_passes_after_adapter_confirms_stop(gate):
     gate.on_stop_request("s1", 0.0)
     gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.1)
-    assert gate.on_setpoint(_sp(gate), 0.15) == []
+    assert ports(gate.on_setpoint(_sp(gate), 0.15)) == ["halt"]
     gate.on_arm_status(_status(stop=Ack("other", "confirmed")), 0.2)
     assert gate.on_setpoint(_sp(gate), 0.21) == []
     gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.3)
@@ -322,7 +324,89 @@ def test_motion_passes_after_stop_failed_too(gate):
 
 def test_stop_hold_releases_after_timeout(gate):
     gate.on_stop_request("s1", 0.0)
-    assert gate.on_setpoint(_sp(gate), 2.4) == []
+    assert ports(gate.on_setpoint(_sp(gate), 2.4)) == ["halt"]
     sp = _sp(gate)
     assert gate.on_setpoint(sp, 2.6) == [("joint_setpoint", sp)]
     assert status_of(gate.tick(2.7))["last_drop"] == "stop_unanswered"
+
+
+# ---------------------------------------------------------------- halt on held-back motion (C1)
+
+def test_dropped_motion_halts_rate_limited(gate):
+    gate.on_stop_request("s1", 0.0)
+    halts = [t for t in [0.02 * k for k in range(1, 30)]
+             if gate.on_setpoint(_sp(gate), t) == [("halt", {"reason": "stop_pending"})]]
+    assert halts[0] == pytest.approx(0.02)
+    assert all(b - a >= 0.2 - 1e-9 for a, b in zip(halts, halts[1:])) and len(halts) >= 2
+    gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.7)
+    gate.on_estop_request("x", 0.8)
+    assert gate.on_trajectory(_traj(gate), 1.2) == [("halt", {"reason": "estop_latched"})]
+
+
+def test_bad_expires_in_dropped(gate):
+    for e in (0.0, -0.1, 1.5, float("inf"), float("nan")):
+        sp = Setpoint(1, e, _sp(gate).chains)
+        assert gate.on_setpoint(sp, 0.0) == []
+    assert "bad_expires_in" in status_of(gate.tick(0.3))["last_drop"]
+
+
+# ---------------------------------------------------------------- re-send until acknowledged (I3)
+
+def _sent(out, port):
+    return [m for p, m in out if p == port]
+
+
+def test_estop_resent_until_adapter_reports_it(gate):
+    gate.on_estop_request("button", 0.0)
+    estops = []
+    for k in range(1, 13):  # 50 ms gate ticks to 0.6 s
+        estops += [(round(0.05 * k, 3), m) for m in _sent(gate.tick(0.05 * k), "estop")]
+    assert [t for t, _ in estops] == [0.2, 0.4, 0.6] and all(m == {"reason": "button"} for _, m in estops)
+    gate.on_arm_status(_status(estop=EstopState("button", "issued")), 0.62)
+    assert not any(_sent(gate.tick(0.65 + 0.05 * k), "estop") for k in range(10))
+
+
+def test_estop_resent_in_external_mode_too(gate_external):
+    gate_external.on_estop_request("x", 0.0)
+    assert _sent(gate_external.tick(0.2), "estop") == [{"reason": "x"}]
+    gate_external.on_arm_status(_status(estop=EstopState("x", "issued")), 0.25)
+    assert _sent(gate_external.tick(0.45), "estop") == []
+
+
+def test_no_estop_resend_after_release(gate):
+    gate.on_estop_request("button", 0.0)
+    gate.on_arm_status(_status(estop=EstopState("button", "confirmed")), 0.1)
+    gate.on_release_request("r1", 0.2)
+    gate.on_arm_status(_status(release=Ack("r1", "done")), 0.3)
+    assert not gate.latched
+    assert not any(_sent(gate.tick(0.35 + 0.05 * k), "estop") for k in range(10))
+
+
+def test_stop_resent_with_same_id_until_terminal(gate):
+    gate.on_stop_request("s1", 0.0)
+    stops = []
+    for k in range(1, 9):
+        stops += [(round(0.05 * k, 3), m) for m in _sent(gate.tick(0.05 * k), "stop")]
+    assert [t for t, _ in stops] == [0.2, 0.4] and all(m == {"id": "s1"} for _, m in stops)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.41)  # issued is not an answer yet: keep sending
+    assert _sent(gate.tick(0.6), "stop") == [{"id": "s1"}]
+    gate.on_arm_status(_status(stop=Ack("other", "confirmed")), 0.65)
+    assert _sent(gate.tick(0.8), "stop") == [{"id": "s1"}]
+    gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.85)
+    assert not any(_sent(gate.tick(0.9 + 0.05 * k), "stop") for k in range(10))
+
+
+def test_stop_resend_ends_with_the_hold_timeout(gate):
+    gate.on_stop_request("s1", 0.0)
+    t, stops = 0.0, []
+    while t < 4.0:
+        t = round(t + 0.05, 3)
+        stops += [t for _ in _sent(gate.tick(t), "stop")]
+    hold = 2.0 + 0.5  # stop_confirm_timeout_s + STOP_ANSWER_MARGIN_S
+    assert stops and max(stops) < hold and min(stops) == pytest.approx(0.2)
+    assert len(stops) == pytest.approx(hold / 0.2 - 1, abs=1)
+
+
+def test_upstream_lost_stop_resent(gate):
+    gate.on_input_closed("setpoint_in", 0.0)
+    assert _sent(gate.tick(0.2), "stop") == [{"id": "upstream_lost:setpoint_in"}]
