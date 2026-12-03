@@ -1,242 +1,445 @@
 #!/usr/bin/env python3
-"""
-Trajectory Executor for Dora-MoveIt + MuJoCo
-============================================
+"""Trajectory executor: planned waypoints -> an arm adapter that keeps the arm controller contract 1.0.
 
-Executes planned trajectories by sending joint commands to MuJoCo.
-Interpolates between waypoints for smooth motion.
+The executor addresses joints by chain and joint name (from the arm description), times the planner's waypoints
+within the description's velocity and acceleration limits, starts from the measured position, and reports an
+execution as ``succeeded`` only after the measured position has stayed at the goal (docs/ARM_CONTROLLER_CONTRACT.md).
+It sends nothing until the first trajectory arrives.
+
+Inputs: ``trajectory``, ``cartesian_trajectory`` (float32 waypoints, metadata ``num_waypoints``, ``num_joints``;
+the chains concatenated in description order), ``arm_joint_state``, ``arm_status``, ``halt``, ``tick``.
+Outputs: ``setpoint_out`` (setpoint mode, every tick while running) or ``trajectory_out`` (trajectory mode, once
+per execution), and ``execution_status`` (every tick).
+
+Environment: ROBOT_DESCRIPTION (required), ARM_CONTROLLER_MODE, ARM_CONTROLLER_TIMING, EXEC_VELOCITY_SCALE,
+EXEC_ACCEL_SCALE, ARRIVAL_TOLERANCE, ARRIVAL_TIMEOUT_S, SETPOINT_EXPIRY_S, START_LIMIT_TOLERANCE
+(see ``ExecutorConfig.from_env``).
+
+Times: every ``now`` is the process's monotonic clock; message stamps are the sender's wall clock and are never
+compared with it. Feedback freshness is the time the state was received.
 """
+
+from __future__ import annotations
 
 import json
+import math
 import os
+import sys
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+
 import numpy as np
 import pyarrow as pa
-from typing import List, Optional
-from dora import Node
-from dora_moveit.config import load_config
-from dora_moveit.config import is_dual_arm
+
+from dora_moveit.controller.messages import (
+    DEFAULTS,
+    MODES,
+    TIMINGS,
+    ArmStatus,
+    ChainTarget,
+    ContractError,
+    JointState,
+    Setpoint,
+    Trajectory,
+    TrajPoint,
+    chain_spec,
+    decode_state,
+    decode_status,
+    encode,
+    order_by_description,
+)
+from dora_moveit.trajectory_execution.timing import TimedPath, limits_from_description, time_parameterize
+
+ACTIVE = ("accepted", "running")
+WAYPOINT_LIMIT_EPS = 1e-6  # planner waypoints may be this far outside a limit (float32 rounding); then clipped
+_SETTLE_EPS = 1e-9
+
+
+@dataclass(frozen=True)
+class ExecutorConfig:
+    mode: str  # "setpoint" | "trajectory"
+    timing: str  # trajectory mode: "exact" | "controller"
+    velocity_scale: float
+    accel_scale: float
+    arrival_tolerance: float
+    arrival_settle_s: float
+    arrival_timeout_s: float
+    setpoint_expiry_s: float
+    start_limit_tolerance: float
+    feedback_timeout_s: float = 0.5
+    sample_dt: float = 0.05
+
+    def __post_init__(self):
+        if self.mode not in MODES:
+            raise ValueError(f"ARM_CONTROLLER_MODE={self.mode!r} is not one of {list(MODES)}")
+        if self.timing not in TIMINGS:
+            raise ValueError(f"ARM_CONTROLLER_TIMING={self.timing!r} is not one of {list(TIMINGS)}")
+        for name in ("velocity_scale", "accel_scale"):
+            v = getattr(self, name)
+            if not (0.0 < v <= 1.0):
+                raise ValueError(f"{name} must be in (0, 1], got {v}")
+        for name in ("arrival_tolerance", "arrival_timeout_s", "setpoint_expiry_s", "feedback_timeout_s",
+                     "sample_dt"):
+            v = getattr(self, name)
+            if not (math.isfinite(v) and v > 0):
+                raise ValueError(f"{name} must be finite and > 0, got {v}")
+        for name in ("arrival_settle_s", "start_limit_tolerance"):
+            v = getattr(self, name)
+            if not (math.isfinite(v) and v >= 0):
+                raise ValueError(f"{name} must be finite and >= 0, got {v}")
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] = os.environ) -> "ExecutorConfig":
+        def num(var: str, default: float) -> float:
+            raw = env.get(var)
+            if raw is None or raw.strip() == "":
+                return float(default)
+            try:
+                return float(raw)
+            except ValueError:
+                raise ValueError(f"{var}={raw!r} is not a number") from None
+
+        if env.get("EXEC_INTERP_SPEED") is not None:
+            print("[Executor] warning: EXEC_INTERP_SPEED is obsolete since A2 and ignored; trajectories are timed "
+                  "from the arm description's limits (EXEC_VELOCITY_SCALE, EXEC_ACCEL_SCALE)", file=sys.stderr)
+        return cls(
+            mode=(env.get("ARM_CONTROLLER_MODE") or "setpoint").strip(),
+            timing=(env.get("ARM_CONTROLLER_TIMING") or "exact").strip(),
+            velocity_scale=num("EXEC_VELOCITY_SCALE", 0.5),
+            accel_scale=num("EXEC_ACCEL_SCALE", 0.5),
+            arrival_tolerance=num("ARRIVAL_TOLERANCE", DEFAULTS.arrival_tolerance),
+            arrival_settle_s=DEFAULTS.arrival_settle_s,
+            arrival_timeout_s=num("ARRIVAL_TIMEOUT_S", DEFAULTS.arrival_timeout_s),
+            setpoint_expiry_s=num("SETPOINT_EXPIRY_S", DEFAULTS.setpoint_expiry_s),
+            start_limit_tolerance=num("START_LIMIT_TOLERANCE", DEFAULTS.start_limit_tolerance),
+        )
 
 
 class TrajectoryExecutor:
-    """Executes motion trajectories on the robot"""
+    """The executor's logic, without dora: ``on_*`` feed it, ``tick`` returns ``(port, message)`` pairs.
 
-    def __init__(self, num_joints: int = 7, arm_qpos_start: int = 0):
-        self.num_joints = num_joints
-        self.arm_qpos_start = arm_qpos_start
-        self._home_config = load_config().HOME_CONFIG
-        self.trajectory: List[np.ndarray] = []
-        self.current_waypoint_idx = 0
-        self.prev_waypoint: Optional[np.ndarray] = None
+    ``spec`` is chain name -> joint names (description order); ``lower``, ``upper``, ``v_max``, ``a_max`` are
+    arrays over all joints, the chains concatenated in ``spec`` order.
+    """
 
-        self.interpolation_progress = 0.0
-        self.interpolation_speed = float(os.getenv("EXEC_INTERP_SPEED", "0.3"))
+    def __init__(self, spec: Dict[str, Tuple[str, ...]], lower: np.ndarray, upper: np.ndarray, v_max, a_max,
+                 cfg: ExecutorConfig):
+        self.spec = {c: tuple(names) for c, names in spec.items()}
+        self._labels = [f"{c}.{n}" for c, names in self.spec.items() for n in names]
+        self.n = len(self._labels)
+        self._slices: Dict[str, slice] = {}
+        i = 0
+        for c, names in self.spec.items():
+            self._slices[c] = slice(i, i + len(names))
+            i += len(names)
+        arrays = {}
+        for name, arr in (("lower", lower), ("upper", upper), ("v_max", v_max), ("a_max", a_max)):
+            arr = np.asarray(arr, dtype=float)
+            if arr.shape != (self.n,):
+                raise ValueError(f"{name} has shape {arr.shape}, expected ({self.n},) for joints {self._labels}")
+            arrays[name] = arr
+        self.lower, self.upper = arrays["lower"], arrays["upper"]
+        self.v_max, self.a_max = arrays["v_max"], arrays["a_max"]
+        self.cfg = cfg
 
-        self.is_executing = False
-        self.execution_count = 0
-        self.current_trajectory_hash: Optional[int] = None
+        self._q: Optional[np.ndarray] = None  # latest measured position (all chains)
+        self._q_at: Optional[float] = None  # when it was received
+        self._state_error: Optional[str] = None
 
-        self.current_joints: Optional[np.ndarray] = None
-        self.last_command: Optional[np.ndarray] = None
-        self._is_dual = False
-        self._dual_home = None
+        self._count = 0
+        self._id: Optional[str] = None
+        self._state = "idle"
+        self._reason = ""
+        self._hash: Optional[int] = None
+        self._path: Optional[TimedPath] = None
+        self._t0: Optional[float] = None
+        self._t = 0.0
+        self._seq = 0
+        self._settle_since: Optional[float] = None
+        self._traj_sent = False
 
-    def set_trajectory(self, trajectory: List[np.ndarray], trajectory_hash: int):
-        """Set a new trajectory to execute"""
-        if self.current_trajectory_hash == trajectory_hash:
+    @classmethod
+    def from_description(cls, desc, cfg: ExecutorConfig) -> "TrajectoryExecutor":
+        lower = np.array([j.lower for c in desc.chains for j in c.joints], dtype=float)
+        upper = np.array([j.upper for c in desc.chains for j in c.joints], dtype=float)
+        v_max, a_max = limits_from_description(desc, cfg.velocity_scale, cfg.accel_scale)
+        return cls(chain_spec(desc), lower, upper, v_max, a_max, cfg)
+
+    @property
+    def plan_duration(self) -> float:
+        """Duration of the current timed path in s; 0.0 when there is none."""
+        return float(self._path.duration) if self._path is not None else 0.0
+
+    # ------------------------------------------------------------ inputs
+
+    def on_state(self, js: JointState, now: float) -> None:
+        try:
+            per_chain = order_by_description(js.chains, self.spec)
+        except ContractError as exc:
+            self.note_state_error(str(exc))
             return
+        q = np.concatenate([per_chain[c] for c in self.spec])
+        if not np.all(np.isfinite(q)):
+            self.note_state_error("non-finite position")
+            return
+        self._state_error = None
+        self._q, self._q_at = q, now
 
-        self.trajectory = trajectory
-        self.current_trajectory_hash = trajectory_hash
-        self.interpolation_progress = 0.0
-        self.is_executing = True
-        self.execution_count += 1
+    def on_trajectory(self, flat: np.ndarray, num_waypoints: int, num_joints: int, now: float) -> None:
+        arr = np.asarray(flat, dtype=float).ravel()
+        h = hash((arr.tobytes(), int(num_waypoints), int(num_joints)))
+        if self._state in ACTIVE and h == self._hash:
+            return  # the same trajectory again while it runs
+        self._begin(h)
 
-        if len(trajectory) > 0:
-            self.prev_waypoint = trajectory[0]
-            self.current_waypoint_idx = 1 if len(trajectory) > 1 else 0
-            self.last_command = trajectory[0].copy()
-            print(f"[Executor] New trajectory with {len(trajectory)} waypoints")
+        if num_joints != self.n or num_waypoints < 1 or arr.size != num_waypoints * num_joints:
+            return self._end("failed", f"bad_trajectory:{num_waypoints}x{num_joints} waypoints, "
+                                       f"{arr.size} values, arm has {self.n} joints")
+        wps = arr.reshape(num_waypoints, num_joints)
+        if not np.all(np.isfinite(wps)):
+            return self._end("failed", "bad_trajectory:non_finite")
+        if not self._feedback_fresh(now):
+            return self._end("failed", "no_feedback")
 
-    def update_current_joints(self, joints: np.ndarray):
-        """Update current joint positions from MuJoCo"""
-        if self.arm_qpos_start > 0:
-            # Config specifies where arm joints start in qpos array
-            self.current_joints = joints[self.arm_qpos_start:self.arm_qpos_start + self.num_joints].copy()
-        elif len(joints) >= 20:
-            # Legacy: Hunter model — skip freejoint(7) + steering(2) + wheels(4) = 13
-            self.current_joints = joints[13:13 + self.num_joints].copy()
+        # Start from the measured position, not the planner's first waypoint. A reading a little outside a limit
+        # (an arm resting on its hard stop) is clamped; further out, nothing is sent.
+        start = self._q
+        excess = np.maximum(self.lower - start, start - self.upper)
+        if np.any(excess > self.cfg.start_limit_tolerance):
+            return self._end("failed", f"start_out_of_limits:{self._labels[int(np.argmax(excess))]}")
+        start = np.clip(start, self.lower, self.upper)
+
+        rest = wps[1:] if len(wps) > 1 else wps
+        if np.any(rest < self.lower - WAYPOINT_LIMIT_EPS) or np.any(rest > self.upper + WAYPOINT_LIMIT_EPS):
+            return self._end("failed", "waypoint_out_of_limits")
+        rest = np.clip(rest, self.lower, self.upper)
+
+        try:
+            self._path = time_parameterize(np.vstack([start, rest]), self.v_max, self.a_max)
+        except ValueError as exc:
+            return self._end("failed", f"bad_trajectory:{exc}")
+        self._state = "accepted"
+        print(f"[Executor] {self._id} accepted: {len(self._path.waypoints)} waypoints, "
+              f"{self._path.duration:.2f} s ({self.cfg.mode} mode)")
+
+    def on_halt(self, reason: str, now: float) -> None:
+        if self._state in ACTIVE:
+            self._end("stopped", reason)
+
+    def on_arm_status(self, st: ArmStatus, now: float) -> None:
+        if self._state not in ACTIVE:
+            return
+        if st.estop is not None:
+            return self._end("failed", f"estop:{st.estop.reason}")
+        x = st.execution
+        if self.cfg.mode != "trajectory" or x is None or x.id != self._id:
+            return
+        # The controller's report is a hint: "succeeded" still waits for the measured arrival here.
+        reason = f"controller:{x.state}" + (f":{x.reason}" if x.reason else "")
+        if x.state == "failed":
+            self._end("failed", reason)
+        elif x.state in ("stopped", "cancelled"):
+            self._end("stopped", reason)
+
+    # ------------------------------------------------------------ tick
+
+    def tick(self, now: float) -> List[Tuple[str, object]]:
+        out: List[Tuple[str, object]] = []
+        if self._state in ACTIVE and not self._feedback_fresh(now):
+            self._end("failed", "no_feedback")
+        if self._state == "accepted":
+            self._state, self._t0 = "running", now
+        if self._state == "running":
+            self._t = max(0.0, now - self._t0)
+            self._check_arrival(now)
+        if self._state == "running":
+            if self.cfg.mode == "setpoint":
+                self._seq += 1
+                out.append(("setpoint_out", Setpoint(self._seq, self.cfg.setpoint_expiry_s,
+                                                     self._targets(self._path.sample(self._t)))))
+            elif not self._traj_sent:
+                self._traj_sent = True
+                out.append(("trajectory_out", self._trajectory_message()))
+        out.append(("execution_status", self.status()))
+        return out
+
+    def status(self) -> dict:
+        path = self._path
+        if path is None:
+            current, total, progress = 0, 0, 0.0
         else:
-            self.current_joints = joints[:self.num_joints].copy()
-
-    def step(self) -> Optional[np.ndarray]:
-        """
-        Execute one step.
-        When idle, HOLD the last commanded / current joint state so a completed
-        move stays put. (Previously this returned HOME every idle tick, which
-        snapped the arm back home immediately after every trajectory — the
-        completion-time "hold current_joints" below was defeated by the very next
-        idle tick.) HOME is only the boot fallback before any motion/feedback.
-        """
-
-        # =========================
-        # IDLE / HOLD MODE
-        # =========================
-        if not self.is_executing or len(self.trajectory) == 0:
-            # Hold position rather than snapping HOME.
-            if self.last_command is not None:
-                return self.last_command.copy()
-            if self._is_dual and self._dual_home is not None:
-                return self._dual_home.copy()
-            if self.current_joints is not None:
-                return self.current_joints.copy()
-            return self._home_config.copy()
-
-        if self.prev_waypoint is None:
-            return self._home_config.copy()
-
-        # =========================
-        # EXECUTION MODE
-        # =========================
-        target = self.trajectory[self.current_waypoint_idx]
-        self.interpolation_progress += self.interpolation_speed
-
-        if self.interpolation_progress >= 1.0:
-            self.prev_waypoint = target
-            self.current_waypoint_idx += 1
-            self.interpolation_progress = 0.0
-
-            # ===== Trajectory finished =====
-            if self.current_waypoint_idx >= len(self.trajectory):
-                self.is_executing = False
-                print(f"[Executor] Trajectory #{self.execution_count} complete!")
-
-                # CRITICAL FIX:
-                # Do NOT output last waypoint
-                # Hold current real joint state
-                if self.current_joints is not None:
-                    self.last_command = self.current_joints.copy()
-                    return self.current_joints.copy()
-
-                return self.last_command
-
-            target = self.trajectory[self.current_waypoint_idx]
-
-        t = min(self.interpolation_progress, 1.0)
-        command = self.prev_waypoint + t * (target - self.prev_waypoint)
-        self.last_command = command.copy()
-        return command
-
-    def get_status(self) -> dict:
+            total = len(path.waypoints)
+            current = min(int(np.searchsorted(path.times, self._t, side="right")), total - 1)
+            if self._t0 is None:
+                progress = 0.0
+            elif path.duration <= 0.0:
+                progress = 1.0
+            else:
+                progress = min(1.0, self._t / path.duration)
         return {
-            "is_executing": self.is_executing,
-            "execution_count": self.execution_count,
-            "current_waypoint": self.current_waypoint_idx,
-            "total_waypoints": len(self.trajectory),
-            "progress": self.interpolation_progress
+            "is_executing": self._state in ACTIVE,
+            "execution_count": self._count,
+            "current_waypoint": current,
+            "total_waypoints": total,
+            "progress": progress,
+            "id": self._id,
+            "state": self._state,
+            "reason": self._reason,
+            "success": self._state == "succeeded",
         }
 
+    # ------------------------------------------------------------ internals
 
-def _pad_arm_command(arm_cmd: np.ndarray, num_actuators: int, arm_actuator_start: int) -> np.ndarray:
-    """Pad arm-only command into full actuator array (zeros for non-arm actuators)."""
-    if arm_actuator_start == 0 and len(arm_cmd) == num_actuators:
-        return arm_cmd
-    full_cmd = np.zeros(num_actuators, dtype=np.float32)
-    n = min(len(arm_cmd), num_actuators - arm_actuator_start)
-    full_cmd[arm_actuator_start:arm_actuator_start + n] = arm_cmd[:n]
-    return full_cmd
+    def _begin(self, h: int) -> None:
+        if self._state in ACTIVE:
+            print(f"[Executor] {self._id} replaced by a new trajectory")
+        self._count += 1
+        self._id = f"exec-{self._count}"
+        self._state, self._reason, self._hash = "idle", "", h
+        self._path, self._t0, self._t = None, None, 0.0
+        self._settle_since, self._traj_sent = None, False
+
+    def _end(self, state: str, reason: str) -> None:
+        self._state, self._reason = state, reason
+        print(f"[Executor] {self._id} {state}" + (f": {reason}" if reason else ""))
+
+    def _feedback_fresh(self, now: float) -> bool:
+        return self._q_at is not None and now - self._q_at <= self.cfg.feedback_timeout_s
+
+    def note_state_error(self, text: str) -> None:
+        if text != self._state_error:
+            print(f"[Executor] arm_joint_state ignored: {text}")
+        self._state_error = text
+
+    def _check_arrival(self, now: float) -> None:
+        path = self._path
+        if self._t < path.duration:
+            self._settle_since = None
+            return
+        err = np.abs(self._q - path.waypoints[-1])
+        if np.all(err < self.cfg.arrival_tolerance):
+            if self._settle_since is None:
+                self._settle_since = now
+            if now - self._settle_since >= self.cfg.arrival_settle_s - _SETTLE_EPS:
+                return self._end("succeeded", "")
+        else:
+            self._settle_since = None
+        if self._t > path.duration + self.cfg.arrival_timeout_s:
+            k = int(np.argmax(err))
+            self._end("failed", f"not_arrived:{self._labels[k]}={err[k]:.3f}")
+
+    def _targets(self, q: np.ndarray) -> Dict[str, ChainTarget]:
+        return {c: ChainTarget(names, tuple(float(v) for v in q[self._slices[c]])) for c, names in self.spec.items()}
+
+    def _point(self, t: float, q: np.ndarray) -> TrajPoint:
+        return TrajPoint(float(t), {c: tuple(float(v) for v in q[self._slices[c]]) for c in self.spec})
+
+    def _trajectory_message(self) -> Trajectory:
+        path = self._path
+        if self.cfg.timing == "exact":
+            dt, d = self.cfg.sample_dt, path.duration
+            ts = [k * dt for k in range(int(d / dt) + 1) if k * dt < d - 1e-9] + [d]
+            points = tuple(self._point(t, path.sample(t)) for t in ts)
+        else:  # controller: the waypoints; their times are a reference only
+            points = tuple(self._point(t, q) for t, q in zip(path.times, path.waypoints))
+        return Trajectory(id=self._id, timing=self.cfg.timing, goal_tolerance=self.cfg.arrival_tolerance,
+                          goal_time_tolerance=self.cfg.arrival_timeout_s, chains=dict(self.spec), points=points)
+
+
+# ---------------------------------------------------------------- dora node
+
+
+def _json_array(obj) -> pa.Array:
+    return pa.array(list(json.dumps(obj).encode("utf-8")), type=pa.uint8())
+
+
+def _halt_reason(value) -> str:
+    """The reason of a ``halt`` message (``{"reason": str}``). Never raises: any halt message halts."""
+    try:
+        d = json.loads(bytes(value.to_pylist()).decode("utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("reason"), str) and d["reason"]:
+            return d["reason"]
+    except Exception:  # noqa: BLE001 - a malformed halt still halts
+        pass
+    return "halt"
+
+
+def _meta_int(metadata: Mapping, key: str, default: int) -> int:
+    try:
+        return int(metadata.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def handle_event(node, executor: TrajectoryExecutor, event: dict, now: float) -> None:
+    """One dora INPUT event; outputs go through ``node.send_output``."""
+    input_id = event["id"]
+    if input_id in ("trajectory", "cartesian_trajectory"):
+        flat = np.asarray(event["value"].to_numpy(zero_copy_only=False), dtype=float)
+        metadata = event.get("metadata") or {}
+        num_joints = _meta_int(metadata, "num_joints", executor.n)
+        num_waypoints = _meta_int(metadata, "num_waypoints", len(flat) // max(num_joints, 1))
+        executor.on_trajectory(flat, num_waypoints, num_joints, now)
+    elif input_id == "arm_joint_state":
+        try:
+            executor.on_state(decode_state(event["value"]), now)
+        except ContractError as exc:
+            executor.note_state_error(str(exc))
+    elif input_id == "arm_status":
+        try:
+            executor.on_arm_status(decode_status(event["value"]), now)
+        except ContractError as exc:
+            print(f"[Executor] arm_status ignored: {exc}")
+    elif input_id == "halt":
+        executor.on_halt(_halt_reason(event["value"]), now)
+    elif input_id == "tick":
+        for port, msg in executor.tick(now):
+            if port == "setpoint_out":
+                node.send_output("setpoint_out", encode(msg))
+            elif port == "trajectory_out":
+                node.send_output("trajectory_out", encode(msg))
+            elif port == "execution_status":
+                node.send_output("execution_status", _json_array(msg))
+
+
+def run(node, executor: TrajectoryExecutor, events: Optional[Iterable[dict]] = None,
+        clock: Callable[[], float] = time.monotonic) -> None:
+    for event in node if events is None else events:
+        if event["type"] == "INPUT":
+            try:
+                handle_event(node, executor, event, clock())
+            except Exception as exc:  # noqa: BLE001 - one bad event must not end the node
+                print(f"[Executor] error handling {event.get('id')}: {exc}")
+                traceback.print_exc()
+        elif event["type"] == "STOP":
+            print("[Executor] stopping")
+            break
 
 
 def main():
-    print("=== Dora-MoveIt Trajectory Executor ===")
+    print("=== Dora-MoveIt Trajectory Executor (arm controller contract 1.0) ===")
+    path = os.environ.get("ROBOT_DESCRIPTION")
+    if not path:
+        hint = " (only ROBOT_CONFIG_MODULE is set)" if os.environ.get("ROBOT_CONFIG_MODULE") else ""
+        raise SystemExit(f"[Executor] from A2 the executor needs an arm description (ROBOT_DESCRIPTION){hint}: "
+                         f"joints are addressed by name; see docs/ARM_CONTROLLER_CONTRACT.md")
+    from dora_moveit.config import load_config
+    from dora_moveit.description.arm import load_arm_description
+
+    load_config()  # same checks as the other core nodes (for example both variables set)
+    desc = load_arm_description(Path(path))
+    cfg = ExecutorConfig.from_env(os.environ)
+    executor = TrajectoryExecutor.from_description(desc, cfg)
+    print(f"[Executor] arm {desc.name}: chains {list(executor.spec)}, {executor.n} joints; mode {cfg.mode}"
+          + (f" ({cfg.timing})" if cfg.mode == "trajectory" else ""))
+
+    from dora import Node
 
     node = Node()
-    config = load_config()
-    arm_qpos_start = getattr(config, "ARM_QPOS_START", 0)
-    num_actuators = getattr(config, "NUM_ACTUATORS", config.NUM_JOINTS)
-    arm_actuator_start = getattr(config, "ARM_ACTUATOR_START", 0)
-    executor = TrajectoryExecutor(num_joints=config.NUM_JOINTS, arm_qpos_start=arm_qpos_start)
-
-    if is_dual_arm(config):
-        executor._is_dual = True
-        chain_homes = []
-        for chain_name in config.ARM_CHAINS:
-            chain_home = config.HOME_CONFIG_PER_CHAIN.get(chain_name, config.HOME_CONFIG)
-            chain_homes.append(chain_home)
-        executor._dual_home = np.concatenate(chain_homes)
-        executor.current_joints = executor._dual_home.copy()
-        executor.last_command = executor._dual_home.copy()
-        executor.num_joints = len(executor._dual_home)
-    else:
-        executor.current_joints = config.SAFE_CONFIG.copy()
-        executor.last_command = config.SAFE_CONFIG.copy()
-    print(f"Initialized with {config.NUM_JOINTS}-DOF safe config: {executor.current_joints}...")
-    if arm_actuator_start > 0:
-        print(f"  ARM_ACTUATOR_START={arm_actuator_start}, NUM_ACTUATORS={num_actuators}")
-
-    first_tick = True
-
-    for event in node:
-        if event["type"] == "INPUT":
-            input_id = event["id"]
-
-            if input_id in ("trajectory", "cartesian_trajectory"):
-                traj_flat = event["value"].to_numpy()
-                metadata = event.get("metadata", {})
-                num_waypoints = metadata.get("num_waypoints", len(traj_flat) // executor.num_joints)
-                num_joints = metadata.get("num_joints", executor.num_joints)
-
-                trajectory = traj_flat.reshape(num_waypoints, num_joints)
-                trajectory_list = [trajectory[i] for i in range(num_waypoints)]
-
-                if executor.current_joints is not None:
-                    trajectory_list.insert(0, executor.current_joints.copy())
-
-                traj_hash = hash(traj_flat.tobytes())
-                executor.set_trajectory(trajectory_list, traj_hash)
-
-            elif input_id == "joint_positions":
-                joints = event["value"].to_numpy()
-                if is_dual_arm(config):
-                    # Extract per-chain joints and concatenate
-                    chain_starts = getattr(config, "ARM_QPOS_START_PER_CHAIN", {})
-                    parts = []
-                    for chain_name in config.ARM_CHAINS:
-                        start = chain_starts.get(chain_name, 0)
-                        parts.append(joints[start:start + config.NUM_JOINTS])
-                    executor.current_joints = np.concatenate(parts)
-                else:
-                    executor.update_current_joints(joints)
-
-            elif input_id == "tick":
-                try:
-                    # Send initial joint command on first tick
-                    if first_tick:
-                        out_cmd = _pad_arm_command(executor.last_command, num_actuators, arm_actuator_start)
-                        node.send_output("joint_commands", pa.array(out_cmd, type=pa.float32()))
-                        first_tick = False
-
-                    command = executor.step()
-
-                    if command is not None:
-                        out_cmd = _pad_arm_command(command, num_actuators, arm_actuator_start)
-                        node.send_output(
-                            "joint_commands",
-                            pa.array(out_cmd, type=pa.float32())
-                        )
-
-                    status_bytes = json.dumps(executor.get_status()).encode("utf-8")
-                    node.send_output(
-                        "execution_status",
-                        pa.array(list(status_bytes), type=pa.uint8())
-                    )
-                except Exception as e:
-                    print(f"[Executor] Error in tick: {e}")
-                    import traceback
-                    traceback.print_exc()
-
-        elif event["type"] == "STOP":
-            print("Trajectory executor stopping...")
-            break
+    run(node, executor)
 
 
 if __name__ == "__main__":

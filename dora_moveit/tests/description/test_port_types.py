@@ -46,7 +46,7 @@ def ports_used_by_core():
 
 def test_scan_finds_known_ports():
     used = ports_used_by_core()
-    assert {"joint_commands", "trajectory", "plan_request", "tick"} <= used
+    assert {"setpoint_out", "trajectory", "plan_request", "tick"} <= used
 
 
 def test_core_operators_only_use_registered_ports():
@@ -58,7 +58,7 @@ def test_core_operators_only_use_registered_ports():
 # Contract ports whose core users land in later A2 tasks (executor, gate).
 # Each task deletes the entries it makes real; this set is empty when A2 is done.
 NOT_YET_USED_A2 = {
-    "halt", "gate_status", "setpoint_out", "trajectory_out", "stop_request", "estop_request", "release_request",
+    "gate_status", "stop_request", "estop_request", "release_request",
 }
 
 

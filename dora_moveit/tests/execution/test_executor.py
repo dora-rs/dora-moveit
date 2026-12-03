@@ -1,0 +1,465 @@
+"""Trajectory executor (A2): names, timing, measured arrival, nothing sent at startup. Fake clock, no dora."""
+
+import copy
+import dataclasses
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+
+from dora_moveit.controller.messages import (
+    ArmStatus,
+    ChainState,
+    EstopState,
+    ExecState,
+    JointState,
+    Setpoint,
+    Trajectory,
+)
+from dora_moveit.description.arm import parse_arm_description
+from dora_moveit.trajectory_execution.trajectory_executor import ExecutorConfig, TrajectoryExecutor
+
+REF = Path(__file__).resolve().parents[3] / "tools" / "conformance" / "arm_l1" / "ref_arm.arm.yaml"
+DT = 0.02
+
+Q0 = np.array([0.3, -0.4, 0.6, 0.0])   # ref arm "home"
+Q1 = np.array([0.0, 0.5, -0.5, 1.0])   # ref arm "ready"
+N = 4
+J2_LOWER = -1.5
+
+
+def _ref_data():
+    return yaml.safe_load(REF.read_text())
+
+
+def make(desc, **over):
+    cfg = dataclasses.replace(ExecutorConfig.from_env({}), **over)
+    return TrajectoryExecutor.from_description(desc, cfg)
+
+
+def flat(waypoints):
+    return np.concatenate([np.asarray(w, dtype=np.float32) for w in waypoints])
+
+
+def state(ex, q, names_reversed=False):
+    chains, i = {}, 0
+    for cname, names in ex.spec.items():
+        vals = [float(v) for v in q[i:i + len(names)]]
+        i += len(names)
+        pairs = list(zip(names, vals))
+        if names_reversed:
+            pairs.reverse()
+        chains[cname] = ChainState(tuple(n for n, _ in pairs), tuple(v for _, v in pairs), None)
+    return JointState(0.0, chains)
+
+
+def run_until(ex, t_end, measured=None, start=None):
+    """Tick every DT up to t_end; feed ``measured(t)`` (None: no feedback). Returns [(t, port, msg)]."""
+    t = getattr(ex, "_test_t", 0.0) if start is None else start
+    out = []
+    while t <= t_end + 1e-9:
+        if measured is not None:
+            q = measured(t)
+            if q is not None:
+                ex.on_state(state(ex, q), t)
+        out += [(t, p, m) for p, m in ex.tick(t)]
+        t = round(t + DT, 6)
+    ex._test_t = t
+    return out
+
+
+def sent(out, port):
+    return [(t, m) for t, p, m in out if p == port]
+
+
+@pytest.fixture
+def desc():
+    return parse_arm_description(_ref_data())
+
+
+@pytest.fixture
+def ex(desc):
+    return make(desc)
+
+
+@pytest.fixture
+def ex_with_state(desc):
+    e = make(desc)
+    e.on_state(state(e, Q0), 0.0)
+    return e
+
+
+@pytest.fixture
+def ex_at_hard_stop(desc):
+    e = make(desc)
+    q = Q0.copy()
+    q[1] = J2_LOWER - 0.022
+    e.on_state(state(e, q), 0.0)
+    e._test_q = q
+    return e
+
+
+@pytest.fixture
+def ex_traj(desc):
+    e = make(desc, mode="trajectory", timing="exact")
+    e.on_state(state(e, Q0), 0.0)
+    return e
+
+
+@pytest.fixture
+def ex_dual():
+    data = copy.deepcopy(_ref_data())
+    main = data["chains"].pop("main")
+    left, right = copy.deepcopy(main), copy.deepcopy(main)
+    left["mount"] = {"parent": "world", "xyz": [0, 0.3, 0], "rpy": [0, 0, 0]}
+    right["mount"] = {"parent": "world", "xyz": [0, -0.3, 0], "rpy": [0, 0, 0]}
+    for i, j in enumerate(right["joints"]):
+        right["joints"][i] = dict(j, name="r_" + j["name"])
+    data["chains"] = {"left": left, "right": right}
+    return make(parse_arm_description(data))
+
+
+# ---------------------------------------------------------------- startup
+
+
+def test_sends_nothing_at_startup(ex):
+    ports = [p for p, _ in ex.tick(0.0)] + [p for p, _ in ex.tick(0.02)]
+    assert "setpoint_out" not in ports and "trajectory_out" not in ports
+    ex.on_state(state(ex, Q0), 0.03)
+    ports = [p for p, _ in ex.tick(0.04)]
+    assert ports == ["execution_status"]
+    assert ex.status()["state"] == "idle" and ex.plan_duration == 0.0
+
+
+# ---------------------------------------------------------------- arrival
+
+
+def test_completes_only_after_measured_arrival(ex_with_state):
+    ex = ex_with_state            # measured stays at Q0
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    assert ex.plan_duration > 0.5
+    run_until(ex, ex.plan_duration + 0.5, measured=lambda t: Q0)   # the arm did not move
+    assert ex.status()["state"] == "running"
+    run_until(ex, ex.plan_duration + 2.1, measured=lambda t: Q0)
+    st = ex.status()
+    assert st["state"] == "failed" and st["reason"].startswith("not_arrived")
+    assert st["reason"].startswith("not_arrived:main.j3=")       # j3 is the farthest joint (1.1 rad)
+    assert st["success"] is False and st["is_executing"] is False
+
+
+def test_succeeds_when_measured_reaches_goal(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    assert ex.status()["state"] == "accepted"
+    d = ex.plan_duration
+    # the arm reaches the goal at the end of the plan, within tolerance
+    near = Q1 + np.array([0.01, -0.01, 0.005, 0.0])
+    out = run_until(ex, d + 0.1, measured=lambda t: near if t >= d else Q0)
+    assert ex.status()["state"] == "running"        # within tolerance, but not yet settled
+    sps = sent(out, "setpoint_out")
+    assert sps and all(isinstance(m, Setpoint) for _, m in sps)
+    assert np.allclose(sps[-1][1].chains["main"].position, Q1, atol=1e-6)  # keeps sending the goal
+    run_until(ex, d + 0.3, measured=lambda t: near)
+    st = ex.status()
+    assert st["state"] == "succeeded" and st["success"] is True and st["progress"] == 1.0
+
+
+def test_setpoints_follow_timed_path_and_expire(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    out = run_until(ex, ex.plan_duration, measured=lambda t: Q0)
+    sps = [m for _, m in sent(out, "setpoint_out")]
+    assert [m.seq for m in sps] == list(range(sps[0].seq, sps[0].seq + len(sps)))
+    assert all(m.expires_in == pytest.approx(0.1) for m in sps)
+    assert sps[0].chains["main"].names == ("j1", "j2", "j3", "j4")
+    assert np.allclose(sps[0].chains["main"].position, Q0)        # starts at the measured position
+    steps = np.diff([m.chains["main"].position for m in sps], axis=0)
+    assert np.all(np.abs(steps) <= 0.5 * np.array([2.0, 1.5, 2.5, 3.0]) * DT + 1e-6)  # within scaled speed
+
+
+def test_zero_length_goal_succeeds(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q0, Q0]), 3, N, 0.0)
+    assert ex.plan_duration < 0.01      # float32 waypoints vs the float64 measured start: a tiny path at most
+    run_until(ex, 0.3, measured=lambda t: Q0)
+    st = ex.status()
+    assert st["state"] == "succeeded" and st["progress"] == 1.0
+
+
+# ---------------------------------------------------------------- start and limits
+
+
+def test_start_slightly_outside_limits_is_clamped(ex_at_hard_stop):
+    ex = ex_at_hard_stop          # measured j2 = lower - 0.022 (arm resting on its hard stop)
+    q = ex._test_q
+    ex.on_trajectory(flat([q, Q1]), 2, N, 0.0)
+    assert ex.status()["state"] == "accepted"
+    out = run_until(ex, 0.1, measured=lambda t: q)
+    assert ex.status()["state"] == "running"
+    first = sent(out, "setpoint_out")[0][1].chains["main"].position
+    assert first[1] == pytest.approx(J2_LOWER)
+    for _, m in sent(out, "setpoint_out"):
+        assert m.chains["main"].position[1] >= J2_LOWER - 1e-9
+
+
+def test_start_far_outside_limits_fails_without_output(ex_with_state):
+    ex = ex_with_state
+    q = Q0.copy()
+    q[1] = J2_LOWER - 0.2
+    ex.on_state(state(ex, q), 0.0)
+    ex.on_trajectory(flat([q, Q1]), 2, N, 0.0)
+    st = ex.status()
+    assert st["state"] == "failed" and st["reason"] == "start_out_of_limits:main.j2"
+    out = run_until(ex, 0.5, measured=lambda t: q)
+    assert not sent(out, "setpoint_out") and not sent(out, "trajectory_out")
+
+
+def test_waypoint_out_of_limits_fails(ex_with_state):
+    ex = ex_with_state
+    bad = Q1.copy()
+    bad[2] = 1.2 + 0.01           # j3 upper is 1.2
+    ex.on_trajectory(flat([Q0, bad, Q1]), 3, N, 0.0)
+    assert ex.status()["state"] == "failed" and ex.status()["reason"] == "waypoint_out_of_limits"
+    out = run_until(ex, 0.2, measured=lambda t: Q0)
+    assert not sent(out, "setpoint_out")
+
+
+def test_no_feedback_before_trajectory_fails(ex):
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    assert ex.status()["state"] == "failed" and ex.status()["reason"] == "no_feedback"
+    assert not sent(run_until(ex, 0.2), "setpoint_out")
+
+
+def test_wrong_joint_count_fails(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0[:3], Q1[:3]]), 2, 3, 0.0)
+    assert ex.status()["state"] == "failed" and ex.status()["reason"].startswith("bad_trajectory")
+
+
+def test_state_with_unknown_joint_is_ignored(ex):
+    js = state(ex, Q0)
+    bad = JointState(0.0, {"main": ChainState(("j1", "j2", "j3", "jX"), tuple(Q0), None)})
+    ex.on_state(bad, 0.0)
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    assert ex.status()["reason"] == "no_feedback"
+    ex.on_state(js, 0.0)
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    assert ex.status()["state"] == "accepted"
+
+
+def test_repeated_identical_trajectory_ignored_while_running(ex_with_state):
+    ex = ex_with_state
+    traj = flat([Q0, Q1])
+    ex.on_trajectory(traj, 2, N, 0.0)
+    run_until(ex, 0.2, measured=lambda t: Q0)
+    first = ex.status()["id"]
+    ex.on_trajectory(traj.copy(), 2, N, 0.2)
+    assert ex.status()["id"] == first and ex.status()["state"] == "running"
+    assert ex.status()["execution_count"] == 1
+
+
+# ---------------------------------------------------------------- losing the arm
+
+
+def test_feedback_loss_fails_and_stops_streaming(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    out = run_until(ex, 1.5, measured=lambda t: Q0 if t <= 0.3 else None)   # feedback ends at 0.3 s
+    st = ex.status()
+    assert st["state"] == "failed" and st["reason"] == "no_feedback"
+    failed_at = min(t for t, p, m in out if p == "execution_status" and m["state"] == "failed")
+    assert failed_at <= 0.3 + 0.5 + DT + 1e-9
+    assert all(t < failed_at for t, _ in sent(out, "setpoint_out"))
+
+
+def test_halt_marks_stopped_and_stops_streaming(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    out = run_until(ex, 0.2, measured=lambda t: Q0)
+    assert sent(out, "setpoint_out")
+    ex.on_halt("stop:mg-3", 0.21)
+    st = ex.status()
+    assert st["state"] == "stopped" and st["reason"] == "stop:mg-3" and st["success"] is False
+    out = run_until(ex, ex.plan_duration + 3.0, measured=lambda t: Q0)
+    assert not sent(out, "setpoint_out")
+    assert ex.status()["state"] == "stopped"
+
+
+def _status(estop=None, execution=None):
+    return ArmStatus(0.0, "1.0", "setpoint", None, True, estop, None, None, execution, None)
+
+
+def test_estop_status_fails_execution(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    run_until(ex, 0.2, measured=lambda t: Q0)
+    ex.on_arm_status(_status(), 0.21)
+    assert ex.status()["state"] == "running"
+    ex.on_arm_status(_status(EstopState("operator", "issued")), 0.22)
+    st = ex.status()
+    assert st["state"] == "failed" and st["reason"] == "estop:operator"
+    assert not sent(run_until(ex, 1.0, measured=lambda t: Q0), "setpoint_out")
+
+
+# ---------------------------------------------------------------- trajectory mode
+
+
+def test_trajectory_mode_sends_once_with_tolerances(ex_traj):
+    ex = ex_traj
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    d = ex.plan_duration
+    out = run_until(ex, d + 0.1, measured=lambda t: Q0)
+    assert not sent(out, "setpoint_out")
+    trajs = sent(out, "trajectory_out")
+    assert len(trajs) == 1
+    tr = trajs[0][1]
+    assert isinstance(tr, Trajectory)
+    assert tr.id == ex.status()["id"] and tr.timing == "exact"
+    assert tr.goal_tolerance == pytest.approx(0.02) and tr.goal_time_tolerance == pytest.approx(2.0)
+    assert tr.chains == {"main": ("j1", "j2", "j3", "j4")}
+    ts = [p.t for p in tr.points]
+    assert ts[0] == 0.0 and ts[-1] == pytest.approx(d)
+    assert np.allclose(np.diff(ts)[:-1], 0.05)
+    assert np.allclose(tr.points[0].chains["main"], Q0) and np.allclose(tr.points[-1].chains["main"], Q1)
+
+    # the controller's "succeeded" alone is not arrival: the executor checks the measured position
+    ex.on_arm_status(_status(execution=ExecState(tr.id, "succeeded", "")), d + 0.11)
+    run_until(ex, d + 1.0, measured=lambda t: Q0)
+    assert ex.status()["state"] == "running"
+    run_until(ex, d + 1.5, measured=lambda t: Q1)
+    assert ex.status()["state"] == "succeeded"
+
+
+def test_trajectory_mode_controller_timing_sends_waypoints(desc):
+    ex = make(desc, mode="trajectory", timing="controller")
+    ex.on_state(state(ex, Q0), 0.0)
+    mid = (Q0 + Q1) / 2 + np.array([0.0, 0.2, 0.0, 0.0])
+    ex.on_trajectory(flat([Q0, mid, Q1]), 3, N, 0.0)
+    tr = sent(run_until(ex, 0.1, measured=lambda t: Q0), "trajectory_out")[0][1]
+    assert tr.timing == "controller" and len(tr.points) == 3
+    assert np.allclose(tr.points[1].chains["main"], mid, atol=1e-6)
+    assert tr.points[0].t == 0.0 and tr.points[-1].t == pytest.approx(ex.plan_duration)
+
+
+def test_trajectory_mode_follows_controller_failure(ex_traj):
+    ex = ex_traj
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    run_until(ex, 0.1, measured=lambda t: Q0)
+    eid = ex.status()["id"]
+    ex.on_arm_status(_status(execution=ExecState("other", "failed", "x")), 0.11)
+    assert ex.status()["state"] == "running"
+    ex.on_arm_status(_status(execution=ExecState(eid, "failed", "tracking")), 0.12)
+    assert ex.status()["state"] == "failed" and "tracking" in ex.status()["reason"]
+
+
+# ---------------------------------------------------------------- two chains
+
+
+def test_dual_chain_flat_trajectory_split_by_chain(ex_dual):
+    ex = ex_dual
+    L0, L1 = Q0, Q1
+    R0, R1 = Q1, Q0
+    start, goal = np.concatenate([L0, R0]), np.concatenate([L1, R1])
+    ex.on_state(state(ex, start, names_reversed=True), 0.0)   # joint order differs from the description
+    ex.on_trajectory(flat([start, goal]), 2, 2 * N, 0.0)
+    d = ex.plan_duration
+    out = run_until(ex, d + 0.05, measured=lambda t: start)
+    sps = [m for _, m in sent(out, "setpoint_out")]
+    assert set(sps[0].chains) == {"left", "right"}
+    assert sps[0].chains["right"].names == ("r_j1", "r_j2", "r_j3", "r_j4")
+    assert np.allclose(sps[0].chains["left"].position, L0) and np.allclose(sps[0].chains["right"].position, R0)
+    assert np.allclose(sps[-1].chains["left"].position, L1) and np.allclose(sps[-1].chains["right"].position, R1)
+    run_until(ex, d + 0.5, measured=lambda t: goal)
+    assert ex.status()["state"] == "succeeded"
+
+
+# ---------------------------------------------------------------- status and config
+
+
+def test_legacy_status_fields_present(ex_with_state):
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    out = run_until(ex, ex.plan_duration / 2, measured=lambda t: Q0)
+    st = sent(out, "execution_status")[-1][1]
+    for key in ("is_executing", "execution_count", "current_waypoint", "total_waypoints", "progress",
+                "id", "state", "reason", "success"):
+        assert key in st, key
+    assert st["is_executing"] is True and st["execution_count"] == 1 and st["id"] == "exec-1"
+    assert st["state"] == "running" and st["success"] is False and st["total_waypoints"] == 2
+    assert 0.3 < st["progress"] < 0.7
+    assert st == ex.status()
+
+
+def test_config_from_env_defaults_and_values():
+    cfg = ExecutorConfig.from_env({})
+    assert (cfg.mode, cfg.timing) == ("setpoint", "exact")
+    assert (cfg.velocity_scale, cfg.accel_scale) == (0.5, 0.5)
+    assert (cfg.arrival_tolerance, cfg.arrival_timeout_s, cfg.setpoint_expiry_s, cfg.start_limit_tolerance) == (
+        0.02, 2.0, 0.1, 0.05)
+    assert cfg.arrival_settle_s == 0.2 and cfg.feedback_timeout_s == 0.5 and cfg.sample_dt == 0.05
+    cfg = ExecutorConfig.from_env({"ARM_CONTROLLER_MODE": "trajectory", "ARM_CONTROLLER_TIMING": "controller",
+                                   "EXEC_VELOCITY_SCALE": "0.25", "ARRIVAL_TOLERANCE": "0.04"})
+    assert (cfg.mode, cfg.timing, cfg.velocity_scale, cfg.arrival_tolerance) == (
+        "trajectory", "controller", 0.25, 0.04)
+    with pytest.raises(ValueError):
+        ExecutorConfig.from_env({"ARM_CONTROLLER_MODE": "joint_commands"})
+
+
+def test_interp_speed_env_warns(capsys):
+    ExecutorConfig.from_env({"EXEC_INTERP_SPEED": "0.3"})
+    text = capsys.readouterr()
+    assert "EXEC_INTERP_SPEED" in text.out + text.err and "A2" in text.out + text.err
+    ExecutorConfig.from_env({})
+    text = capsys.readouterr()
+    assert "EXEC_INTERP_SPEED" not in text.out + text.err
+
+
+# ---------------------------------------------------------------- dora node glue
+
+
+class _FakeNode:
+    def __init__(self):
+        self.sent = []
+
+    def send_output(self, port, value):
+        self.sent.append((port, value))
+
+
+def test_node_loop_decodes_inputs_and_sends_by_name(desc):
+    import pyarrow as pa
+
+    from dora_moveit.controller.messages import decode_setpoint, encode
+    from dora_moveit.trajectory_execution import trajectory_executor as te
+
+    ex = make(desc)
+    node = _FakeNode()
+    clock = iter([0.0, 0.0, 0.02, 0.04, 0.05, 0.06])
+    events = [
+        {"type": "INPUT", "id": "arm_joint_state", "value": encode(state(ex, Q0))},
+        {"type": "INPUT", "id": "trajectory", "value": pa.array(flat([Q0, Q1]), type=pa.float32()),
+         "metadata": {"num_waypoints": 2, "num_joints": N}},
+        {"type": "INPUT", "id": "tick", "value": None},
+        {"type": "INPUT", "id": "tick", "value": None},
+        {"type": "INPUT", "id": "halt", "value": pa.array(list(b"not json"), type=pa.uint8())},
+        {"type": "INPUT", "id": "tick", "value": None},
+        {"type": "STOP"},
+    ]
+    te.run(node, ex, events=events, clock=lambda: next(clock))
+    ports = [p for p, _ in node.sent]
+    assert ports == ["setpoint_out", "execution_status", "setpoint_out", "execution_status", "execution_status"]
+    sp = decode_setpoint(node.sent[0][1])
+    assert sp.chains["main"].names == ("j1", "j2", "j3", "j4") and sp.expires_in == pytest.approx(0.1)
+    import json
+    last = json.loads(bytes(node.sent[-1][1].to_pylist()).decode())
+    assert last["state"] == "stopped" and last["reason"] == "halt"     # a malformed halt still halts
+
+
+def test_main_requires_description(monkeypatch):
+    from dora_moveit.trajectory_execution import trajectory_executor as te
+
+    monkeypatch.delenv("ROBOT_DESCRIPTION", raising=False)
+    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "move_group_demo.config.ur5e")
+    with pytest.raises(SystemExit) as info:
+        te.main()
+    assert "ROBOT_DESCRIPTION" in str(info.value) and "ARM_CONTROLLER_CONTRACT" in str(info.value)

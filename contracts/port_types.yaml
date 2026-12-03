@@ -17,9 +17,9 @@ types:
     encoding: float32[]
     unit: rad
     producers: [hardware node, simulator]
-    consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
-                workflow.motion_commander]
-    note: today the simulator's full qpos; the core slices the arm joints with the sim layout fields
+    consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+    note: the simulator's full qpos; the core slices the arm joints with the sim layout fields (the executor reads
+      arm_joint_state since A2)
     deprecated: "A2: core no longer reads/sends it"
   - name: joint_state/v1
     encoding: float32[]
@@ -38,9 +38,10 @@ types:
   - name: joint_commands/v1
     encoding: float32[]
     unit: rad
-    producers: [trajectory_execution.trajectory_executor]
+    producers: []
     consumers: [hardware node, simulator]
-    note: one setpoint per tick, padded to the simulator's actuator count; the first tick sends SAFE_CONFIG
+    note: until A2 the executor sent one setpoint per tick, padded to the simulator's actuator count, starting with
+      SAFE_CONFIG on the first tick; since A2 it sends setpoint_out or trajectory_out
     deprecated: "A2: core no longer reads/sends it"
   - name: trajectory/v1
     encoding: float32[]
