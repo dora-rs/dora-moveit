@@ -128,3 +128,40 @@ def test_wait_counts_the_latest_status_and_moves_the_anchor():
     acts = [WaitStatus(pred, 5.0), Send(0.5, "release", {"id": "r"}), End(0.6)]
     sent, end = play(acts, statuses=[(0.0, {"estop": {"reason": "x", "state": "confirmed"}})])
     assert sent[0][0] == pytest.approx(0.5) and end == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize("mode", ["setpoint", "trajectory"])
+def test_commands_stay_inside_the_limits_when_the_arm_reads_past_one(mode):
+    # an arm resting on a hard stop, 0.022 rad below j2's lower limit
+    q0 = HOME.copy()
+    q0[1] = ARM.lower[1] - 0.022
+    for name in MODE_SCENARIOS[mode]:
+        p, ctx = Player(build(name, ARM, q0, mode, DEFAULTS)), Ctx(q=q0.copy())
+        p.start(0.0)
+        positions = []
+        for k in range(3000):
+            for port, pl in p.poll(k * 0.01, ctx):
+                if port == "joint_setpoint":
+                    positions.append(pl["chains"]["main"]["position"])
+                elif port == "joint_trajectory":
+                    positions += [pt["chains"]["main"] for pt in pl["points"]]
+            if p.done:
+                break
+        if not positions:  # boot sends nothing
+            continue
+        q = np.array(positions)
+        over = np.maximum(q - ARM.upper, ARM.lower - q)
+        if name == "limits":  # the one deliberate out-of-limit joint; every other joint inside
+            assert np.sum(np.max(over, axis=0) > 0) == 1, name
+        else:
+            assert np.all(over <= 0), name
+
+
+def test_estop_commands_keep_coming_for_1_s_after_confirmed():
+    for mode in ("setpoint", "trajectory"):
+        acts = build("estop", ARM, HOME, mode, DEFAULTS)
+        sent, _ = play(acts, statuses=[(2.5, {"estop": {"reason": "l1_estop", "state": "confirmed"}}),
+                                       (4.0, {"release": {"id": "l1_release", "state": "done"}})])
+        t_r = next(t for t, p, _ in sent if p == "release")
+        latched = [t for t, p, _ in sent if p in ("joint_setpoint", "joint_trajectory") and 2.5 < t < t_r]
+        assert latched and latched[-1] - 2.5 >= 1.0 - 0.02, mode

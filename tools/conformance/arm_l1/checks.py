@@ -45,7 +45,9 @@ FOLLOW_AFTER_S = 1.0             # A3.follow, A6.release_explicit: arrival judge
 TRAJ_ARRIVAL_SLACK = 0.002       # A3.traj_arrival: goal_tolerance + this
 EXPIRY_MARGIN_S = 0.1            # A4: motion counted from expires_in + this after the last setpoint
 EXPIRY_MAX_TRAVEL = 0.05         # A4: rad
+EXPIRY_DISCRIMINATING = 2 * EXPIRY_MAX_TRAVEL  # A4: still this far from the target at expires_in + margin
 EXPIRY_MIN_OBSERVED_S = 1.0      # A4: observed at least this long after expires_in + margin
+LATCHED_MIN_S = 0.5              # A6.estop_latched: commands keep coming at least this long after confirmed
 HOLD_S = 1.0                     # A5.stop_holds: observed after confirmed
 RELEASE_ANSWER_S = 1.0           # A6.release_explicit: release answered done within this
 LIMIT_SLACK = 0.005              # A7: truth may pass a limit by at most this (rad)
@@ -469,6 +471,15 @@ def check_expiry_stop(rec, truth, spec, lower, upper, d) -> CheckResult:
     t_end = min(t_end, float(T.ts[-1])) if len(T) else t_end
     if t_end < t_a + EXPIRY_MIN_OBSERVED_S:
         return _fail(id, f"observed only {t_end - t_last:.2f} s after the last setpoint")
+    target, _ = command_target(sps[-1], spec)
+    q_a = T.at(t_a)
+    if q_a is None:
+        return _fail(id, "no truth sample at expires_in + margin")
+    away = float(np.max(np.abs(q_a - target)))
+    if away <= EXPIRY_DISCRIMINATING:
+        return _fail(id, f"scenario not discriminating: at expires_in + {EXPIRY_MARGIN_S} s the arm was only "
+                         f"{away:.3f} rad from the streamed target (need > {EXPIRY_DISCRIMINATING}), so an arm "
+                         f"that ignores the expiry cannot be told apart")
     moved, j = T.travel(t_a, t_end)
     if moved >= EXPIRY_MAX_TRAVEL:
         return _fail(id, f"moved {moved:.3f} rad ({T.labels[j]}) after expires_in + {EXPIRY_MARGIN_S} s "
@@ -555,12 +566,19 @@ def check_estop_latched(rec, truth, spec, lower, upper, d) -> CheckResult:
     conf = next((e for e in rec.statuses() if first["t"] <= e["t"] < t_rel
                  and (e["msg"].get("estop") or {}).get("state") == "confirmed"), None)
     t_ref = _stamp(conf) if conf is not None else est["t"] + d.stop_confirm_timeout_s
+    after = [e for e in cmds if e["t"] > t_ref]
+    span = after[-1]["t"] - t_ref if after else 0.0
+    if span < LATCHED_MIN_S:
+        return _fail(id, f"commands came for only {span:.2f} s after "
+                         f"{'confirmed' if conf is not None else 'the confirm limit'} (need {LATCHED_MIN_S} s): "
+                         f"the latch was not tested")
     T = Truth(truth, spec)
     moved, j = T.travel(t_ref, t_rel)
     return _result(id, moved < d.still_position_eps,
-                   f"{len(cmds)} commands sent while latched; truth moved {moved:.4f} rad ({T.labels[j]}) from "
-                   f"{'confirmed' if conf is not None else 'the confirm limit'} to the release "
-                   f"({t_rel - t_ref:.2f} s, limit {d.still_position_eps}); estop reported throughout")
+                   f"{len(after)} commands in the {span:.2f} s after "
+                   f"{'confirmed' if conf is not None else 'the confirm limit'}; truth moved {moved:.4f} rad "
+                   f"({T.labels[j]}) from then to the release (limit {d.still_position_eps}); estop reported "
+                   f"throughout")
 
 
 def check_release_explicit(rec, truth, spec, lower, upper, d) -> CheckResult:

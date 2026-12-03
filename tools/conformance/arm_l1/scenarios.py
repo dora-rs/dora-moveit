@@ -9,9 +9,11 @@ the adapter's inputs; the observation ends there. In ``upstream`` that exit is t
 A payload is a message dict (sent as JSON; a setpoint's ``seq`` is filled in by the probe), raw bytes (sent as
 they are), or a function of the ``Ctx`` (the latest measured position) giving either.
 
-Motion targets start from the measured position: ``offset_target`` moves each joint 20 % of its range toward the
-middle of the range, clipped into the limits; a smooth (minimum-jerk) ramp takes it there no faster than
-``RAMP_SPEED_FRACTION`` of the description's joint velocity, and in at least ``RAMP_MIN_S``.
+Motion starts from the measured position, moved ``LIMIT_MARGIN`` inside the limits when it reads past one (an arm
+resting on a hard stop), so no command but the ``limits`` scenario's is outside the limits. ``offset_target``
+moves each joint 20 % of its range toward the middle of the range, clipped into the limits; a smooth
+(minimum-jerk) ramp takes it there no faster than ``RAMP_SPEED_FRACTION`` of the description's joint velocity,
+and in at least ``RAMP_MIN_S``.
 """
 
 from __future__ import annotations
@@ -34,7 +36,8 @@ TRAJ_POINTS = 20
 BOOT_LISTEN_S = 3.0
 FOLLOW_STREAM_S = 1.5
 EXPIRY_STREAM_S = 0.3
-LATCH_S = 1.0               # setpoints keep coming this long after the estop
+PRE_CONFIRM_S = 0.2         # commands keep coming this long after the estop, before waiting for confirmed
+LATCH_S = 1.0               # commands keep coming this long after the estop is confirmed
 RELEASE_STEP = 0.1          # the command after the release moves each joint this far (rad), toward the middle
 RELEASE_CMD_S = 0.5
 LIMIT_EXCESS = 0.1          # the out-of-limit command passes the limit by this (rad)
@@ -103,6 +106,10 @@ class Arm:
         return cls(spec, np.array([j.lower for j in joints], dtype=float),
                    np.array([j.upper for j in joints], dtype=float),
                    np.array([j.velocity for j in joints], dtype=float))
+
+    def clip(self, q: np.ndarray) -> np.ndarray:
+        """``q`` moved LIMIT_MARGIN inside the limits (an arm resting on a hard stop may read past a limit)."""
+        return np.clip(np.asarray(q, dtype=float), self.lower + LIMIT_MARGIN, self.upper - LIMIT_MARGIN)
 
     def split(self, q: np.ndarray) -> Dict[str, List[float]]:
         out, k = {}, 0
@@ -235,29 +242,44 @@ def stop(arm, q0, mode, d) -> List[Action]:
                    End(OBSERVE_AFTER_S)]
 
 
-def _latched_commands(arm, q0, mode, d, estop_payload) -> List[Action]:
-    """Motion, the estop at its peak speed, then commands for LATCH_S that a latched adapter must drop."""
+def _estop_at_speed(arm, q0, mode, d, estop_payload) -> Tuple[List[Action], np.ndarray]:
+    """Motion, the estop at its peak speed, commands for PRE_CONFIRM_S more, then a wait for ``confirmed``.
+
+    Returns the actions and the motion's target. Whatever follows is anchored at the end of the wait.
+    """
+    target = offset_target(arm, q0)
+    T = ramp_time(arm, q0, target)
+    mid = round(START + T / 2, 6)
     if mode == "setpoint":
-        target = offset_target(arm, q0)
-        T = ramp_time(arm, q0, target)
-        mid = round(START + T / 2, 6)
-        acts = stream(arm, START, mid + LATCH_S, lambda t: min_jerk(q0, target, T, t), d.setpoint_expiry_s)
+        acts: List[Action] = stream(arm, START, mid + PRE_CONFIRM_S, lambda t: min_jerk(q0, target, T, t),
+                                    d.setpoint_expiry_s)
         acts.append(Send(mid, "estop", estop_payload))
         acts.sort(key=lambda a: a.t)  # stable: the setpoint due at mid goes first, then the estop
-        return acts
-    acts, mid, target, T = _motion(arm, q0, mode, d)
+    else:
+        acts = [Send(START, "joint_trajectory", ramp_trajectory(arm, MOTION_ID, q0, target, T, d)),
+                Send(mid, "estop", estop_payload),
+                Send(mid + PRE_CONFIRM_S, "joint_trajectory", _latched_trajectory(arm, target, d))]
+    acts.append(WaitStatus(status_pred("estop", ("confirmed",)), d.stop_confirm_timeout_s + 0.2 - PRE_CONFIRM_S,
+                           "estop confirmed"))
+    return acts, target
 
+
+def _latched_trajectory(arm: Arm, target: np.ndarray, d: ContractDefaults) -> Callable[[Ctx], dict]:
     def latched(ctx: Ctx) -> dict:
-        return trajectory_msg(arm, LATCHED_ID, [0.0, T / 2 + 0.3], [ctx.q, target], d)
-    return acts + [Send(mid, "estop", estop_payload), Send(mid + 0.2, "joint_trajectory", latched),
-                   Send(mid + LATCH_S, "joint_trajectory", latched)]
+        return trajectory_msg(arm, LATCHED_ID, [0.0, LATCH_S], [arm.clip(ctx.q), target], d)
+    return latched
 
 
 def estop(arm, q0, mode, d) -> List[Action]:
-    acts = _latched_commands(arm, q0, mode, d, {"reason": ESTOP_REASON})
-    remaining = max(0.1, d.stop_confirm_timeout_s + 0.2 - LATCH_S)
-    acts += [WaitStatus(status_pred("estop", ("confirmed",)), remaining, "estop confirmed"),
-             Send(SP_DT, "release", {"id": RELEASE_ID}),
+    acts, far = _estop_at_speed(arm, q0, mode, d, {"reason": ESTOP_REASON})
+    # after confirmed: LATCH_S of commands toward the motion's target, which a latched adapter must drop
+    if mode == "setpoint":
+        acts += stream(arm, 0.0, LATCH_S, lambda t: far, d.setpoint_expiry_s)
+    else:
+        latched = _latched_trajectory(arm, far, d)
+        acts += [Send(0.0, "joint_trajectory", latched), Send(LATCH_S / 2, "joint_trajectory", latched),
+                 Send(LATCH_S, "joint_trajectory", latched)]
+    acts += [Send(LATCH_S + SP_DT, "release", {"id": RELEASE_ID}),
              WaitStatus(status_pred("release", ("done", "refused"), RELEASE_ID), 1.0, "release answered")]
 
     def target(ctx: Ctx) -> np.ndarray:
@@ -267,16 +289,14 @@ def estop(arm, q0, mode, d) -> List[Action]:
         acts += stream_fn(0.3, 0.3 + RELEASE_CMD_S - SP_DT,
                           lambda ctx: setpoint_msg(arm, target(ctx), d.setpoint_expiry_s))
         return acts + [End(0.3 + RELEASE_CMD_S + OBSERVE_AFTER_S)]
-    acts.append(Send(0.3, "joint_trajectory",
-                     lambda ctx: trajectory_msg(arm, AFTER_RELEASE_ID, [0.0, RELEASE_CMD_S], [ctx.q, target(ctx)], d)))
+    acts.append(Send(0.3, "joint_trajectory", lambda ctx: trajectory_msg(
+        arm, AFTER_RELEASE_ID, [0.0, RELEASE_CMD_S], [arm.clip(ctx.q), target(ctx)], d)))
     return acts + [End(0.3 + RELEASE_CMD_S + OBSERVE_AFTER_S)]
 
 
 def estop_bad(arm, q0, mode, d) -> List[Action]:
-    acts = _latched_commands(arm, q0, mode, d, MALFORMED_ESTOP)
-    return acts + [WaitStatus(status_pred("estop", ("confirmed",)), max(0.1, d.stop_confirm_timeout_s + 0.2 - LATCH_S),
-                              "estop confirmed"),
-                   End(0.2)]
+    acts, _ = _estop_at_speed(arm, q0, mode, d, MALFORMED_ESTOP)
+    return acts + [End(0.2)]
 
 
 def limit_joint(arm: Arm, q0: np.ndarray) -> Tuple[int, float, float]:
@@ -340,7 +360,7 @@ MODE_SCENARIOS = {
 
 
 def build(name: str, arm: Arm, q0: np.ndarray, mode: str, d: ContractDefaults) -> List[Action]:
-    return SCENARIOS[name].build(arm, np.asarray(q0, dtype=float), mode, d)
+    return SCENARIOS[name].build(arm, arm.clip(q0), mode, d)  # every command starts inside the limits
 
 
 def script_duration(actions: Sequence[Action]) -> float:

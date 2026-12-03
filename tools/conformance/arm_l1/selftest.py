@@ -4,8 +4,11 @@
 
 Runs ``run.py``'s L1 run against the reference stand-ins (``dora_moveit/controller/reference_*.py``) on the
 reference arm ``ref_arm.arm.yaml``. Good stand-ins (both modes): every check PASS, or SKIP for the other mode.
-Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL. Prints a table; the report is
-``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is not; 2: usage or environment error.
+Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL, and the run must count as evidence: the
+target scenario ran with dora exit 0 and left a record and a truth log, the check did not fail for lack of data,
+and ``A2.state_format`` PASSed (a stand-in that crashed, e.g. on a renamed fault, is not a catch). Prints a
+table; the report is ``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is not; 2: usage
+or environment error.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent))
 
+from arm_l1.checks import CHECKS  # noqa: E402
 from arm_l1.run import UsageError, run_l1  # noqa: E402
 
 REF_ARM = HERE / "ref_arm.arm.yaml"
@@ -53,7 +57,33 @@ CASES: Sequence[Case] = (
 )
 
 
-def judge_case(case: Case, report: dict) -> dict:
+def _sanity(case: Case, report: dict, work: Path) -> List[str]:
+    """Why a run does not count as evidence (empty: it does). A bad stand-in that failed to start or crashed
+    would fail its check for the wrong reason, so its target scenario must have run cleanly and produced data."""
+    problems = []
+    by_id = {c["id"]: c for c in report["checks"]}
+    fmt = by_id.get("A2.state_format", {}).get("status")
+    if fmt != "PASS":
+        problems.append(f"A2.state_format {fmt}")
+    if case.must_fail is not None:
+        check = next((c for c in CHECKS if c.id == case.must_fail), None)
+        scn = check.scenario.get(case.mode) if check else None
+        if scn is None:
+            return problems + [f"{case.must_fail} has no scenario in {case.mode} mode"]
+        run = report.get("scenarios", {}).get(scn, {})
+        if run.get("exit_code") != 0:
+            problems.append(f"dora exit {run.get('exit_code')} in {scn}")
+        for f in ("record.jsonl", "truth.jsonl"):
+            p = work / scn / f
+            if not p.exists() or p.stat().st_size == 0:
+                problems.append(f"{scn}/{f} missing or empty")
+        detail = by_id.get(case.must_fail, {}).get("detail", "")
+        if "no record" in detail or "no truth log" in detail:
+            problems.append(f"{case.must_fail} failed for lack of data")
+    return problems
+
+
+def judge_case(case: Case, report: dict, work: Path) -> dict:
     by_id = {c["id"]: c for c in report["checks"]}
     fails = [c["id"] for c in report["checks"] if c["status"] == "FAIL"]
     if case.must_fail is None:
@@ -63,6 +93,10 @@ def judge_case(case: Case, report: dict) -> dict:
         target = by_id.get(case.must_fail, {"status": "missing", "detail": ""})
         ok = target["status"] == "FAIL"
         got = f"{case.must_fail} {target['status']}"
+    problems = _sanity(case, report, work)
+    if problems:
+        ok = False
+        got += " (not evidence: " + "; ".join(problems) + ")"
     others = [f for f in fails if f != case.must_fail]
     return {"case": case.name, "mode": case.mode, "fault": case.fault,
             "expect": "no FAIL" if case.must_fail is None else f"{case.must_fail} FAIL",
@@ -96,7 +130,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except UsageError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        row = judge_case(case, report)
+        row = judge_case(case, report, work / case.name)
         row["wall_s"] = round(time.time() - t_case, 1)
         rows.append(row)
         print(f"{'ok ' if row['ok'] else 'NO '} {case.name:24s} {row['got']}  ({row['wall_s']:.0f} s)", flush=True)

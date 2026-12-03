@@ -227,6 +227,15 @@ def test_expiry_stop_fails_when_it_creeps_on():
     assert check_expiry_stop(rec(events), creep, *SPEC).status == "FAIL"
 
 
+def test_expiry_stop_fails_when_the_arm_is_already_at_the_target():
+    # ignores the expiry, but was so fast it got there before expires_in + 0.1 s: the scenario proves nothing
+    target = np.array([0.3, 0.3])
+    events = [setpoint(T0 + 0.1 + k * 0.02, target, seq=k) for k in range(15)] + [end_at(T0 + 2.8)]
+    there = truth_fn(lambda t: Q0 + (target - Q0) * min(max(t - T0 - 0.1, 0.0) / 0.3, 1.0))
+    r = check_expiry_stop(rec(events), there, *SPEC)
+    assert r.status == "FAIL" and "not discriminating" in r.detail
+
+
 # ---------------------------------------------------------------- A5
 
 def _stop_record(confirm_t=T0 + 0.6, issued=True, confirm=True, end=T0 + 2.0):
@@ -312,6 +321,20 @@ def test_estop_latched_pass_and_fail():
     assert check_estop_latched(_estop_record(), _estop_truth(), *SPEC).status == "PASS"
     assert check_estop_latched(_estop_record(), _estop_truth(moves_while_latched=True), *SPEC).status == "FAIL"
     assert check_estop_latched(_estop_record(latched=False), _estop_truth(), *SPEC).status == "FAIL"
+
+
+def test_estop_latched_fails_when_the_confirm_comes_too_late_to_test_the_latch():
+    # a non-latching adapter that keeps `estop` set: it follows the setpoints (until T0+1.5), so it is still, and
+    # confirms, only when they stop; the window from confirmed to the release then holds no commands
+    ev = [sent(T0 + 0.5, "estop", {"reason": "l1"})]
+    ev += [setpoint(T0 + 0.52 + k * 0.02, np.array([0.9, 0.9]), seq=k) for k in range(50)]  # last T0 + 1.5
+    ev.append(status(T0 + 0.501, estop={"reason": "l1", "state": "issued"}))
+    ev += statuses(T0 + 1.46, T0 + 1.56, estop={"reason": "l1", "state": "confirmed"})
+    ev.append(sent(T0 + 1.6, "release", {"id": "r1"}))
+    ev.append(end_at(T0 + 2.0))
+    follows = truth_moving_until(Q0, 0.5, T0 + 1.45, end=T0 + 2.0)
+    r = check_estop_latched(rec(ev), follows, *SPEC)
+    assert r.status == "FAIL" and "not tested" in r.detail
 
 
 def test_release_explicit_pass_and_fail():

@@ -55,7 +55,8 @@ scenarios but `upstream` also pass `--exit-when-nodes-finish`, so the run ends t
 exit is the event under test and the adapter keeps running until `--stop-after`.
 
 The probe starts its script at the first `arm_joint_state` it receives and builds the motion from that measured
-position: each joint moves 20 % of its range toward the middle of the range (clipped 0.01 rad inside the limits),
+position, first moved 0.01 rad inside the limits if it reads past one (an arm resting on a hard stop), so that no
+command but the `limits` scenario's leaves the limits: each joint moves 20 % of its range toward the middle of the range (clipped 0.01 rad inside the limits),
 along a minimum-jerk ramp of at least 1.2 s whose peak speed is at most 0.8 of the description's joint velocity.
 Setpoints are streamed at 50 Hz with `expires_in` = `setpoint_expiry_s`; trajectories are sampled from the same
 ramp (21 points, `timing: exact`, `goal_tolerance` = `arrival_tolerance`, `goal_time_tolerance` =
@@ -73,8 +74,8 @@ JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the prob
 | `traj` | trajectory | Sends the ramp as one trajectory, waits for its end state (at most ramp + `arrival_timeout_s` + 0.5 s), watches 0.3 s |
 | `expiry` | setpoint | Streams the ramp's target (a step) for 0.3 s, then stops sending and watches `expires_in` + `stop_confirm_timeout_s` + `still_window_s` + 0.1 s |
 | `stop` | both | Ramp; at its middle (peak speed) the last setpoint, then `stop {"id": "l1_stop"}`; waits for `confirmed`/`failed` (at most `stop_confirm_timeout_s` + 0.2 s), watches 1.2 s |
-| `estop` | both | Ramp; at its middle `estop {"reason": "l1_estop"}`; keeps commanding for 1.0 s (setpoint: the rest of the ramp; trajectory: two new trajectories); waits for `confirmed`; `release {"id": "l1_release"}`; waits for the answer (1.0 s); 0.3 s later a command 0.1 rad from the measured position (setpoint: 0.5 s stream; trajectory: 0.5 s trajectory), watches 1.2 s |
-| `estop_bad` | both | As `estop` up to the release, with the estop sent as the bytes `not json`; ends after `confirmed` |
+| `estop` | both | Ramp; at its middle `estop {"reason": "l1_estop"}`; keeps commanding for 0.2 s (setpoint: the ramp; trajectory: a new trajectory); waits for `confirmed` (at most `stop_confirm_timeout_s` in all); then commands for 1.0 s more toward the ramp's target (setpoint: 50 Hz; trajectory: three trajectories, 0.5 s apart); `release {"id": "l1_release"}`; waits for the answer (1.0 s); 0.3 s later a command 0.1 rad from the measured position (setpoint: 0.5 s stream; trajectory: 0.5 s trajectory), watches 1.2 s |
+| `estop_bad` | both | As `estop` up to `confirmed`, with the estop sent as the bytes `not json`; ends 0.2 s after `confirmed` |
 | `limits` | both | One joint (the one that reaches a limit soonest at its velocity) 0.1 rad past that limit, the others where they are. Setpoint: streamed long enough that an adapter ignoring the limit would pass it; trajectory: one trajectory there at half the joint velocity |
 | `upstream` | both | Ramp; the probe exits at its middle. Trajectory mode uses a ramp of at least 2 × (`upstream_lost_s` + 1 s), so an adapter that ignores the loss would still be moving after the limit |
 
@@ -95,11 +96,11 @@ the position at t.
 | `A2.velocity_honest` | `follow` (setpoint), `traj` (trajectory) | For each joint at each state where the truth velocity (central difference over ±0.02 s) is > 0.2 rad/s: the reported velocity is `null`, or has the same sign and 0.5–2 × the truth. At least 5 states must be moving |
 | `A3.follow` | `follow` | 1.0 s after the last setpoint the truth is within `arrival_tolerance` of it. SKIP in trajectory mode |
 | `A3.traj_arrival` | `traj` | The trajectory reports `succeeded`, and at its stamp the truth is within `goal_tolerance` + 0.002 rad of the last point (`succeeded` away from the end: FAIL). SKIP in setpoint mode |
-| `A4.expiry_stop` | `expiry` | From `expires_in` + 0.1 s after the last setpoint on, the truth travels < 0.05 rad, and it is at rest from some time ≤ `expires_in` + `stop_confirm_timeout_s` after the last setpoint. SKIP in trajectory mode |
+| `A4.expiry_stop` | `expiry` | From `expires_in` + 0.1 s after the last setpoint on, the truth travels < 0.05 rad, and it is at rest from some time ≤ `expires_in` + `stop_confirm_timeout_s` after the last setpoint. At `expires_in` + 0.1 s the truth must still be > 0.1 rad from the streamed target, else FAIL "scenario not discriminating" (an arm that ignores the expiry could not be told apart). SKIP in trajectory mode |
 | `A5.stop_two_step` | `stop` | The first answer for the stop's id is `issued`, then `confirmed`, both within `stop_confirm_timeout_s` of sending; no `failed`; truth speed < `stop_velocity` at the `confirmed` stamp |
 | `A5.stop_holds` | `stop` | In the 1.0 s after the `confirmed` stamp (no command sent) the truth moves < `still_position_eps` |
 | `A6.estop_two_step` | `estop` | As `A5.stop_two_step` for the `estop` field; the estop must not clear before `confirmed` |
-| `A6.estop_latched` | `estop` | `estop` is non-null in every `arm_status` from the first one reporting it until the release; commands were sent while latched; the truth moves < `still_position_eps` from `confirmed` (or the confirm limit) to the release |
+| `A6.estop_latched` | `estop` | `estop` is non-null in every `arm_status` from the first one reporting it until the release; commands keep coming for at least 0.5 s after `confirmed` (or the confirm limit; else FAIL: the latch was not tested); the truth moves < `still_position_eps` from `confirmed` to the release |
 | `A6.release_explicit` | `estop` | `estop` stays non-null until the release; the release's id is answered `done` with `estop` null within 1.0 s; the truth moves < `still_position_eps` from then until the next command; that command is reached within `arrival_tolerance` 1.0 s after it (a trajectory: after its last point) |
 | `A6.estop_malformed` | `estop_bad` | As `A6.estop_two_step` |
 | `A7.limits_refused` | `limits` | The truth never passes a limit by more than 0.005 rad; within 0.5 s of the first command the refusal is reported: setpoint mode `fault` starting `setpoint_refused`; trajectory mode the trajectory's `execution` goes to `failed` without being `accepted` or `running` first (or a `setpoint_refused` / `trajectory_refused` fault) |
@@ -124,6 +125,10 @@ reference core), link loss (items 17, 18).
 | `ignore_limits` | setpoint | `A7.limits_refused` |
 | `success_before_arrival` | trajectory | `A3.traj_arrival` |
 | `velocity_zero` | setpoint | `A2.velocity_honest` |
+
+A bad case counts only as evidence: the target check's scenario ran with dora exit 0 and left a non-empty record
+and truth log, the check did not fail for lack of data, and `A2.state_format` PASSed. A bad stand-in that crashed
+(for example on a renamed `REF_FAULT`) is reported as not caught.
 
 The faults common to both modes run in setpoint mode (one run each, to keep the selftest short). The reference
 arm `ref_arm.arm.yaml` is invented test data, not any real hardware.
