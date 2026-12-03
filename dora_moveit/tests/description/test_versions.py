@@ -54,9 +54,11 @@ def test_check_requires_bad_range_is_an_error_not_a_pass():
 
 def test_versions_file_loads():
     v = load_versions()
-    assert set(v) == {"arm_description", "package_manifest", "port_types"}
+    assert set(v) == {"arm_description", "package_manifest", "port_types", "arm_controller_contract"}
     assert all(x.owner == "dora-moveit" for x in v.values())
-    assert all(x.version == (1, 0) for x in v.values())
+    assert {n: x.version for n, x in v.items()} == {
+        "arm_description": (1, 0), "package_manifest": (1, 0), "port_types": (2, 0),
+        "arm_controller_contract": (1, 0)}
 
 
 def test_fingerprint_is_16_hex_and_order_free():

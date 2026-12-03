@@ -10,7 +10,8 @@ contract, conformance levels and the manipulation API are added as they land.
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
 | Package manifest | 1.0 | this document |
-| Port types | 1.0 | [`contracts/port_types.yaml`](../contracts/port_types.yaml) |
+| Port types | 2.0 |
+| Arm controller contract | 1.0 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) | [`contracts/port_types.yaml`](../contracts/port_types.yaml) |
 
 The versions this dora-moveit has are in [`contracts/versions.yaml`](../contracts/versions.yaml); the rules for
 changing them are in [`contracts/README.md`](../contracts/README.md).
@@ -24,7 +25,7 @@ manifest_version: "1.0"
 package: my-arm-dora-node
 requires:                              # interface versions this package needs
   arm_description: ">=1.0,<2"
-  port_types: ">=1.0,<2"
+  port_types: ">=2.0,<3"
 verified:                              # combinations someone accepted (a record; optional)
   - core: {repo: <dora-moveit repository URL>, commit: <commit>}
     package_commit: <commit of this package>

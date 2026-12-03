@@ -1,4 +1,4 @@
-"""Port types 1.0: ``contracts/port_types.yaml``, the ports the core operators send and receive (as they are today)."""
+"""Port types 2.0: ``contracts/port_types.yaml``, the ports the core operators send and receive (2.0: the arm controller contract ports are added)."""
 
 from __future__ import annotations
 
@@ -20,10 +20,11 @@ PORT_TYPE_FIELDS: Tuple[str, ...] = (
     "types[].producers",
     "types[].consumers",
     "types[].note",
+    "types[].deprecated",
 )
 
 _REQUIRED = ("name", "encoding", "producers", "consumers")
-_OPTIONAL = ("metadata", "unit", "note")
+_OPTIONAL = ("metadata", "unit", "note", "deprecated")
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class PortType:
     producers: Tuple[str, ...]
     consumers: Tuple[str, ...]
     note: Optional[str]
+    deprecated: Optional[str] = None  # why the core no longer reads or sends it; such a port may have no core user
 
 
 def load_port_types(path: Optional[Path] = None) -> List[PortType]:
@@ -64,5 +66,6 @@ def load_port_types(path: Optional[Path] = None) -> List[PortType]:
             producers=tuple(entry["producers"] or ()),
             consumers=tuple(entry["consumers"] or ()),
             note=entry.get("note"),
+            deprecated=entry.get("deprecated"),
         ))
     return out

@@ -1,0 +1,222 @@
+import dataclasses
+
+import pyarrow as pa
+import pytest
+
+from dora_moveit.controller.messages import (
+    ARM_CONTROLLER_FIELDS,
+    CONTRACT_VERSION,
+    DEFAULTS,
+    ArmStatus,
+    Ack,
+    ChainState,
+    ChainTarget,
+    ContractError,
+    EstopState,
+    ExecState,
+    JointState,
+    Setpoint,
+    TrajPoint,
+    Trajectory,
+    chain_spec,
+    decode_estop,
+    decode_request,
+    decode_setpoint,
+    decode_state,
+    decode_status,
+    decode_trajectory,
+    encode,
+    order_by_description,
+)
+from dora_moveit.description.versions import fingerprint, load_versions
+
+from .conftest import encode_raw
+
+
+def _u8(raw: bytes) -> pa.Array:
+    return pa.array(list(raw), type=pa.uint8())
+
+
+def test_state_roundtrip_keeps_unknown_velocity():
+    js = JointState(1.5, {"main": ChainState(("a", "b"), (0.1, 0.2), (None, 0.3))})
+    assert decode_state(encode(js)) == js
+
+
+def test_state_roundtrip_without_velocity():
+    js = JointState(1.5, {"main": ChainState(("a",), (0.1,), None)})
+    assert decode_state(encode(js)) == js
+
+
+def test_state_reordered_by_name():
+    js = JointState(0.0, {"main": ChainState(("b", "a"), (2.0, 1.0), None)})
+    q = order_by_description(js.chains, {"main": ("a", "b")})
+    assert q["main"].tolist() == [1.0, 2.0]
+
+
+def test_state_missing_joint_rejected():
+    js = JointState(0.0, {"main": ChainState(("a",), (1.0,), None)})
+    with pytest.raises(ContractError, match="main.*b"):
+        order_by_description(js.chains, {"main": ("a", "b")})
+
+
+def test_unknown_joint_rejected():
+    js = JointState(0.0, {"main": ChainState(("a", "z"), (1.0, 2.0), None)})
+    with pytest.raises(ContractError, match="main.*z"):
+        order_by_description(js.chains, {"main": ("a",)})
+
+
+def test_extra_chain_rejected():
+    js = JointState(0.0, {"main": ChainState(("a",), (1.0,), None), "x": ChainState(("a",), (1.0,), None)})
+    with pytest.raises(ContractError, match="x"):
+        order_by_description(js.chains, {"main": ("a",)})
+
+
+def test_missing_chain_rejected():
+    js = JointState(0.0, {"main": ChainState(("a",), (1.0,), None)})
+    with pytest.raises(ContractError, match="other"):
+        order_by_description(js.chains, {"main": ("a",), "other": ("a",)})
+
+
+def test_target_ordered_by_name():
+    sp = Setpoint(1, 0.1, {"main": ChainTarget(("b", "a"), (2.0, 1.0))})
+    assert order_by_description(sp.chains, {"main": ("a", "b")})["main"].tolist() == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("raw", [b"", b"not json", b'{"reason": 3}', b"[1]"])
+def test_malformed_estop_is_estop(raw):
+    assert decode_estop(_u8(raw)) == "malformed_estop"
+
+
+def test_estop_not_an_array_is_estop():
+    assert decode_estop(None) == "malformed_estop"
+    assert decode_estop(pa.array([1.5, 2.5])) == "malformed_estop"
+
+
+def test_empty_object_estop_reason():
+    assert decode_estop(_u8(b"{}")) == "estop"
+
+
+def test_estop_reason_passed_through():
+    assert decode_estop(_u8(b'{"reason": "operator"}')) == "operator"
+
+
+def test_nonfinite_setpoint_rejected():
+    raw = b'{"seq":1,"expires_in":0.1,"chains":{"main":{"names":["a"],"position":[NaN]}}}'
+    with pytest.raises(ContractError):
+        decode_setpoint(_u8(raw))
+
+
+def test_setpoint_roundtrip():
+    sp = Setpoint(3, 0.1, {"main": ChainTarget(("a", "b"), (0.1, -0.2))})
+    assert decode_setpoint(encode(sp)) == sp
+
+
+def test_setpoint_length_mismatch_rejected():
+    with pytest.raises(ContractError, match="main"):
+        decode_setpoint(encode_raw({"seq": 1, "expires_in": 0.1,
+                                    "chains": {"main": {"names": ["a", "b"], "position": [0.0]}}}))
+
+
+def test_setpoint_duplicate_joint_rejected():
+    with pytest.raises(ContractError, match="a"):
+        decode_setpoint(encode_raw({"seq": 1, "expires_in": 0.1,
+                                    "chains": {"main": {"names": ["a", "a"], "position": [0.0, 1.0]}}}))
+
+
+def test_setpoint_missing_key_rejected():
+    with pytest.raises(ContractError, match="seq"):
+        decode_setpoint(encode_raw({"expires_in": 0.1, "chains": {}}))
+
+
+def test_state_unknown_key_rejected():
+    with pytest.raises(ContractError, match="extra"):
+        decode_state(encode_raw({"stamp": 0.0, "chains": {}, "extra": 1}))
+
+
+def test_state_bad_json_rejected():
+    with pytest.raises(ContractError):
+        decode_state(_u8(b"\xff\xfe"))
+
+
+def test_trajectory_roundtrip():
+    tr = Trajectory("t1", "controller", 0.02, 0.5, {"main": ("a", "b")},
+                    (TrajPoint(0.0, {"main": (0.0, 0.0)}), TrajPoint(1.0, {"main": (0.5, -0.5)})))
+    assert decode_trajectory(encode(tr)) == tr
+
+
+def test_trajectory_point_width_checked():
+    raw = {"id": "t", "timing": "exact", "goal_tolerance": 0.02, "goal_time_tolerance": 0.5,
+           "chains": {"main": ["a", "b"]}, "points": [{"t": 0.0, "chains": {"main": [0.0]}}]}
+    with pytest.raises(ContractError, match="main"):
+        decode_trajectory(encode_raw(raw))
+
+
+def test_trajectory_timing_enum():
+    raw = {"id": "t", "timing": "fast", "goal_tolerance": 0.02, "goal_time_tolerance": 0.5,
+           "chains": {"main": ["a"]}, "points": []}
+    with pytest.raises(ContractError, match="timing"):
+        decode_trajectory(encode_raw(raw))
+
+
+def test_trajectory_times_must_not_decrease():
+    raw = {"id": "t", "timing": "exact", "goal_tolerance": 0.02, "goal_time_tolerance": 0.5,
+           "chains": {"main": ["a"]},
+           "points": [{"t": 1.0, "chains": {"main": [0.0]}}, {"t": 0.5, "chains": {"main": [0.0]}}]}
+    with pytest.raises(ContractError, match="points"):
+        decode_trajectory(encode_raw(raw))
+
+
+def test_request_roundtrip_and_errors():
+    assert decode_request(encode_raw({"id": "s1"})) == "s1"
+    with pytest.raises(ContractError):
+        decode_request(encode_raw({"id": 3}))
+    with pytest.raises(ContractError):
+        decode_request(_u8(b""))
+
+
+def test_status_roundtrip():
+    st = ArmStatus(1.0, "1.0", "trajectory", "controller", True,
+                   EstopState("link_lost", "issued"), Ack("s", "confirmed"), Ack("r", "refused"),
+                   ExecState("t1", "failed", "no_feedback"), "link_lost")
+    assert decode_status(encode(st)) == st
+    idle = ArmStatus(1.0, "1.0", "setpoint", None, False, None, None, None, None, None)
+    assert decode_status(encode(idle)) == idle
+
+
+def test_status_enum_checked():
+    with pytest.raises(ContractError, match="state"):
+        decode_status(encode_raw({"stamp": 0, "contract": "1.0", "mode": "setpoint", "timing": None, "enabled": True,
+                                  "estop": None, "stop": {"id": "s", "state": "done"}, "release": None,
+                                  "execution": None, "fault": None}))
+
+
+def test_status_mode_checked():
+    with pytest.raises(ContractError, match="mode"):
+        decode_status(encode_raw({"stamp": 0, "contract": "1.0", "mode": "x", "timing": None, "enabled": True,
+                                  "estop": None, "stop": None, "release": None, "execution": None, "fault": None}))
+
+
+def test_defaults_are_the_agreed_values():
+    d = DEFAULTS
+    assert dataclasses.asdict(d) == dict(
+        setpoint_expiry_s=0.1, stop_velocity=0.05, still_window_s=0.2, still_position_eps=0.002,
+        stop_confirm_timeout_s=2.0, arrival_tolerance=0.02, arrival_settle_s=0.2, arrival_timeout_s=2.0,
+        state_min_rate_hz=20.0, status_max_interval_s=0.2, upstream_lost_s=1.0, start_limit_tolerance=0.05)
+    assert CONTRACT_VERSION == "1.0"
+
+
+def test_chain_spec_follows_description_order():
+    from dora_moveit.description.arm import load_arm_description
+    from pathlib import Path
+    fixtures = Path(__file__).resolve().parents[1] / "description" / "fixtures"
+    path = sorted(fixtures.glob("*.arm.yaml"))[0]
+    desc = load_arm_description(path)
+    spec = chain_spec(desc)
+    assert list(spec) == [c.name for c in desc.chains]
+    assert spec[desc.chains[0].name] == tuple(j.name for j in desc.chains[0].joints)
+
+
+def test_versions_table_has_contract():
+    v = load_versions()["arm_controller_contract"]
+    assert v.version == (1, 0)
+    assert v.fingerprint == fingerprint(ARM_CONTROLLER_FIELDS)

@@ -55,9 +55,32 @@ def test_core_operators_only_use_registered_ports():
     assert used <= registered, sorted(used - registered)
 
 
+# Contract ports whose core users land in later A2 tasks (adapter-side reference nodes, executor, gate).
+# Each task deletes the entries it makes real; this set is empty when A2 is done.
+NOT_YET_USED_A2 = {
+    "arm_joint_state", "arm_status", "joint_setpoint", "joint_trajectory", "stop", "estop", "release", "halt",
+    "gate_status", "setpoint_out", "trajectory_out", "stop_request", "estop_request", "release_request",
+}
+
+
 def test_every_registered_port_is_used():
-    registered = {t.name.split("/")[0] for t in load_port_types()}
-    assert registered <= ports_used_by_core(), sorted(registered - ports_used_by_core())
+    # a deprecated port is one the core no longer reads or sends: it may have no core user
+    registered = {t.name.split("/")[0] for t in load_port_types() if not t.deprecated}
+    unused = registered - ports_used_by_core() - NOT_YET_USED_A2
+    assert not unused, sorted(unused)
+
+
+def test_deprecated_ports_carry_a_reason():
+    deprecated = {t.name: t.deprecated for t in load_port_types() if t.deprecated}
+    assert set(deprecated) == {"joint_commands/v1", "joint_positions/v1", "joint_state/v1", "robot_state/v1"}
+    assert all(deprecated.values())
+
+
+def test_contract_ports_registered():
+    registered = {t.name for t in load_port_types()}
+    assert {"arm_joint_state/v1", "arm_status/v1", "joint_setpoint/v1", "joint_trajectory/v1", "stop/v1",
+            "estop/v1", "release/v1", "halt/v1", "gate_status/v1", "setpoint_out/v1", "trajectory_out/v1",
+            "stop_request/v1", "estop_request/v1", "release_request/v1"} <= registered
 
 
 def test_port_type_entries_are_complete():

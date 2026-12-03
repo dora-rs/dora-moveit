@@ -1,14 +1,17 @@
-# Port types 1.0: every port the core operators (dora_moveit/dora_moveit) send or receive, as they are at
-# the start of the hardware-decoupling work. Registered, not redesigned: the arm controller contract (A2)
-# adds stop / estop and measured arrival. A test scans the core's send_output("...") and input ids and fails
-# when a port is missing here or registered but unused.
+# Port types 2.0: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
+# ports as they were at the start of the hardware-decoupling work; 2.0 adds the arm controller contract's ports
+# (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state change to JSON when the
+# core switches to the contract (a major change); until then they keep their 1.0 entries. A test scans the
+# core's send_output("...") and input ids and fails when a port is missing here or registered but unused
+# (a `deprecated` port may be unused).
 #
-# name       <port>/v1
-# encoding   the Arrow array: float32[] (numbers), uint8[] json (UTF-8 JSON bytes), null (a dora timer)
-# metadata   dora metadata keys the producer sets
-# unit       of the numbers (rad, m); json fields carry their own
-# producers  core operators (module) or "hardware node" / "simulator" / "app" / "dora timer"
-# consumers  as producers
+# name        <port>/v1
+# encoding    the Arrow array: float32[] (numbers), uint8[] json (UTF-8 JSON bytes), null (a dora timer)
+# metadata    dora metadata keys the producer sets
+# unit        of the numbers (rad, m); json fields carry their own
+# producers   core operators (module) or "hardware node" / "simulator" / "app" / "dora timer"
+# consumers   as producers
+# deprecated  the core no longer reads or sends this port; the text says since when and why
 types:
   - name: joint_positions/v1
     encoding: float32[]
@@ -17,24 +20,28 @@ types:
     consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
                 workflow.motion_commander]
     note: today the simulator's full qpos; the core slices the arm joints with the sim layout fields
+    deprecated: "A2: core no longer reads/sends it"
   - name: joint_state/v1
     encoding: float32[]
     unit: rad
     producers: [hardware node, simulator]
     consumers: [ik_solver.ik_op]
     note: the IK seed; same values as joint_positions
+    deprecated: "A2: core no longer reads/sends it"
   - name: robot_state/v1
     encoding: float32[]
     unit: rad
     producers: [hardware node, simulator]
     consumers: [motion_planner.planning_scene_op]
     note: same values as joint_positions
+    deprecated: "A2: core no longer reads/sends it"
   - name: joint_commands/v1
     encoding: float32[]
     unit: rad
     producers: [trajectory_execution.trajectory_executor]
     consumers: [hardware node, simulator]
     note: one setpoint per tick, padded to the simulator's actuator count; the first tick sends SAFE_CONFIG
+    deprecated: "A2: core no longer reads/sends it"
   - name: trajectory/v1
     encoding: float32[]
     metadata: [num_waypoints, num_joints]
@@ -117,3 +124,80 @@ types:
     encoding: "null"
     producers: [dora timer]
     consumers: [trajectory_execution.trajectory_executor, motion_planner.planning_scene_op, workflow.motion_commander]
+  # --- arm controller contract 1.0 (adapter node = role arm[<name>]) ---
+  - name: arm_joint_state/v1
+    encoding: uint8[] json
+    unit: rad, rad/s
+    producers: [hardware node, simulator]
+    consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
+                workflow.motion_commander, ik_solver.ik_op, motion_planner.planning_scene_op]
+    note: "{stamp, chains: {<chain>: {names, position, velocity}}}; at least 20 Hz; unmeasured velocity is null"
+  - name: arm_status/v1
+    encoding: uint8[] json
+    producers: [hardware node, simulator]
+    consumers: [safety.arm_gate, trajectory_execution.trajectory_executor, workflow.move_group,
+                workflow.dual_move_group]
+    note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault}; on change, else at least every 0.2 s"
+  - name: joint_setpoint/v1
+    encoding: uint8[] json
+    unit: rad
+    producers: [safety.arm_gate]
+    consumers: [hardware node, simulator]
+    note: "{seq, expires_in, chains: {<chain>: {names, position}}}; setpoint mode"
+  - name: joint_trajectory/v1
+    encoding: uint8[] json
+    unit: rad, s
+    producers: [safety.arm_gate]
+    consumers: [hardware node, simulator]
+    note: "{id, timing, goal_tolerance, goal_time_tolerance, chains, points}; trajectory mode"
+  - name: stop/v1
+    encoding: uint8[] json
+    producers: [safety.arm_gate]
+    consumers: [hardware node, simulator]
+    note: "{id}: decelerate and hold the current position"
+  - name: estop/v1
+    encoding: uint8[] json
+    producers: [safety.arm_gate]
+    consumers: [hardware node, simulator]
+    note: "{reason}: any content, including a malformed message, is an emergency stop; latched until release"
+  - name: release/v1
+    encoding: uint8[] json
+    producers: [safety.arm_gate]
+    consumers: [hardware node, simulator]
+    note: "{id}: clears the estop latch, holds the current position"
+  - name: halt/v1
+    encoding: uint8[] json
+    producers: [safety.arm_gate]
+    consumers: [trajectory_execution.trajectory_executor]
+    note: the gate tells the executor to abandon the running execution (stop or estop)
+  - name: gate_status/v1
+    encoding: uint8[] json
+    producers: [safety.arm_gate]
+    consumers: [workflow.move_group, workflow.dual_move_group, app]
+  - name: setpoint_out/v1
+    encoding: uint8[] json
+    unit: rad
+    producers: [trajectory_execution.trajectory_executor]
+    consumers: [safety.arm_gate]
+    note: same message as joint_setpoint, before the gate
+  - name: trajectory_out/v1
+    encoding: uint8[] json
+    unit: rad, s
+    producers: [trajectory_execution.trajectory_executor]
+    consumers: [safety.arm_gate]
+    note: same message as joint_trajectory, before the gate
+  - name: stop_request/v1
+    encoding: uint8[] json
+    producers: [workflow.move_group, workflow.dual_move_group, app]
+    consumers: [safety.arm_gate]
+    note: "{id}"
+  - name: estop_request/v1
+    encoding: uint8[] json
+    producers: [workflow.move_group, workflow.dual_move_group, app]
+    consumers: [safety.arm_gate]
+    note: "{reason}"
+  - name: release_request/v1
+    encoding: uint8[] json
+    producers: [workflow.move_group, workflow.dual_move_group, app]
+    consumers: [safety.arm_gate]
+    note: "{id}"

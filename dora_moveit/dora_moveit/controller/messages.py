@@ -1,0 +1,457 @@
+"""Messages of the arm controller contract 1.0 (docs/ARM_CONTROLLER_CONTRACT.md).
+
+Every message is UTF-8 JSON in a uint8 Arrow array. Units: rad, rad/s, s. Joints are addressed by chain name
+and joint name; a message whose names do not match the arm description is rejected whole, never matched by
+position. Decoders raise ``ContractError`` on anything off-format; ``decode_estop`` never raises: a bad
+emergency-stop message is still an emergency stop.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, Tuple, Union
+
+import numpy as np
+import pyarrow as pa
+
+CONTRACT_VERSION = "1.0"
+
+MODES = ("setpoint", "trajectory")
+TIMINGS = ("exact", "controller")
+ESTOP_STATES = ("issued", "confirmed")
+STOP_STATES = ("issued", "confirmed", "failed")
+RELEASE_STATES = ("done", "refused")
+EXECUTION_STATES = ("accepted", "running", "succeeded", "failed", "cancelled", "stopped")
+
+MALFORMED_ESTOP = "malformed_estop"
+DEFAULT_ESTOP_REASON = "estop"
+
+# Field paths of the contract's messages; the fingerprint is in contracts/versions.yaml.
+ARM_CONTROLLER_FIELDS: Tuple[str, ...] = (
+    "joint_setpoint.seq",
+    "joint_setpoint.expires_in",
+    "joint_setpoint.chains",
+    "joint_setpoint.chains.*.names",
+    "joint_setpoint.chains.*.position",
+    "joint_trajectory.id",
+    "joint_trajectory.timing",
+    "joint_trajectory.goal_tolerance",
+    "joint_trajectory.goal_time_tolerance",
+    "joint_trajectory.chains",
+    "joint_trajectory.points[].t",
+    "joint_trajectory.points[].chains",
+    "stop.id",
+    "estop.reason",
+    "release.id",
+    "arm_joint_state.stamp",
+    "arm_joint_state.chains",
+    "arm_joint_state.chains.*.names",
+    "arm_joint_state.chains.*.position",
+    "arm_joint_state.chains.*.velocity",
+    "arm_status.stamp",
+    "arm_status.contract",
+    "arm_status.mode",
+    "arm_status.timing",
+    "arm_status.enabled",
+    "arm_status.estop",
+    "arm_status.estop.reason",
+    "arm_status.estop.state",
+    "arm_status.stop",
+    "arm_status.stop.id",
+    "arm_status.stop.state",
+    "arm_status.release",
+    "arm_status.release.id",
+    "arm_status.release.state",
+    "arm_status.execution",
+    "arm_status.execution.id",
+    "arm_status.execution.state",
+    "arm_status.execution.reason",
+    "arm_status.fault",
+)
+
+
+class ContractError(ValueError):
+    """A message does not follow the contract; the text says which part."""
+
+
+@dataclass(frozen=True)
+class ContractDefaults:
+    setpoint_expiry_s: float = 0.1
+    stop_velocity: float = 0.05
+    still_window_s: float = 0.2
+    still_position_eps: float = 0.002
+    stop_confirm_timeout_s: float = 2.0
+    arrival_tolerance: float = 0.02
+    arrival_settle_s: float = 0.2
+    arrival_timeout_s: float = 2.0
+    state_min_rate_hz: float = 20.0
+    status_max_interval_s: float = 0.2
+    upstream_lost_s: float = 1.0
+    start_limit_tolerance: float = 0.05
+
+
+DEFAULTS = ContractDefaults()
+
+
+@dataclass(frozen=True)
+class ChainState:
+    names: Tuple[str, ...]
+    position: Tuple[float, ...]
+    velocity: Optional[Tuple[Optional[float], ...]]  # None: unknown; an element None: that joint unknown
+
+
+@dataclass(frozen=True)
+class JointState:
+    stamp: float
+    chains: Dict[str, ChainState]
+
+
+@dataclass(frozen=True)
+class ChainTarget:
+    names: Tuple[str, ...]
+    position: Tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class Setpoint:
+    seq: int
+    expires_in: float
+    chains: Dict[str, ChainTarget]
+
+
+@dataclass(frozen=True)
+class TrajPoint:
+    t: float
+    chains: Dict[str, Tuple[float, ...]]
+
+
+@dataclass(frozen=True)
+class Trajectory:
+    id: str
+    timing: str
+    goal_tolerance: float
+    goal_time_tolerance: float
+    chains: Dict[str, Tuple[str, ...]]
+    points: Tuple[TrajPoint, ...]
+
+
+@dataclass(frozen=True)
+class Ack:
+    id: str
+    state: str
+
+
+@dataclass(frozen=True)
+class EstopState:
+    reason: str
+    state: str
+
+
+@dataclass(frozen=True)
+class ExecState:
+    id: str
+    state: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class ArmStatus:
+    stamp: float
+    contract: str
+    mode: str
+    timing: Optional[str]
+    enabled: bool
+    estop: Optional[EstopState]
+    stop: Optional[Ack]
+    release: Optional[Ack]
+    execution: Optional[ExecState]
+    fault: Optional[str]
+
+
+Message = Union[JointState, Setpoint, Trajectory, ArmStatus]
+
+
+# ---------------------------------------------------------------- encoding
+
+def _bytes_array(obj: Any) -> pa.Array:
+    text = json.dumps(obj, allow_nan=False, separators=(",", ":"))
+    return pa.array(list(text.encode("utf-8")), type=pa.uint8())
+
+
+def _opt(value, fn):
+    return None if value is None else fn(value)
+
+
+def encode(msg: Message) -> pa.Array:
+    """A contract message as a uint8 Arrow array of UTF-8 JSON."""
+    if isinstance(msg, JointState):
+        return _bytes_array({"stamp": msg.stamp, "chains": {
+            name: {"names": list(c.names), "position": list(c.position),
+                   "velocity": None if c.velocity is None else list(c.velocity)}
+            for name, c in msg.chains.items()}})
+    if isinstance(msg, Setpoint):
+        return _bytes_array({"seq": msg.seq, "expires_in": msg.expires_in, "chains": {
+            name: {"names": list(c.names), "position": list(c.position)} for name, c in msg.chains.items()}})
+    if isinstance(msg, Trajectory):
+        return _bytes_array({
+            "id": msg.id, "timing": msg.timing, "goal_tolerance": msg.goal_tolerance,
+            "goal_time_tolerance": msg.goal_time_tolerance,
+            "chains": {name: list(names) for name, names in msg.chains.items()},
+            "points": [{"t": p.t, "chains": {n: list(v) for n, v in p.chains.items()}} for p in msg.points]})
+    if isinstance(msg, ArmStatus):
+        return _bytes_array({
+            "stamp": msg.stamp, "contract": msg.contract, "mode": msg.mode, "timing": msg.timing,
+            "enabled": msg.enabled,
+            "estop": _opt(msg.estop, lambda e: {"reason": e.reason, "state": e.state}),
+            "stop": _opt(msg.stop, lambda a: {"id": a.id, "state": a.state}),
+            "release": _opt(msg.release, lambda a: {"id": a.id, "state": a.state}),
+            "execution": _opt(msg.execution, lambda x: {"id": x.id, "state": x.state, "reason": x.reason}),
+            "fault": msg.fault})
+    raise TypeError(f"cannot encode {type(msg).__name__}")
+
+
+def encode_request(id: str) -> pa.Array:
+    """``stop`` and ``release``: ``{"id": ...}``."""
+    return _bytes_array({"id": id})
+
+
+def encode_estop(reason: str = DEFAULT_ESTOP_REASON) -> pa.Array:
+    return _bytes_array({"reason": reason})
+
+
+# ---------------------------------------------------------------- decoding
+
+def _parse_constant(token: str):
+    raise ContractError(f"non-finite number {token} in message")
+
+
+def _loads(value, what: str) -> Any:
+    if value is None:
+        raise ContractError(f"{what}: no data")
+    try:
+        if isinstance(value, (bytes, bytearray)):
+            raw = bytes(value)
+        else:
+            raw = bytes(value.to_pylist()) if isinstance(value, (pa.Array, pa.ChunkedArray)) else bytes(value)
+        return json.loads(raw.decode("utf-8"), parse_constant=_parse_constant)
+    except ContractError:
+        raise
+    except (ValueError, TypeError, AttributeError, pa.ArrowException) as exc:
+        raise ContractError(f"{what}: not UTF-8 JSON in a uint8 array ({exc})") from exc
+
+
+def _obj(value: Any, path: str, required: Tuple[str, ...], optional: Tuple[str, ...] = ()) -> dict:
+    if not isinstance(value, dict):
+        raise ContractError(f"{path}: expected an object")
+    for key in value:
+        if key not in required and key not in optional:
+            raise ContractError(f"{path}.{key}: unknown key")
+    for key in required:
+        if key not in value:
+            raise ContractError(f"{path}.{key}: missing")
+    return value
+
+
+def _num(value: Any, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ContractError(f"{path}: expected a number")
+    if not math.isfinite(value):
+        raise ContractError(f"{path}: not a finite number")
+    return float(value)
+
+
+def _int(value: Any, path: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ContractError(f"{path}: expected an integer")
+    return value
+
+
+def _str(value: Any, path: str) -> str:
+    if not isinstance(value, str):
+        raise ContractError(f"{path}: expected a string")
+    return value
+
+
+def _enum(value: Any, path: str, allowed: Tuple[str, ...]) -> str:
+    if value not in allowed:
+        raise ContractError(f"{path}: {value!r} is not one of {list(allowed)}")
+    return value
+
+
+def _list(value: Any, path: str) -> list:
+    if not isinstance(value, list):
+        raise ContractError(f"{path}: expected an array")
+    return value
+
+
+def _names(value: Any, path: str) -> Tuple[str, ...]:
+    names = tuple(_str(n, f"{path}[{i}]") for i, n in enumerate(_list(value, path)))
+    if len(set(names)) != len(names):
+        dup = sorted({n for n in names if names.count(n) > 1})
+        raise ContractError(f"{path}: duplicate joint names {dup}")
+    return names
+
+
+def _numbers(value: Any, path: str, count: int, chain: str) -> Tuple[float, ...]:
+    vals = tuple(_num(v, f"{path}[{i}]") for i, v in enumerate(_list(value, path)))
+    if len(vals) != count:
+        raise ContractError(f"chain {chain!r}: {path} has {len(vals)} values for {count} joint names")
+    return vals
+
+
+def _chains(value: Any, path: str) -> dict:
+    if not isinstance(value, dict):
+        raise ContractError(f"{path}: expected an object keyed by chain name")
+    return value
+
+
+def decode_state(value) -> JointState:
+    d = _obj(_loads(value, "arm_joint_state"), "arm_joint_state", ("stamp", "chains"))
+    chains = {}
+    for cname, c in _chains(d["chains"], "arm_joint_state.chains").items():
+        p = f"arm_joint_state.chains.{cname}"
+        c = _obj(c, p, ("names", "position"), ("velocity",))
+        names = _names(c["names"], f"{p}.names")
+        position = _numbers(c["position"], f"{p}.position", len(names), cname)
+        velocity = None
+        if c.get("velocity") is not None:
+            vel = _list(c["velocity"], f"{p}.velocity")
+            if len(vel) != len(names):
+                raise ContractError(f"chain {cname!r}: {p}.velocity has {len(vel)} values for {len(names)} joint names")
+            velocity = tuple(None if v is None else _num(v, f"{p}.velocity[{i}]") for i, v in enumerate(vel))
+        chains[cname] = ChainState(names, position, velocity)
+    return JointState(_num(d["stamp"], "arm_joint_state.stamp"), chains)
+
+
+def decode_setpoint(value) -> Setpoint:
+    d = _obj(_loads(value, "joint_setpoint"), "joint_setpoint", ("seq", "expires_in", "chains"))
+    chains = {}
+    for cname, c in _chains(d["chains"], "joint_setpoint.chains").items():
+        p = f"joint_setpoint.chains.{cname}"
+        c = _obj(c, p, ("names", "position"))
+        names = _names(c["names"], f"{p}.names")
+        chains[cname] = ChainTarget(names, _numbers(c["position"], f"{p}.position", len(names), cname))
+    return Setpoint(_int(d["seq"], "joint_setpoint.seq"), _num(d["expires_in"], "joint_setpoint.expires_in"), chains)
+
+
+def decode_trajectory(value) -> Trajectory:
+    p0 = "joint_trajectory"
+    d = _obj(_loads(value, p0), p0,
+             ("id", "timing", "goal_tolerance", "goal_time_tolerance", "chains", "points"))
+    spec = {cname: _names(names, f"{p0}.chains.{cname}")
+            for cname, names in _chains(d["chains"], f"{p0}.chains").items()}
+    points, last_t = [], None
+    for i, pt in enumerate(_list(d["points"], f"{p0}.points")):
+        pp = f"{p0}.points[{i}]"
+        pt = _obj(pt, pp, ("t", "chains"))
+        t = _num(pt["t"], f"{pp}.t")
+        if last_t is not None and t < last_t:
+            raise ContractError(f"{p0}.points[{i}].t: {t} is earlier than the previous point ({last_t})")
+        last_t = t
+        pc = _chains(pt["chains"], f"{pp}.chains")
+        if set(pc) != set(spec):
+            raise ContractError(f"{pp}.chains: chains {sorted(pc)} differ from the trajectory's {sorted(spec)}")
+        points.append(TrajPoint(t, {c: _numbers(pc[c], f"{pp}.chains.{c}", len(spec[c]), c) for c in spec}))
+    return Trajectory(
+        id=_str(d["id"], f"{p0}.id"),
+        timing=_enum(d["timing"], f"{p0}.timing", TIMINGS),
+        goal_tolerance=_num(d["goal_tolerance"], f"{p0}.goal_tolerance"),
+        goal_time_tolerance=_num(d["goal_time_tolerance"], f"{p0}.goal_time_tolerance"),
+        chains=spec, points=tuple(points))
+
+
+def _ack(value: Any, path: str, states: Tuple[str, ...]) -> Optional[Ack]:
+    if value is None:
+        return None
+    v = _obj(value, path, ("id", "state"))
+    return Ack(_str(v["id"], f"{path}.id"), _enum(v["state"], f"{path}.state", states))
+
+
+def decode_status(value) -> ArmStatus:
+    p = "arm_status"
+    d = _obj(_loads(value, p), p, ("stamp", "contract", "mode", "timing", "enabled", "estop", "stop", "release",
+                                   "execution", "fault"))
+    if not isinstance(d["enabled"], bool):
+        raise ContractError(f"{p}.enabled: expected a boolean")
+    timing = d["timing"]
+    if timing is not None:
+        _enum(timing, f"{p}.timing", TIMINGS)
+    estop = None
+    if d["estop"] is not None:
+        e = _obj(d["estop"], f"{p}.estop", ("reason", "state"))
+        estop = EstopState(_str(e["reason"], f"{p}.estop.reason"), _enum(e["state"], f"{p}.estop.state", ESTOP_STATES))
+    execution = None
+    if d["execution"] is not None:
+        x = _obj(d["execution"], f"{p}.execution", ("id", "state", "reason"))
+        execution = ExecState(_str(x["id"], f"{p}.execution.id"),
+                              _enum(x["state"], f"{p}.execution.state", EXECUTION_STATES),
+                              _str(x["reason"], f"{p}.execution.reason"))
+    fault = None if d["fault"] is None else _str(d["fault"], f"{p}.fault")
+    return ArmStatus(
+        stamp=_num(d["stamp"], f"{p}.stamp"),
+        contract=_str(d["contract"], f"{p}.contract"),
+        mode=_enum(d["mode"], f"{p}.mode", MODES),
+        timing=timing, enabled=d["enabled"], estop=estop,
+        stop=_ack(d["stop"], f"{p}.stop", STOP_STATES),
+        release=_ack(d["release"], f"{p}.release", RELEASE_STATES),
+        execution=execution, fault=fault)
+
+
+def decode_request(value) -> str:
+    """The id of a ``stop`` or ``release`` message."""
+    d = _obj(_loads(value, "request"), "request", ("id",))
+    return _str(d["id"], "request.id")
+
+
+def decode_estop(value) -> str:
+    """The reason of an ``estop`` message. Never raises: anything unreadable is ``"malformed_estop"``."""
+    try:
+        d = _loads(value, "estop")
+        if not isinstance(d, dict) or set(d) - {"reason"}:
+            return MALFORMED_ESTOP
+        if "reason" not in d:
+            return DEFAULT_ESTOP_REASON
+        if not isinstance(d["reason"], str):
+            return MALFORMED_ESTOP
+        return d["reason"] or DEFAULT_ESTOP_REASON
+    except Exception:  # noqa: BLE001 - a bad estop message must still stop the arm
+        return MALFORMED_ESTOP
+
+
+# ---------------------------------------------------------------- names
+
+def order_by_description(chains: Dict[str, Union[ChainState, ChainTarget]],
+                         spec: Dict[str, Tuple[str, ...]]) -> Dict[str, np.ndarray]:
+    """Positions per chain in the description's joint order, matched by name.
+
+    A chain or joint that is missing, extra or unknown makes the whole message invalid (``ContractError``
+    naming the chain and joints); nothing is matched by position.
+    """
+    extra = sorted(set(chains) - set(spec))
+    if extra:
+        raise ContractError(f"chains {extra} are not in the arm description (chains: {sorted(spec)})")
+    missing = sorted(set(spec) - set(chains))
+    if missing:
+        raise ContractError(f"chains {missing} of the arm description are missing from the message")
+    out = {}
+    for cname, want in spec.items():
+        c = chains[cname]
+        by_name = dict(zip(c.names, c.position))
+        unknown = [n for n in c.names if n not in want]
+        absent = [n for n in want if n not in by_name]
+        if unknown or absent:
+            parts = []
+            if absent:
+                parts.append(f"missing joints {absent}")
+            if unknown:
+                parts.append(f"unknown joints {unknown}")
+            raise ContractError(f"chain {cname!r}: {', '.join(parts)} (description: {list(want)})")
+        out[cname] = np.array([by_name[n] for n in want], dtype=float)
+    return out
+
+
+def chain_spec(desc) -> Dict[str, Tuple[str, ...]]:
+    """Chain name to joint names, in the description's order."""
+    return {c.name: tuple(j.name for j in c.joints) for c in desc.chains}

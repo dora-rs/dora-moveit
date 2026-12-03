@@ -1,0 +1,161 @@
+# Arm controller contract
+
+**Interface version: `arm_controller_contract` 1.0** (`contracts/versions.yaml`; rules in `contracts/README.md`).
+
+dora-moveit does not know any particular arm. An arm joins a dataflow through an **adapter node** (role
+`arm[<name>]`) that keeps to the contract below. The core's trajectory executor and safety gate talk to the
+adapter only through these ports. A new arm only has to keep the contract; the planner, the executor and the
+gate do not change. Message codec, defaults and field table: `dora_moveit.controller.messages`.
+
+Units: angles rad, angular velocity rad/s, angular acceleration rad/s², time s. Timestamps are the sender's
+`time.time()` (wall clock seconds); comparing old and new is done only inside one process, with a monotonic
+clock. Joints are addressed by **chain name and joint name**, both taken from the arm description
+(`docs/ARM_DESCRIPTION.md`). A message with a missing joint, an extra joint or a name the adapter does not know
+is refused as a whole; nothing is matched by position.
+
+End effectors (grippers) are not part of 1.0. An optional `end_effector` port can be added as 1.1.
+
+## Version
+
+The adapter's package manifest requires `arm_controller_contract: ">=1.0,<2"`. Minor versions add optional
+fields, enum values and optional ports; a major version is needed when a field is removed or renamed, an
+optional one becomes required, or a meaning or unit changes.
+
+## Ports
+
+All messages are UTF-8 JSON in a `uint8[]` Arrow array. The adapter works in one of two modes, fixed by the
+package: **setpoint** (it receives a stream of joint targets) or **trajectory** (it receives a timed path and
+follows it itself).
+
+| Direction | Port | Mode | Content |
+|---|---|---|---|
+| in | `joint_setpoint` | setpoint | `{"seq": int, "expires_in": s, "chains": {<chain>: {"names": [...], "position": [...]}}}` |
+| in | `joint_trajectory` | trajectory | `{"id": str, "timing": "exact"\|"controller", "goal_tolerance": rad, "goal_time_tolerance": s, "chains": {<chain>: [joint names]}, "points": [{"t": s, "chains": {<chain>: [rad...]}}]}` |
+| in | `stop` | both | `{"id": str}`: decelerate and hold the current position |
+| in | `estop` | both | `{"reason": str}`: any content, a malformed message included, is an emergency stop; latched |
+| in | `release` | both | `{"id": str}`: clear the estop latch and hold the current position |
+| out | `arm_joint_state` | both | `{"stamp": s, "chains": {<chain>: {"names": [...], "position": [...], "velocity": [rad/s or null, ...] or null}}}`, at least 20 Hz. A velocity that is not measured is `null`, never 0 |
+| out | `arm_status` | both | see below; sent at once when something changes, otherwise at least every 0.2 s |
+
+`timing: exact` means the adapter follows the point times as given; `controller` means the times are a hint and
+the controller may retime within its limits. `goal_tolerance` is the arrival distance in rad,
+`goal_time_tolerance` the time allowed after the last point.
+
+`arm_status`:
+
+```json
+{"stamp": s, "contract": "1.0", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
+ "estop": null | {"reason": str, "state": "issued|confirmed"},
+ "stop": null | {"id": str, "state": "issued|confirmed|failed"},
+ "release": null | {"id": str, "state": "done|refused"},
+ "execution": null | {"id": str, "state": "accepted|running|succeeded|failed|cancelled|stopped", "reason": str},
+ "fault": null | str}
+```
+
+- `stop` and `estop` are answered with `issued` at once. When the arm measurably holds still (below) the state
+  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`.
+- `execution` exists only in trajectory mode. `succeeded` is reported only after the measured position is within
+  `goal_tolerance` of the last point.
+- `fault` is a short word: `setpoint_refused:<reason>`, `link_lost`, `overtemp`, `tracking`, and so on. A fault that
+  latches also sets `estop`, with the fault as its `reason`.
+- Setpoint mode: when the last setpoint's `expires_in` has passed without a new one, the adapter stops the arm. A
+  setpoint is refused as a whole when chain or joint names do not match the description, a value is not a finite
+  number, or a value is outside the description's limits. A refusal is reported as a `fault` and the arm stays where
+  it is.
+
+**Still** (the arm is "stopped"): every joint's velocity is below `stop_velocity`, or, when the velocity is
+unknown, the position moved less than `still_position_eps` within `still_window_s`.
+
+Defaults (an arm may change them; `DEFAULTS` in `messages.py`):
+
+| Name | Value | Meaning |
+|---|---|---|
+| `setpoint_expiry_s` | 0.1 s | setpoint lifetime (5 cycles of 20 ms) |
+| `stop_velocity` | 0.05 rad/s | still: speed bound |
+| `still_window_s` | 0.2 s | still: window for the position test |
+| `still_position_eps` | 0.002 rad | still: position change bound |
+| `stop_confirm_timeout_s` | 2.0 s | time to be still after `stop` or `estop` |
+| `arrival_tolerance` | 0.02 rad | trajectory arrival distance |
+| `arrival_settle_s` | 0.2 s | time the arm must stay within the tolerance |
+| `arrival_timeout_s` | 2.0 s | most the executor waits after the last point |
+| `state_min_rate_hz` | 20 Hz | rate of `arm_joint_state` |
+| `status_max_interval_s` | 0.2 s | longest gap between `arm_status` messages |
+| `upstream_lost_s` | 1.0 s | time to be still after an input source is lost |
+| `start_limit_tolerance` | 0.05 rad | how far outside a limit a start reading may be and still be clamped |
+
+## Core side
+
+The core's safety gate `arm_gate` sits between the executor and the adapter. Inputs: `setpoint_in`,
+`trajectory_in` (from the executor), `stop_request`, `estop_request`, `release_request` (from `MoveGroup`, an
+application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoint`, `joint_trajectory`, `stop`,
+`estop`, `release` (to the adapter), `halt` (to the executor), `gate_status`. The gate forwards a request to the
+adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories.
+
+The trajectory executor takes `trajectory`, `cartesian_trajectory`, `arm_joint_state`, `arm_status`, `halt`,
+`tick`, and sends `setpoint_out` or `trajectory_out` and `execution_status`.
+
+Ground truth for the conformance checks: a stand-in or fake hardware writes the arm's actual joint positions as
+JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the environment variable
+`ARM_TRUTH_LOG`. A package's L1 run uses its own fake hardware to write this log.
+
+## What the adapter must do
+
+1. **Do not move at start.** After starting, the adapter only listens and reports. It sends no motion until the
+   first valid setpoint or trajectory arrives. A restart after a crash starts the same way.
+2. **Report the state honestly.** `arm_joint_state` is sent at least 20 Hz, in the description's names, with
+   `null` for a velocity that is not measured. `arm_status` is sent on every change and at least every 0.2 s.
+3. **Follow what it is told.** Setpoint mode: the arm moves toward the latest valid setpoint. Trajectory mode: it
+   follows the trajectory, and reports `succeeded` only after measured arrival within `goal_tolerance`.
+4. **Stop when the commands stop.** In setpoint mode, when the latest setpoint is older than its `expires_in`,
+   the arm is stopped, with no new command needed.
+5. **`stop` is a two-step answer.** `issued` at once, then `confirmed` when the arm is still (`failed` if it is
+   not within `stop_confirm_timeout_s`). After `confirmed` the arm holds its position.
+6. **`estop` is latched.** Any `estop` message, including an empty one, one that is not JSON, or one with wrong
+   fields, stops the arm: `issued` at once, `confirmed` when still. While latched the adapter drops setpoints and
+   trajectories. Only `release` clears the latch. A restart, a reconnection or a timeout never clears it.
+7. **`release` is explicit.** `release` clears the latch and holds the current position (`done`). A release while
+   there is nothing to release, or one the adapter cannot honour, is answered `refused`. The arm does not resume
+   an earlier command after release.
+8. **Refuse what is outside the description.** A setpoint with unknown or missing names, non-finite values, or
+   values outside the limits is refused as a whole, reported in `fault`, and the arm stays where it is.
+9. **Stop when the upstream is gone.** When the source of `joint_setpoint`, `joint_trajectory` or `estop` ends (Dora
+   InputClosed or NodeFailed), the adapter treats it as `stop` and is still within `upstream_lost_s`.
+10. **Report a lost link and latch.** When the link to the hardware (a CAN bus, USB) is lost, the adapter reports
+    `fault: link_lost` and latches an estop (so `estop.reason` is `link_lost`).
+
+## Checklist
+
+"Check" is the L1 conformance check id (`tools/conformance/arm_l1`); "limit" is how long the check allows. A
+check that is not listed here is review and real-arm work only.
+
+| # | Item | Requirement | Limit | Check |
+|---|---|---|---|---|
+| 1 | Still at start | No motion in the truth log from start until a command | observation window of the check | `A1.boot_still` |
+| 2 | State format | `arm_joint_state` follows the format, names match the description, velocity `null` or finite | every message | `A2.state_format` |
+| 3 | State rate | At least 20 Hz | `state_min_rate_hz` | `A2.state_rate` |
+| 4 | Status rate | `arm_status` at least every 0.2 s and on change | `status_max_interval_s` (plus scheduling margin) | `A2.status_rate` |
+| 5 | Honest velocity | Reported velocity matches the truth log; unknown is `null`, not 0 | every sample | `A2.velocity_honest` |
+| 6 | Follow setpoints | Setpoint mode: the arm reaches a valid target | `arrival_timeout_s` | `A3.follow` |
+| 7 | Trajectory arrival | Trajectory mode: `succeeded` only after measured arrival within `goal_tolerance` | trajectory time + `arrival_timeout_s` | `A3.traj_arrival` |
+| 8 | Setpoint expiry | Stops when the setpoint expires | `expires_in` + `stop_confirm_timeout_s` | `A4.expiry_stop` |
+| 9 | Stop is two steps | `stop`: `issued` at once, then `confirmed` | `stop_confirm_timeout_s` | `A5.stop_two_step` |
+| 10 | Stop holds | After `confirmed` the arm stays at its position | observation window after `confirmed` | `A5.stop_holds` |
+| 11 | Estop is two steps | `estop`: `issued` at once, then `confirmed` | `stop_confirm_timeout_s` | `A6.estop_two_step` |
+| 12 | Estop is latched | While latched, setpoints and trajectories are dropped; restart does not clear it | observation window of the check | `A6.estop_latched` |
+| 13 | Release is explicit | Only `release` clears the latch; the arm holds and does not resume | observation window of the check | `A6.release_explicit` |
+| 14 | Bad estop | Empty, non-JSON or wrongly-formed `estop` messages are an emergency stop | `stop_confirm_timeout_s` | `A6.estop_malformed` |
+| 15 | Limits refused | Setpoints with bad names, non-finite values or out-of-limit values are refused, reported, arm stays | time to report the refusal, set by the check | `A7.limits_refused` |
+| 16 | Upstream lost | The source of setpoints, trajectories or estop ends: still within `upstream_lost_s` | `upstream_lost_s` (includes Dora's InputClosed delivery) | `A8.upstream_lost` |
+| 17 | Link lost | `fault: link_lost` and a latched estop | — | review; real arm |
+| 18 | Motor behaviour on link loss | Hold or fall: declared by the package | — | review (see remaining risks) |
+
+## Remaining risks
+
+- **A motor that loses its link may not stay put.** The contract can require that a lost link is reported and
+  latched (item 17); it cannot say what the motor does once the link is gone. Some drives keep holding their last
+  command, some time out and disable (the arm then falls under gravity). Each package writes down which one its
+  hardware does, and the user decides whether that is acceptable before real-arm tests.
+- **A killed adapter node is not a stopped arm.** If the adapter process is killed (SIGKILL, power loss in the
+  host), nothing sends a stop to the hardware. Whether the arm then stops depends on the drive's own command
+  timeout. A drive without one keeps executing its last command. This is not covered by any L1 check; the package
+  lists it with the hardware's behaviour, and the user accepts it before L4.
