@@ -5,7 +5,7 @@
 
 For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the probe and the adapter under test,
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
-judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL``; the report is
+judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL`` (with ``(overridden: K=V)`` after it when ``--set`` changed a tolerance); the report is
 ``DIR/report.json``. Exit 0: no FAIL; 1: a check failed; 2: usage or environment error.
 """
 
@@ -209,7 +209,7 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     if overridden:
         level += " (overridden: " + ", ".join(f"{k}={v:g}" for k, v in overridden.items()) + ")"
     report = {"adapter": adapter, "mode": mode, "description": str(description), "env": env or {}, "only": only,
-              "level": level, "defaults_overridden": overridden, "partial": bool(only), "scenarios": runs,
+              "level": level, "failed": failed, "defaults_overridden": overridden, "partial": bool(only), "scenarios": runs,
               "checks": [{"id": r.id, "status": r.status, "detail": r.detail} for r in results]}
     (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
@@ -267,7 +267,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"{c['status']} {c['id']} {c['detail']}")
     print(f"level: {report['level']}" + (f" (partial: --only {args.only})" if args.only else ""))
     print(f"report: {Path(args.work).resolve() / 'report.json'}")
-    return 1 if report["level"] == "L1 FAIL" else 0
+    return 1 if report["failed"] else 0
 
 
 if __name__ == "__main__":

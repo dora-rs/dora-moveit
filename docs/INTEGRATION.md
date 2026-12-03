@@ -215,7 +215,7 @@ adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_
 ```
 
 `--env` goes to the adapter only (use it to select the fake hardware). The run prints one line per check and
-`level: L1 PASS|FAIL`, writes `report.json` under `--work`, and exits 0 when no check failed. Scenarios, checks and
+`level: L1 PASS|FAIL` (plus `(overridden: ...)` when `--set` was used), writes `report.json` under `--work`, and exits 0 when no check failed. Scenarios, checks and
 the truth log format: [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
 
 The checks use the contract's default tolerances unless overridden with `--set K=V` (repeatable; any field of

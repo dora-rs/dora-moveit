@@ -20,7 +20,7 @@ dora 1.1.
 
 | Command | What it does |
 |---|---|
-| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL`. Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)` |
+| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)` |
 | `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes; every check PASS or SKIP) and against each of 9 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 5 minutes |
 
 Examples (the reference stand-ins on the reference arm):

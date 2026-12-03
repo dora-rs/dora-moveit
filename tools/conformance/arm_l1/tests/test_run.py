@@ -63,3 +63,15 @@ def test_report_without_overrides(tmp_path, monkeypatch):
     report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path, log=lambda s: None)
     assert report["defaults_overridden"] == {}
     assert report["level"] == "L1 PASS"
+
+
+@pytest.mark.parametrize("status,code", [("FAIL", 1), ("PASS", 0)])
+@pytest.mark.parametrize("extra", [[], ["--set", "arrival_tolerance=0.04"]])
+def test_main_exit_code_follows_failed_with_and_without_override(tmp_path, monkeypatch, status, code, extra):
+    _stub(monkeypatch)
+    monkeypatch.setattr(run, "judge", lambda *a, **k: [run.CheckResult("X.c", status, "")])
+    argv = ["--adapter", "x.py", "--mode", "setpoint", "--description", str(REF_ARM), "--work", str(tmp_path)] + extra
+    assert run.main(argv) == code
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["failed"] is (status == "FAIL")
+    assert ("overridden" in report["level"]) == bool(extra)
