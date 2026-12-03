@@ -406,6 +406,17 @@ def test_limits_refused_judges_motion_past_the_start_reading():
     assert r.status == "FAIL" and "0.0580" in r.detail, r.detail
 
 
+def test_limits_refused_excuses_a_start_reading_only_up_to_start_limit_tolerance():
+    lower = {"main": np.array([0.0, -1.0])}
+    spec = (SPEC_MAP, lower, UPPER, DEFAULTS)                     # start_limit_tolerance 0.05
+    events = [setpoint(T0 + 0.1 + k * 0.02, np.array([-0.1, 0.0]), seq=k) for k in range(40)]
+    events += [end_at(T0 + 1.5), status(T0 + 0.101, fault="setpoint_refused:limits")]
+    r = check_limits_refused(rec(events), truth_const(np.array([-0.06, 0.0])), *spec)
+    assert r.status == "FAIL", r.detail
+    assert "0.0600" in r.detail and "start_limit_tolerance" in r.detail, r.detail
+    assert check_limits_refused(rec(events), truth_const(np.array([-0.05, 0.0])), *spec).status == "PASS"
+
+
 def test_limits_refused_start_reading_does_not_excuse_the_other_limit():
     # resting past the lower limit, then driven past the upper one
     lower = {"main": np.array([0.0, -1.0])}

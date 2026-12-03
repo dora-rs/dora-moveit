@@ -665,6 +665,10 @@ def check_limits_refused(rec, truth, spec, lower, upper, d) -> CheckResult:
     if not len(T):
         return _fail(id, "no truth samples")
     start_past = np.maximum(lo - T.q[0], T.q[0] - hi)
+    k = int(np.argmax(start_past))
+    if start_past[k] > d.start_limit_tolerance:
+        return _fail(id, f"truth started {start_past[k]:.4f} rad past a limit ({T.labels[k]} at {T.q[0][k]:+.4f}); "
+                         f"a start reading is excused only up to start_limit_tolerance ({d.start_limit_tolerance})")
     past = [f"{T.labels[k]} {T.q[0][k]:+.4f}" for k in np.nonzero(start_past > 0)[0]]
     note = f"; started past a limit ({', '.join(past)}), judged beyond that reading" if past else ""
     excess, j = T.limit_excess(lo, hi, rec.t_end, beyond_start=True)
