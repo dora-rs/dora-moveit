@@ -37,6 +37,7 @@ import pyarrow as pa
 from dora_moveit.controller.messages import (
     DEFAULTS,
     MODES,
+    SETPOINT_EXPIRY_MAX_S,
     TIMINGS,
     ArmStatus,
     ChainTarget,
@@ -86,6 +87,9 @@ class ExecutorConfig:
             v = getattr(self, name)
             if not (math.isfinite(v) and v > 0):
                 raise ValueError(f"{name} must be finite and > 0, got {v}")
+        if self.setpoint_expiry_s > SETPOINT_EXPIRY_MAX_S:
+            raise ValueError(f"setpoint_expiry_s (SETPOINT_EXPIRY_S) must be at most {SETPOINT_EXPIRY_MAX_S} s "
+                             f"(the contract's longest setpoint lifetime), got {self.setpoint_expiry_s}")
         for name in ("arrival_settle_s", "start_limit_tolerance"):
             v = getattr(self, name)
             if not (math.isfinite(v) and v >= 0):

@@ -7,6 +7,7 @@ from dora_moveit.controller.messages import (
     ARM_CONTROLLER_FIELDS,
     CONTRACT_VERSION,
     DEFAULTS,
+    SETPOINT_EXPIRY_MAX_S,
     ArmStatus,
     Ack,
     ChainState,
@@ -27,6 +28,7 @@ from dora_moveit.controller.messages import (
     decode_trajectory,
     encode,
     order_by_description,
+    valid_expires_in,
 )
 from dora_moveit.description.versions import fingerprint, load_versions
 
@@ -104,6 +106,36 @@ def test_nonfinite_setpoint_rejected():
     raw = b'{"seq":1,"expires_in":0.1,"chains":{"main":{"names":["a"],"position":[NaN]}}}'
     with pytest.raises(ContractError):
         decode_setpoint(_u8(raw))
+
+
+def test_huge_integer_is_a_contract_error_not_overflow():
+    huge = b"1" + b"0" * 400
+    raw = b'{"seq":1,"expires_in":0.1,"chains":{"main":{"names":["a"],"position":[' + huge + b']}}}'
+    with pytest.raises(ContractError, match="finite"):
+        decode_setpoint(_u8(raw))
+    with pytest.raises(ContractError):
+        decode_state(_u8(b'{"stamp":' + huge + b',"chains":{}}'))
+
+
+@pytest.mark.parametrize("expires_in", [0, 0.0, -0.1, 1.0001, 100, 1e300])
+def test_setpoint_expires_in_out_of_range_rejected(expires_in):
+    with pytest.raises(ContractError, match="expires_in"):
+        decode_setpoint(encode_raw({"seq": 1, "expires_in": expires_in,
+                                    "chains": {"main": {"names": ["a"], "position": [0.0]}}}))
+
+
+@pytest.mark.parametrize("raw", [b"Infinity", b"NaN", b"1" + b"0" * 400])
+def test_setpoint_expires_in_not_finite_rejected(raw):
+    with pytest.raises(ContractError, match="finite"):
+        decode_setpoint(_u8(b'{"seq":1,"expires_in":' + raw + b',"chains":{}}'))
+
+
+def test_setpoint_expires_in_bounds_accepted():
+    for e in (1e-3, 0.1, SETPOINT_EXPIRY_MAX_S):
+        sp = Setpoint(1, e, {"main": ChainTarget(("a",), (0.0,))})
+        assert decode_setpoint(encode(sp)) == sp
+    assert SETPOINT_EXPIRY_MAX_S == 1.0
+    assert not valid_expires_in(True) and not valid_expires_in(10 ** 400) and valid_expires_in(1)
 
 
 def test_setpoint_roundtrip():

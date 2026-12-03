@@ -28,6 +28,10 @@ EXECUTION_STATES = ("accepted", "running", "succeeded", "failed", "cancelled", "
 MALFORMED_ESTOP = "malformed_estop"
 DEFAULT_ESTOP_REASON = "estop"
 
+# A setpoint's ``expires_in`` must lie in (0, SETPOINT_EXPIRY_MAX_S]: a longer lifetime would let the arm keep
+# following a stale target after the commands stopped (contract item 4), so such a setpoint is refused.
+SETPOINT_EXPIRY_MAX_S = 1.0
+
 # Field paths of the contract's messages; the fingerprint is in contracts/versions.yaml.
 ARM_CONTROLLER_FIELDS: Tuple[str, ...] = (
     "joint_setpoint.seq",
@@ -257,9 +261,24 @@ def _obj(value: Any, path: str, required: Tuple[str, ...], optional: Tuple[str, 
 def _num(value: Any, path: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ContractError(f"{path}: expected a number")
-    if not math.isfinite(value):
+    try:
+        f = float(value)
+    except OverflowError:  # an integer literal too large for a float
+        raise ContractError(f"{path}: not a finite number (integer out of range)") from None
+    if not math.isfinite(f):
         raise ContractError(f"{path}: not a finite number")
-    return float(value)
+    return f
+
+
+def valid_expires_in(value: float) -> bool:
+    """A setpoint lifetime the contract accepts: finite, > 0 and at most ``SETPOINT_EXPIRY_MAX_S``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        v = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(v) and 0.0 < v <= SETPOINT_EXPIRY_MAX_S
 
 
 def _int(value: Any, path: str) -> int:
@@ -333,7 +352,10 @@ def decode_setpoint(value) -> Setpoint:
         c = _obj(c, p, ("names", "position"))
         names = _names(c["names"], f"{p}.names")
         chains[cname] = ChainTarget(names, _numbers(c["position"], f"{p}.position", len(names), cname))
-    return Setpoint(_int(d["seq"], "joint_setpoint.seq"), _num(d["expires_in"], "joint_setpoint.expires_in"), chains)
+    expires_in = _num(d["expires_in"], "joint_setpoint.expires_in")
+    if not valid_expires_in(expires_in):
+        raise ContractError(f"joint_setpoint.expires_in: {expires_in} s is outside (0, {SETPOINT_EXPIRY_MAX_S}]")
+    return Setpoint(_int(d["seq"], "joint_setpoint.seq"), expires_in, chains)
 
 
 def decode_trajectory(value) -> Trajectory:

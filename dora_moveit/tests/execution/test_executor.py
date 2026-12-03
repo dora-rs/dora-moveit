@@ -406,6 +406,13 @@ def test_config_from_env_defaults_and_values():
         ExecutorConfig.from_env({"ARM_CONTROLLER_MODE": "joint_commands"})
 
 
+def test_config_setpoint_expiry_bounded():
+    assert ExecutorConfig.from_env({"SETPOINT_EXPIRY_S": "1.0"}).setpoint_expiry_s == 1.0
+    for bad in ("100", "1.5", "0", "-0.1", "inf", "nan"):
+        with pytest.raises(ValueError, match="setpoint_expiry_s"):
+            ExecutorConfig.from_env({"SETPOINT_EXPIRY_S": bad})
+
+
 def test_interp_speed_env_warns(capsys):
     ExecutorConfig.from_env({"EXEC_INTERP_SPEED": "0.3"})
     text = capsys.readouterr()
