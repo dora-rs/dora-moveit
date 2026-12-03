@@ -114,7 +114,8 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
    fields, stops the arm: `issued` at once, `confirmed` when still. While latched the adapter drops setpoints and
    trajectories. Only `release` clears the latch. A restart, a reconnection or a timeout never clears it.
 7. **`release` is explicit.** `release` clears the latch and holds the current position (`done`). A release while
-   there is nothing to release, or one the adapter cannot honour, is answered `refused`. The arm does not resume
+   nothing is latched is answered `done` and changes nothing; one the adapter cannot honour (for example a
+   latching fault that is still present) is answered `refused`. The arm does not resume
    an earlier command after release.
 8. **Refuse what is outside the description.** A setpoint with unknown or missing names, non-finite values, or
    values outside the limits is refused as a whole, reported in `fault`, and the arm stays where it is.
