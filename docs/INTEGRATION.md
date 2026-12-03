@@ -3,8 +3,8 @@
 An arm comes to dora-moveit as a **robot package**: a directory (usually its own repository) with a package
 manifest, the arm's description and the hardware node that drives it. dora-moveit itself is not changed.
 
-This document grows with the hardware-decoupling work. It covers the package manifest now; the arm controller
-contract, conformance levels and the manipulation API are added as they land.
+This document grows with the hardware-decoupling work. It covers the package manifest and connecting an arm
+controller now; further conformance levels and the manipulation API are added as they land.
 
 | Interface | Version | Defined in |
 |---|---|---|
@@ -26,6 +26,7 @@ package: my-arm-dora-node
 requires:                              # interface versions this package needs
   arm_description: ">=1.0,<2"
   port_types: ">=2.0,<3"
+  arm_controller_contract: ">=1.0,<2"
 verified:                              # combinations someone accepted (a record; optional)
   - core: {repo: <dora-moveit repository URL>, commit: <commit>}
     package_commit: <commit of this package>
@@ -90,3 +91,126 @@ my-robot-dora-node/
 
 Each stack checks only its own manifest against its own `contracts/versions.yaml`; there is no shared version
 registry. A base-only robot has only `dora_nav_package.yaml`; an arm-only one has only `dora_moveit_package.yaml`.
+
+## Connecting an arm controller
+
+The core never drives motors itself. Its trajectory executor sends commands through the safety gate `arm_gate` to
+the package's **adapter node**, which talks to the hardware and keeps the arm controller contract
+([`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md): ports, messages, stop / estop / release, defaults).
+This section is the order of work; the contract document is the reference.
+
+### 1. Choose a mode
+
+| Mode | The adapter receives | Choose it when |
+|---|---|---|
+| `setpoint` | A stream of joint targets, one per executor tick (20 ms), each valid for `expires_in` (0.1 s) | The drive takes position targets you can stream (servo or position mode). The core times the motion; the adapter follows the latest target and stops the arm when targets stop coming |
+| `trajectory` | One timed path per motion | The controller has its own trajectory follower (a controller box or vendor SDK that executes a list of points). The adapter reports `execution` and may say `succeeded` only after measured arrival |
+
+The mode is fixed by the package. Set the executor to match: `ARM_CONTROLLER_MODE=setpoint|trajectory` and, for
+trajectory mode, `ARM_CONTROLLER_TIMING=exact` (follow the point times) or `controller` (the times are a hint; the
+controller retimes within its limits). The executor times trajectories from the arm description's velocity and
+acceleration limits scaled by `EXEC_VELOCITY_SCALE` and `EXEC_ACCEL_SCALE` (0.5 by default); an arm that needs a
+wider arrival tolerance than 0.02 rad sets `ARRIVAL_TOLERANCE` (all variables: `ExecutorConfig.from_env` in
+`dora_moveit.trajectory_execution.trajectory_executor`).
+
+### 2. Implement the adapter
+
+Follow "What the adapter must do" and the checklist in [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md).
+Joints are addressed by the chain and joint names of the package's arm description; the adapter reads the same
+description (`ROBOT_DESCRIPTION`). `dora_moveit.controller.messages` has the message codec and the defaults. A
+setpoint-mode adapter can keep its stop, estop, release, expiry and limit rules in
+`dora_moveit.controller.adapter_core.SetpointAdapterCore` and only add the hardware I/O; the reference stand-ins
+(`dora_moveit.controller.reference_setpoint`, `reference_trajectory`) and the MuJoCo adapter in
+[`dora-mujoco`](../dora-mujoco/) are working examples. Add `arm_controller_contract: ">=1.0,<2"` to the
+manifest's `requires`.
+
+### 3. Wire it: executor → gate → adapter
+
+```yaml
+  - id: my_arm                            # the adapter (role arm[my_arm])
+    path: my_arm_adapter.py
+    inputs:
+      tick: dora/timer/millis/10
+      joint_setpoint: arm_gate/joint_setpoint   # trajectory mode: joint_trajectory: arm_gate/joint_trajectory
+      stop: arm_gate/stop
+      estop: arm_gate/estop
+      release: arm_gate/release
+    outputs: [arm_joint_state, arm_status]
+    env: {ROBOT_DESCRIPTION: arms/my_arm.arm.yaml}
+  - id: arm_gate
+    path: <dora-moveit>/dora_moveit/dora_moveit/safety/arm_gate.py
+    inputs:
+      setpoint_in: trajectory_executor/setpoint_out   # trajectory mode: trajectory_in: trajectory_executor/trajectory_out
+      stop_request: app/stop_request
+      estop_request: app/estop_request
+      release_request: app/release_request
+      arm_status: my_arm/arm_status
+      tick: dora/timer/millis/50
+    outputs: [joint_setpoint, stop, estop, release, halt, gate_status]
+    env: {ROBOT_DESCRIPTION: arms/my_arm.arm.yaml, ARM_GATE_MODE: local}
+  - id: trajectory_executor
+    path: <dora-moveit>/dora_moveit/dora_moveit/trajectory_execution/trajectory_executor.py
+    inputs:
+      trajectory: planner/trajectory
+      arm_joint_state: my_arm/arm_joint_state
+      arm_status: my_arm/arm_status
+      halt: arm_gate/halt
+      tick: dora/timer/millis/20
+    outputs: [setpoint_out, execution_status]           # trajectory mode: trajectory_out
+    env: {ROBOT_DESCRIPTION: arms/my_arm.arm.yaml, ARM_CONTROLLER_MODE: setpoint}
+```
+
+The adapter's `arm_joint_state` also feeds the planning scene (`robot_state`), the IK solver (`joint_state`) and
+`MoveGroup` (`arm_joint_state`); `MoveGroup` takes `gate_status` and sends the gate's three requests. Nothing
+reaches the adapter except through the gate. `<dora-moveit>` is the core checkout, relative to the dataflow file
+(or run the nodes as `path: python` with `args: -m dora_moveit.safety.arm_gate` and `-m
+dora_moveit.trajectory_execution.trajectory_executor`). The in-tree dataflows under [`examples/`](../examples/) are wired
+this way.
+
+`ARM_GATE_MODE` says who owns the arm's estop latch:
+
+- `local` (default): dora-moveit does. An `estop_request` latches the gate and is forwarded; a `release_request`
+  is forwarded while latched, and the gate unlatches when the adapter answers that release `done`.
+- `external`: the machine does (for example a robot-wide safety node that also stops a mobile base). The gate
+  still forwards `estop_request` and latches on any estop the adapter reports, but it never forwards a release; wire
+  the adapter's `release` input from the machine's owner instead. The gate unlatches when the adapter's `estop`
+  clears.
+
+### 4. Run L1 against fake hardware
+
+L1 runs the adapter in a real dora dataflow next to a probe and judges what it reports against what the arm
+actually did. The adapter runs on the package's **own fake hardware**, never the real arm; the fake (or the
+adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_LOG`.
+
+```bash
+.venv/bin/python tools/conformance/arm_l1/run.py --adapter <dora node path | "python -m module"> \
+    --mode setpoint|trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
+    [--env K=V ...] [--only <check id prefix>]
+```
+
+`--env` goes to the adapter only (use it to select the fake hardware). The run prints one line per check and
+`level: L1 PASS|FAIL`, writes `report.json` under `--work`, and exits 0 when no check failed. Scenarios, checks and
+the truth log format: [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
+
+The checks use the contract's default tolerances; `run.py` has no option to change them yet. An arm that cannot
+meet a default (for example arrival within 0.02 rad) records in its L1 report which checks fail only for that
+reason, with the measured value, and sets the wider value for the executor (`ARRIVAL_TOLERANCE`). Record a passing
+run under `verified` in the manifest.
+
+### 5. Write down the remaining risks
+
+L1 does not cover everything the hardware does. Before any real-arm test the package writes, and the user
+accepts, at least:
+
+- **Link loss.** The adapter must report `fault: link_lost` and latch an estop (contract item 17), but what the
+  motors do once the link is gone is hardware behaviour: they keep holding the last command, or they time out and
+  disable and the arm falls under gravity. State which one, and after how long.
+- **A killed adapter.** If the adapter process dies or its host loses power, nothing sends a stop. State the
+  drive's own command timeout, or that it has none and keeps executing the last command.
+- **Estop is not a brake.** The contract's estop is a software stop through the adapter. If the hardware's
+  "stop" only damps or holds with motor torque (no mechanical brake, no power cut), say so, and what happens when
+  torque is lost. It does not replace the machine's hardware emergency stop.
+- **Changed tolerances** and every L1 check that fails or is skipped for the arm, with the reason.
+- **What L1 does not check** (contract checklist items 12, 15, 17, 18: restart while latched, refusal of bad names
+  and non-finite values, link loss, motor behaviour on link loss): how the package covered each one, or that it
+  did not.
