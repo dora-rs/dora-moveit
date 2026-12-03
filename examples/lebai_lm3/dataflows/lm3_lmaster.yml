@@ -1,3 +1,4 @@
+# Not usable from A2: the real-arm driver is to be rewritten to arm controller contract v1 in A4.
 nodes:
   - id: lm3
     path: ../lebai_demo/nodes/sdk_driver.py

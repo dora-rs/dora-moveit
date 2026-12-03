@@ -1,0 +1,10 @@
+# dora-mujoco ARM_JOINT_MAP for models/nano_full.xml: arm description joint -> MuJoCo joint.
+# In the model's actuator order act_joint1..act_joint6 (the order the old flat joint commands used); checked by
+# rendering the model with each joint at a distinctive angle (base turned, shoulder and elbow bent, gripper open).
+main:
+  base_rotation: STS3215_03a-v1_Revolute-45
+  shoulder: STS3215_03a-v1-1_Revolute-49
+  elbow: STS3215_03a-v1-2_Revolute-51
+  wrist_pitch: STS3215_03a-v1-3_Revolute-53
+  wrist_roll: STS3215_03a_Wrist_Roll-v1_Revolute-55
+  gripper: STS3215_03a-v1-4_Revolute-57

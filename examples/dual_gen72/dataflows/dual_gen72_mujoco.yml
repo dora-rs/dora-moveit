@@ -3,6 +3,10 @@
 # Two GEN72 7-DOF arms on a shared table.
 # 14D unified pipeline: left 7 joints + right 7 joints.
 #
+# Both arms are driven through the arm controller contract (docs/ARM_CONTROLLER_CONTRACT.md), one
+# description with chains left_arm and right_arm: trajectory_executor -> arm_gate -> mujoco_sim
+# (joint_setpoint), state back on arm_joint_state.
+#
 # Usage:
 #   cd examples/dual_gen72
 #   dora up
@@ -16,14 +20,45 @@ nodes:
     path: ../../../dora-mujoco/dora_mujoco/main.py
     inputs:
       tick: dora/timer/millis/10
-      control_input: trajectory_executor/joint_commands
+      joint_setpoint: arm_gate/joint_setpoint
+      stop: arm_gate/stop
+      estop: arm_gate/estop
+      release: arm_gate/release
     outputs:
       - joint_positions
       - joint_velocities
       - sensor_data
+      - arm_joint_state
+      - arm_status
     env:
       MODEL_NAME: "../models/dual_gen72.xml"
       MUJOCO_GL: "glfw"
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
+      SIM_INITIAL_POSE: "safe"
+      ARM_JOINT_MAP: "../dual_gen72_demo/config/dual_gen72.sim_joints.yaml"
+
+  # ===========================================
+  # Arm safety gate (core): the only path from the executor to the arm
+  # ===========================================
+  - id: arm_gate
+    path: ../../../dora_moveit/dora_moveit/safety/arm_gate.py
+    inputs:
+      setpoint_in: trajectory_executor/setpoint_out
+      stop_request: user_node/stop_request
+      estop_request: user_node/estop_request
+      release_request: user_node/release_request
+      arm_status: mujoco_sim/arm_status
+      tick: dora/timer/millis/50
+    outputs:
+      - joint_setpoint
+      - stop
+      - estop
+      - release
+      - halt
+      - gate_status
+    env:
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
+      ARM_GATE_MODE: "local"
 
   # ===========================================
   # Planning Scene (library operator)
@@ -31,14 +66,14 @@ nodes:
   - id: planning_scene
     path: ../dual_gen72_demo/nodes/planning_scene.py
     inputs:
-      robot_state: mujoco_sim/joint_positions
+      robot_state: mujoco_sim/arm_joint_state
       scene_command: user_node/scene_command
       tick: dora/timer/millis/5000
     outputs:
       - scene_update
       - command_result
     env:
-      ROBOT_CONFIG_MODULE: "dual_gen72_demo.config.dual_gen72"
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
 
   # ===========================================
   # OMPL Motion Planner (library operator)
@@ -52,7 +87,7 @@ nodes:
       - trajectory
       - plan_status
     env:
-      ROBOT_CONFIG_MODULE: "dual_gen72_demo.config.dual_gen72"
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
 
   # ===========================================
   # IK Solver (library operator)
@@ -65,7 +100,7 @@ nodes:
       - ik_solution
       - ik_status
     env:
-      ROBOT_CONFIG_MODULE: "dual_gen72_demo.config.dual_gen72"
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
 
   # ===========================================
   # Trajectory Executor (library operator)
@@ -75,13 +110,15 @@ nodes:
     inputs:
       trajectory: planner/trajectory
       cartesian_trajectory: user_node/cartesian_trajectory
-      joint_positions: mujoco_sim/joint_positions
+      arm_joint_state: mujoco_sim/arm_joint_state
+      arm_status: mujoco_sim/arm_status
+      halt: arm_gate/halt
       tick: dora/timer/millis/50
     outputs:
-      - joint_commands
+      - setpoint_out
       - execution_status
     env:
-      ROBOT_CONFIG_MODULE: "dual_gen72_demo.config.dual_gen72"
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
 
   # ===========================================
   # Dual-Arm Demo (user application)
@@ -89,9 +126,10 @@ nodes:
   - id: user_node
     path: ../dual_gen72_demo/nodes/dual_arm_final_demo.py
     env:
-      ROBOT_CONFIG_MODULE: "dual_gen72_demo.config.dual_gen72"
+      ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
     inputs:
-      joint_positions: mujoco_sim/joint_positions
+      arm_joint_state: mujoco_sim/arm_joint_state
+      gate_status: arm_gate/gate_status
       plan_status: planner/plan_status
       trajectory: planner/trajectory
       execution_status: trajectory_executor/execution_status
@@ -103,3 +141,6 @@ nodes:
       - ik_request
       - scene_command
       - cartesian_trajectory
+      - stop_request
+      - estop_request
+      - release_request

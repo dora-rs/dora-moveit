@@ -1,0 +1,9 @@
+# dora-mujoco ARM_JOINT_MAP for models/lm3.xml: arm description joint -> MuJoCo joint.
+# The description (lm3.arm.yaml) names the joints joint1..joint6; the MuJoCo model joint_1..joint_6.
+main:
+  joint1: joint_1
+  joint2: joint_2
+  joint3: joint_3
+  joint4: joint_4
+  joint5: joint_5
+  joint6: joint_6
