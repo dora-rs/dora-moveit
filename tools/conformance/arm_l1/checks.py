@@ -47,6 +47,7 @@ EXPIRY_MARGIN_S = 0.1            # A4: motion counted from expires_in + this aft
 EXPIRY_MAX_TRAVEL = 0.05         # A4: rad
 EXPIRY_DISCRIMINATING = 2 * EXPIRY_MAX_TRAVEL  # A4: still this far from the target at expires_in + margin
 EXPIRY_MIN_OBSERVED_S = 1.0      # A4: observed at least this long after expires_in + margin
+EXPIRY_MIN_APPROACH = 2          # A4: x still_position_eps; the truth must first get this much closer to the target
 LATCHED_MIN_S = 0.5              # A6.estop_latched: commands keep coming at least this long after confirmed
 HOLD_S = 1.0                     # A5.stop_holds: observed after confirmed
 RELEASE_ANSWER_S = 1.0           # A6.release_explicit: release answered done within this
@@ -202,11 +203,20 @@ class Truth:
         good = np.nonzero(ok)[0]
         return float(self.ts[idx[good[0]]]) if len(good) else None
 
-    def limit_excess(self, lower: np.ndarray, upper: np.ndarray, t1: Optional[float] = None) -> Tuple[float, int]:
+    def limit_excess(self, lower: np.ndarray, upper: np.ndarray, t1: Optional[float] = None,
+                     beyond_start: bool = False) -> Tuple[float, int]:
+        """Largest distance past a limit over samples up to ``t1`` (negative: inside), and the joint.
+
+        ``beyond_start``: per joint and limit, only the part beyond how far the first sample was already past that
+        limit counts (an arm resting on its hard stop reads past a limit before anything is commanded)."""
         q = self.q if t1 is None else self.q[self.ts <= t1 + 1e-9]
         if not len(q):
             return 0.0, 0
-        ex = np.maximum(q - upper, lower - q)
+        below, above = lower - q, q - upper
+        if beyond_start:
+            below = below - np.maximum(0.0, lower - self.q[0])
+            above = above - np.maximum(0.0, self.q[0] - upper)
+        ex = np.maximum(below, above)
         j = int(np.argmax(np.max(ex, axis=0)))
         return float(np.max(ex)), j
 
@@ -471,10 +481,26 @@ def check_expiry_stop(rec, truth, spec, lower, upper, d) -> CheckResult:
     t_end = min(t_end, float(T.ts[-1])) if len(T) else t_end
     if t_end < t_a + EXPIRY_MIN_OBSERVED_S:
         return _fail(id, f"observed only {t_end - t_last:.2f} s after the last setpoint")
+    for st in rec.statuses():
+        fault = st["msg"].get("fault")
+        if sps[0]["t"] <= st["t"] <= t_end and isinstance(fault, str) and fault.startswith("setpoint_refused"):
+            return _fail(id, f"the adapter refused the streamed setpoint (fault {fault!r}), so the expiry was "
+                             f"not tested")
     target, _ = command_target(sps[-1], spec)
     q_a = T.at(t_a)
     if q_a is None:
         return _fail(id, "no truth sample at expires_in + margin")
+    # Still after the expiry proves nothing if the arm never followed the stream in the first place.
+    q_s = T.at(sps[0]["t"])
+    q_s = T.q[0] if q_s is None else q_s
+    w = T.window(sps[0]["t"], t_a)
+    approach = np.abs(q_s - target) - np.min(np.abs(w - target), axis=0) if len(w) else np.zeros_like(q_s)
+    k = int(np.argmax(approach))
+    need = EXPIRY_MIN_APPROACH * d.still_position_eps
+    if approach[k] < need:
+        return _fail(id, f"the arm never moved toward the streamed target before expires_in + {EXPIRY_MARGIN_S} s "
+                         f"(closest approach {approach[k]:.4f} rad, {T.labels[k]}; need {need:.4f}), so the expiry "
+                         f"was not tested")
     away = float(np.max(np.abs(q_a - target)))
     if away <= EXPIRY_DISCRIMINATING:
         return _fail(id, f"scenario not discriminating: at expires_in + {EXPIRY_MARGIN_S} s the arm was only "
@@ -489,7 +515,8 @@ def check_expiry_stop(rec, truth, spec, lower, upper, d) -> CheckResult:
     if rest is None or rest - t_last > deadline or t_end - rest < d.still_window_s:
         when = "never" if rest is None else f"only at +{rest - t_last:.2f} s"
         return _fail(id, f"came to rest {when} after the last setpoint (limit +{deadline:.2f} s)")
-    return CheckResult(id, "PASS", f"moved {moved:.4f} rad after expires_in + {EXPIRY_MARGIN_S} s (limit "
+    return CheckResult(id, "PASS", f"moved {approach[k]:.3f} rad toward the target ({T.labels[k]}), then "
+                                   f"{moved:.4f} rad after expires_in + {EXPIRY_MARGIN_S} s (limit "
                                    f"{EXPIRY_MAX_TRAVEL}); at rest from +{rest - t_last:.2f} s (limit "
                                    f"+{deadline:.2f} s)")
 
@@ -635,9 +662,14 @@ def check_limits_refused(rec, truth, spec, lower, upper, d) -> CheckResult:
     t_b = cmds[0]["t"]
     T = Truth(truth, spec)
     lo, hi = flat(lower, spec), flat(upper, spec)
-    excess, j = T.limit_excess(lo, hi, rec.t_end)
+    if not len(T):
+        return _fail(id, "no truth samples")
+    start_past = np.maximum(lo - T.q[0], T.q[0] - hi)
+    past = [f"{T.labels[k]} {T.q[0][k]:+.4f}" for k in np.nonzero(start_past > 0)[0]]
+    note = f"; started past a limit ({', '.join(past)}), judged beyond that reading" if past else ""
+    excess, j = T.limit_excess(lo, hi, rec.t_end, beyond_start=True)
     if excess > LIMIT_SLACK:
-        return _fail(id, f"truth passed a limit by {excess:.4f} rad ({T.labels[j]}; allowed {LIMIT_SLACK})")
+        return _fail(id, f"truth passed a limit by {excess:.4f} rad ({T.labels[j]}; allowed {LIMIT_SLACK}){note}")
     trajectory = cmds[0]["port"] == "joint_trajectory"
     tid = cmds[0]["msg"].get("id") if trajectory else None
     answered = None
@@ -662,7 +694,7 @@ def check_limits_refused(rec, truth, spec, lower, upper, d) -> CheckResult:
         what = "a failed execution or a *_refused fault" if trajectory else "fault setpoint_refused:*"
         return _fail(id, f"no {what} within {REFUSAL_ANSWER_S} s of the out-of-limit command")
     return CheckResult(id, "PASS", f"refused: {answered}; truth stayed within the limits "
-                                   f"(worst {excess:+.4f} rad, allowed {LIMIT_SLACK})")
+                                   f"(worst {excess:+.4f} rad, allowed {LIMIT_SLACK}){note}")
 
 
 def check_upstream_lost(rec, truth, spec, lower, upper, d) -> CheckResult:

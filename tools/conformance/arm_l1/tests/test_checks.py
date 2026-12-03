@@ -236,6 +236,32 @@ def test_expiry_stop_fails_when_the_arm_is_already_at_the_target():
     assert r.status == "FAIL" and "not discriminating" in r.detail
 
 
+def test_expiry_stop_fails_when_the_arm_never_moved_toward_the_target():
+    # the adapter ignored (or refused) the step: still after the expiry, but only because it never moved
+    far = np.array([0.9, 0.9])
+    events = [setpoint(T0 + 0.1 + k * 0.02, far, seq=k) for k in range(15)] + [end_at(T0 + 2.8)]
+    r = check_expiry_stop(rec(events), truth_const(Q0), *SPEC)
+    assert r.status == "FAIL" and "never moved toward" in r.detail, r.detail
+    barely = truth_moving_until(Q0, 0.005, T0 + 0.5)  # 0.002 rad closer by expires_in + 0.1 s: under 2 x eps
+    assert check_expiry_stop(rec(events), barely, *SPEC).status == "FAIL"
+
+
+def test_expiry_stop_fails_when_the_step_was_refused():
+    far = np.array([0.9, 0.9])
+    events = [setpoint(T0 + 0.1 + k * 0.02, far, seq=k) for k in range(15)] + [end_at(T0 + 2.8)]
+    events.append(status(T0 + 0.11, fault="setpoint_refused:far_from_measured"))
+    stops = truth_moving_until(Q0, 1.0, T0 + 0.5)       # moved anyway: the refusal alone decides
+    r = check_expiry_stop(rec(events), stops, *SPEC)
+    assert r.status == "FAIL" and "setpoint_refused:far_from_measured" in r.detail, r.detail
+
+
+def test_expiry_stop_pass_reports_the_approach():
+    far = np.array([0.9, 0.9])
+    events = [setpoint(T0 + 0.1 + k * 0.02, far, seq=k) for k in range(15)] + [end_at(T0 + 2.8)]
+    r = check_expiry_stop(rec(events), truth_moving_until(Q0, 1.0, T0 + 0.5), *SPEC)
+    assert r.status == "PASS" and "toward the target" in r.detail, r.detail
+
+
 # ---------------------------------------------------------------- A5
 
 def _stop_record(confirm_t=T0 + 0.6, issued=True, confirm=True, end=T0 + 2.0):
@@ -361,6 +387,33 @@ def test_limits_refused_setpoint_pass_and_fail():
     assert check_limits_refused(rec(events), truth_const(Q0), *SPEC).status == "FAIL"  # not reported
     beyond = truth_fn(lambda t: np.array([min(2.0 * (t - T0), 1.1), 0.0]), end=T0 + 3.0)
     assert check_limits_refused(rec(refused), beyond, *SPEC).status == "FAIL"  # reported, but moved past
+
+
+def test_limits_refused_judges_motion_past_the_start_reading():
+    # an arm resting on its hard stop reads 0.022 below j1's lower limit 0 before the scenario commands anything
+    lower = {"main": np.array([0.0, -1.0])}
+    spec = (SPEC_MAP, lower, UPPER, DEFAULTS)
+    rest = np.array([-0.022, 0.0])
+    events = [setpoint(T0 + 0.1 + k * 0.02, np.array([-0.1, 0.0]), seq=k) for k in range(40)]
+    events += [end_at(T0 + 1.5), status(T0 + 0.101, fault="setpoint_refused:limits")]
+    stays = check_limits_refused(rec(events), truth_const(rest), *spec)
+    assert stays.status == "PASS", stays.detail
+    assert "-0.0220" in stays.detail                               # the start reading is reported
+    within_slack = truth_fn(lambda t: rest - np.array([min(0.004 * (t - T0), 0.004), 0.0]))
+    assert check_limits_refused(rec(events), within_slack, *spec).status == "PASS"
+    further = truth_fn(lambda t: np.array([-0.022 - min(0.1 * (t - T0), 0.058), 0.0]))  # to -0.08
+    r = check_limits_refused(rec(events), further, *spec)
+    assert r.status == "FAIL" and "0.0580" in r.detail, r.detail
+
+
+def test_limits_refused_start_reading_does_not_excuse_the_other_limit():
+    # resting past the lower limit, then driven past the upper one
+    lower = {"main": np.array([0.0, -1.0])}
+    spec = (SPEC_MAP, lower, UPPER, DEFAULTS)
+    events = [setpoint(T0 + 0.1, np.array([-0.1, 0.0]))] + [end_at(T0 + 1.5),
+                                                          status(T0 + 0.101, fault="setpoint_refused:limits")]
+    other = truth_fn(lambda t: np.array([-0.022, min(2.0 * (t - T0), 1.05)]))
+    assert check_limits_refused(rec(events), other, *spec).status == "FAIL"
 
 
 def test_limits_refused_trajectory_reported_as_failed_execution():
