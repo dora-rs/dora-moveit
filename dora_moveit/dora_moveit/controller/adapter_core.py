@@ -14,7 +14,9 @@ Rules:
   adapter then holds the current measured position. The next valid setpoint clears a fault that does not latch.
 - A setpoint older than its ``expires_in`` makes the adapter hold the position measured at that moment.
 - ``stop``: hold the current measured position, ``stop = (id, issued)``; ``confirmed`` once the arm is still,
-  ``failed`` if it is not within ``stop_confirm_timeout_s``. Only setpoints received after the stop are followed.
+  ``failed`` if it is not within ``stop_confirm_timeout_s``. Only setpoints received after the stop are followed;
+  one that resumes tracking while the stop is still ``issued`` settles it as ``failed`` at once (stillness counts
+  for a stop only while the adapter holds for it).
 - ``estop`` and a latching fault: ``estop = (reason, issued)``, ``command`` is ``estop``; ``confirmed`` once still.
   While latched every setpoint is dropped without a fault. Only ``release`` clears the latch: then hold the
   current measured position, ``release = (id, done)``. A release with nothing latched is ``done`` and changes
@@ -140,6 +142,8 @@ class SetpointAdapterCore:
             return
         if not self._fault_latched:
             self._fault = None
+        if self._stop is not None and self._stop.state == "issued":
+            self._stop = Ack(self._stop.id, "failed")  # overtaken: the arm moves on, it never held for this stop
         self._kind, self._target = "track", q
         self._sp_received, self._sp_expires_in = now, sp.expires_in
 
@@ -150,6 +154,12 @@ class SetpointAdapterCore:
             return
         self._fault = REFUSED_PREFIX + reason
         if self._kind == "track":
+            self._hold()
+
+    def hold(self, now: float) -> None:
+        """Hold the current measured position now (no-op while latched: the estop's hold stays)."""
+        self._update(now)
+        if not self.latched:
             self._hold()
 
     def on_stop(self, id: str, now: float) -> None:

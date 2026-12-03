@@ -53,7 +53,8 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
 ```
 
 - `stop` and `estop` are answered with `issued` at once. When the arm measurably holds still (below) the state
-  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`.
+  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`. A newer
+  setpoint or trajectory that the adapter follows while the stop is still `issued` ends it as `failed` at once.
 - `execution` exists only in trajectory mode. `succeeded` is reported only after the measured position is within
   `goal_tolerance` of the last point.
 - `fault` is a short word: `setpoint_refused:<reason>`, `link_lost`, `overtemp`, `tracking`, and so on. A fault that

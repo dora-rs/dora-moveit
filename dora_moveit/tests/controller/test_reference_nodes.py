@@ -456,3 +456,52 @@ def test_bad_variant_velocity_zero(module, tmp_path):
     bad_stop = Run(module, tmp_path, 3.0, at=_stop_scenario(module), fault="velocity_zero")
     t, _ = bad_stop.first_status(lambda s: s.stop and s.stop.state == "confirmed")
     assert t is not None and bad_stop.moved_after(t) < 0.01
+
+
+# ---------------------------------------------------------------- review fixes
+
+def _changes(r, key):
+    seen = []
+    for t, s in r.statuses:
+        k = key(s)
+        if not seen or seen[-1][1] != k:
+            seen.append((round(t, 3), k))
+    return seen
+
+
+def test_reference_setpoint_stop_overtaken_is_not_confirmed(tmp_path):
+    # stop while moving, then a setpoint stream back the other way: the arm passes zero speed while tracking
+    at = combine(stream(FAR, start=0.1, end=0.4), once(0.4, _ev("stop", encode_request("s1"))),
+                 stream(HOME, start=0.42, end=3.0))
+    r = Run(reference_setpoint, tmp_path, 3.0, at=at)
+    stops = [k for _, k in _changes(r, lambda s: (s.stop.id, s.stop.state) if s.stop else None)]
+    assert ("s1", "confirmed") not in stops
+    t_f, _ = r.first_status(lambda s: s.stop and s.stop.state == "failed")
+    assert t_f == pytest.approx(0.42)
+    assert np.allclose(r.q_at(3.0), HOME, atol=0.01)  # the newer setpoints are followed
+
+
+def test_reference_trajectory_refused_mid_execution(tmp_path):
+    bad = FAR.copy()
+    bad[1] = UPPER[1] + 0.5
+    at = combine(once(0.1, trajectory_ev("x3", [0.0, 1.0], [HOME, TARGET])),
+                 once(0.3, trajectory_ev("bad", [0.0, 1.0], [HOME, bad])))
+    r = Run(reference_trajectory, tmp_path, 3.0, at=at)
+    ex = _changes(r, lambda s: (s.execution.id, s.execution.state, s.execution.reason) if s.execution else None)
+    kinds = [k for _, k in ex]
+    assert ("x3", "cancelled", "replaced") in kinds
+    assert ("bad", "failed", "refused:limits") in kinds
+    assert kinds.index(("x3", "cancelled", "replaced")) < kinds.index(("bad", "failed", "refused:limits"))
+    assert not any(k and k[1] == "succeeded" for k in kinds)
+    assert kinds[-1] == ("bad", "failed", "refused:limits")
+    assert r.moved_after(0.4) < 0.01  # held after the refusal
+
+
+def test_reference_trajectory_replaced_reports_cancelled(tmp_path):
+    at = combine(once(0.1, trajectory_ev("x1", [0.0, 2.0], [HOME, FAR])),
+                 once(0.5, trajectory_ev("x2", [0.0, 0.5], [HOME, TARGET])))
+    r = Run(reference_trajectory, tmp_path, 3.0, at=at)
+    kinds = [k for _, k in _changes(r, lambda s: (s.execution.id, s.execution.state) if s.execution else None)]
+    assert kinds.index(("x1", "cancelled")) < kinds.index(("x2", "accepted")) < kinds.index(("x2", "succeeded"))
+    assert ("x1", "succeeded") not in kinds
+    assert np.allclose(r.q_at(3.0), TARGET, atol=0.005)

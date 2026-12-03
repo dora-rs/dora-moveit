@@ -299,3 +299,26 @@ def test_upstream_lost_of_other_inputs_changes_nothing(core_with_state):
     core.on_setpoint(sp(Q0 + 0.3, expires_in=10.0), 1.0)
     core.on_upstream_lost("tick", 1.1)
     assert core.command(1.1).kind == "track" and core.status(1.1).stop is None
+
+
+def test_stop_overtaken_by_newer_setpoint_fails_at_once(core_with_state):
+    core = core_with_state
+    core.on_setpoint(sp(Q0 + 0.3, expires_in=10.0), 1.0)
+    core.on_state({"main": Q0 + 0.02}, MOVING, 1.05)
+    core.on_stop("s1", 1.1)
+    assert core.status(1.1).stop == Ack("s1", "issued")
+    core.on_setpoint(sp(Q0 - 0.3, expires_in=10.0, seq=2), 1.12)
+    assert core.command(1.12).kind == "track"
+    assert core.status(1.12).stop == Ack("s1", "failed")
+    # a reversing arm passes zero speed while tracking: that is not the stop's stillness
+    core.on_state({"main": Q0 + 0.03}, STILL, 1.2)
+    assert core.status(1.2).stop == Ack("s1", "failed")
+
+
+def test_stop_confirmed_before_newer_setpoint_stays_confirmed(core_with_state):
+    core = core_with_state
+    core.on_stop("s1", 1.0)
+    core.on_state({"main": Q0}, STILL, 1.0)
+    assert core.status(1.0).stop == Ack("s1", "confirmed")
+    core.on_setpoint(sp(Q0 + 0.1, expires_in=1.0), 1.1)
+    assert core.status(1.1).stop == Ack("s1", "confirmed") and core.command(1.1).kind == "track"

@@ -72,20 +72,21 @@ class TrajectoryStandIn(StandIn):
             points = [order_by_description({c: ChainTarget(traj.chains[c], p.chains[c]) for c in traj.chains},
                                            self.spec) for p in traj.points]
         except ContractError:
-            self.exec = ExecState(traj.id, "failed", "refused:names")
+            self._refuse(traj.id, "names", now)
             return
         if not points:
-            self.exec = ExecState(traj.id, "failed", "refused:empty")
+            self._refuse(traj.id, "empty", now)
             return
         lower, upper = self.core.lower, self.core.upper
         if any(np.any(p[c] < lower[c]) or np.any(p[c] > upper[c]) for p in points for c in p):
-            self.exec = ExecState(traj.id, "failed", "refused:limits")
+            self._refuse(traj.id, "limits", now)
             return
+        self._replace(now)
         times = [p.t for p in traj.points]
         if times[0] > 0:  # start from where the arm is
             times.insert(0, 0.0)
             points.insert(0, {c: q.copy() for c, q in self.q.items()})
-        self.traj = {"t0": now, "times": np.array(times), "points": points, "t_end": times[-1],
+        self.traj = {"id": traj.id, "t0": now, "times": np.array(times), "points": points, "t_end": times[-1],
                      "tol": traj.goal_tolerance, "time_tol": traj.goal_time_tolerance, "reported": False}
         self.final = None
         self.exec = ExecState(traj.id, "accepted", "")
@@ -107,6 +108,19 @@ class TrajectoryStandIn(StandIn):
         if self.exec is not None and self.exec.state in ACTIVE:
             self.exec = ExecState(self.exec.id, state, reason)
         self.traj, self.final = None, None
+
+    def _replace(self, now: float) -> None:
+        """A new trajectory arrived: a running one is cancelled, and that is reported before the new one."""
+        if self.traj is not None:
+            self._end("cancelled", "replaced")
+            self.send_status(now)
+
+    def _refuse(self, id: str, reason: str, now: float) -> None:
+        """A refused trajectory also ends a running one; the arm holds where it is (as for a refused setpoint)."""
+        if self.traj is not None:
+            self._replace(now)
+            self.core.hold(now)
+        self.exec = ExecState(id, "failed", "refused:" + reason)
 
     def do_stop(self, id: str, now: float) -> None:
         self._end("stopped", "stop")
@@ -142,7 +156,7 @@ class TrajectoryStandIn(StandIn):
         if self.fault == "success_before_arrival":
             if t >= tr["t_end"] and not tr["reported"]:
                 tr["reported"] = True
-                self.exec = ExecState(self.exec.id, "succeeded", "")
+                self.exec = ExecState(tr["id"], "succeeded", "")
             if t / 2 >= tr["t_end"]:
                 self.traj, self.final = None, last
             return
@@ -150,10 +164,10 @@ class TrajectoryStandIn(StandIn):
             return
         error = max(float(np.max(np.abs(self.q[c] - last[c]))) for c in self.spec)
         if error <= tr["tol"]:
-            self.exec = ExecState(self.exec.id, "succeeded", "")
+            self.exec = ExecState(tr["id"], "succeeded", "")
             self.traj, self.final = None, last
         elif t > tr["t_end"] + tr["time_tol"]:
-            self.exec = ExecState(self.exec.id, "failed", "not_arrived")
+            self.exec = ExecState(tr["id"], "failed", "not_arrived")
             self.traj = None  # no more targets: the setpoint expires and the arm holds where it is
 
 
