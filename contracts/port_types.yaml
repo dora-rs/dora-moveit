@@ -123,18 +123,19 @@ types:
   - name: tick/v1
     encoding: "null"
     producers: [dora timer]
-    consumers: [trajectory_execution.trajectory_executor, motion_planner.planning_scene_op, workflow.motion_commander]
+    consumers: [trajectory_execution.trajectory_executor, motion_planner.planning_scene_op, workflow.motion_commander,
+                controller.reference_setpoint, controller.reference_trajectory]
   # --- arm controller contract 1.0 (adapter node = role arm[<name>]) ---
   - name: arm_joint_state/v1
     encoding: uint8[] json
     unit: rad, rad/s
-    producers: [hardware node, simulator]
+    producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
                 workflow.motion_commander, ik_solver.ik_op, motion_planner.planning_scene_op]
     note: "{stamp, chains: {<chain>: {names, position, velocity}}}; at least 20 Hz; unmeasured velocity is null"
   - name: arm_status/v1
     encoding: uint8[] json
-    producers: [hardware node, simulator]
+    producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [safety.arm_gate, trajectory_execution.trajectory_executor, workflow.move_group,
                 workflow.dual_move_group]
     note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault}; on change, else at least every 0.2 s"
@@ -142,28 +143,28 @@ types:
     encoding: uint8[] json
     unit: rad
     producers: [safety.arm_gate]
-    consumers: [hardware node, simulator]
+    consumers: [hardware node, simulator, controller.reference_setpoint]
     note: "{seq, expires_in, chains: {<chain>: {names, position}}}; setpoint mode"
   - name: joint_trajectory/v1
     encoding: uint8[] json
     unit: rad, s
     producers: [safety.arm_gate]
-    consumers: [hardware node, simulator]
+    consumers: [hardware node, simulator, controller.reference_trajectory]
     note: "{id, timing, goal_tolerance, goal_time_tolerance, chains, points}; trajectory mode"
   - name: stop/v1
     encoding: uint8[] json
     producers: [safety.arm_gate]
-    consumers: [hardware node, simulator]
+    consumers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     note: "{id}: decelerate and hold the current position"
   - name: estop/v1
     encoding: uint8[] json
     producers: [safety.arm_gate]
-    consumers: [hardware node, simulator]
+    consumers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     note: "{reason}: any content, including a malformed message, is an emergency stop; latched until release"
   - name: release/v1
     encoding: uint8[] json
     producers: [safety.arm_gate]
-    consumers: [hardware node, simulator]
+    consumers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     note: "{id}: clears the estop latch, holds the current position"
   - name: halt/v1
     encoding: uint8[] json

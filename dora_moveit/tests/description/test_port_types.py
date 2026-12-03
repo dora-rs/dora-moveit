@@ -55,11 +55,10 @@ def test_core_operators_only_use_registered_ports():
     assert used <= registered, sorted(used - registered)
 
 
-# Contract ports whose core users land in later A2 tasks (adapter-side reference nodes, executor, gate).
+# Contract ports whose core users land in later A2 tasks (executor, gate).
 # Each task deletes the entries it makes real; this set is empty when A2 is done.
 NOT_YET_USED_A2 = {
-    "arm_joint_state", "arm_status", "joint_setpoint", "joint_trajectory", "stop", "estop", "release", "halt",
-    "gate_status", "setpoint_out", "trajectory_out", "stop_request", "estop_request", "release_request",
+    "halt", "gate_status", "setpoint_out", "trajectory_out", "stop_request", "estop_request", "release_request",
 }
 
 
