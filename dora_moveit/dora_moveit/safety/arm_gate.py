@@ -14,6 +14,10 @@ Rules:
 - Local mode: ``release_request`` is forwarded while latched; the gate unlatches when the adapter reports no
   ``estop`` and ``release`` done for that id. External mode: a release is not forwarded; the gate unlatches when
   the adapter's ``estop`` clears (the whole machine released it).
+- After a forwarded ``stop`` the gate holds back (drops, ``last_drop = "stop_pending"``) every setpoint and
+  trajectory until the adapter reports that stop id ``confirmed`` or ``failed``, or ``stop_confirm_timeout_s`` +
+  0.5 s pass without an answer (``last_drop = "stop_unanswered"``). Setpoints already in flight when the stop went
+  out would otherwise overtake it and make the adapter settle the stop as ``failed``.
 - Nothing from before the latch is replayed after a release.
 - Setpoints and trajectories must match the arm description (chains, joints), be finite and lie within the limits
   (no tolerance: the executor has clamped already); others are dropped, with the reason in ``last_drop``.
@@ -54,6 +58,7 @@ from dora_moveit.controller.messages import (
 
 Outputs = List[Tuple[str, object]]
 MODE_CHOICES = ("local", "external")
+STOP_ANSWER_MARGIN_S = 0.5
 MALFORMED_STOP = "malformed_stop"
 
 
@@ -74,6 +79,8 @@ class ArmGate:
         self.adapter: Optional[ArmStatus] = None
         self._release_id: Optional[str] = None  # local mode: forwarded, waiting for the adapter
         self._adapter_estop_seen = False  # external mode: the adapter has reported the latched estop
+        self._stop_id: Optional[str] = None  # a forwarded stop the adapter has not answered yet
+        self._stop_deadline = 0.0
         self._sent_sig: Optional[tuple] = None
         self._sent_at: Optional[float] = None
 
@@ -118,6 +125,16 @@ class ArmGate:
         self.latch_reason = reason
         self._release_id = None
 
+    def _forward_stop(self, id: str, now: float) -> None:
+        self._stop_id = id
+        self._stop_deadline = now + DEFAULTS.stop_confirm_timeout_s + STOP_ANSWER_MARGIN_S
+
+    def _stop_hold(self, now: float) -> bool:
+        if self._stop_id is not None and now >= self._stop_deadline:
+            self._stop_id = None
+            self.last_drop = "stop_unanswered"
+        return self._stop_id is not None
+
     def _drop(self, reason: str) -> None:
         self.dropped += 1
         self.last_drop = reason
@@ -130,6 +147,7 @@ class ArmGate:
         return self._finish([("estop", {"reason": reason}), ("halt", {"reason": f"estop:{reason}"})], now)
 
     def on_stop_request(self, id: str, now: float) -> Outputs:
+        self._forward_stop(id, now)
         return self._finish([("stop", {"id": id}), ("halt", {"reason": f"stop:{id}"})], now)
 
     def on_release_request(self, id: str, now: float) -> Outputs:
@@ -145,6 +163,7 @@ class ArmGate:
 
     def on_input_closed(self, port: str, now: float) -> Outputs:
         if port in ("setpoint_in", "trajectory_in"):
+            self._forward_stop(f"upstream_lost:{port}", now)
             return self._finish([("stop", {"id": f"upstream_lost:{port}"})], now)
         return []
 
@@ -153,6 +172,9 @@ class ArmGate:
     def on_arm_status(self, st: ArmStatus, now: float) -> Outputs:
         self.adapter = st
         out: Outputs = []
+        if self._stop_id is not None and st.stop is not None and st.stop.id == self._stop_id \
+                and st.stop.state in ("confirmed", "failed"):
+            self._stop_id = None
         if st.estop is not None:
             if not self.latched:
                 self._latch(st.estop.reason)
@@ -198,6 +220,9 @@ class ArmGate:
         if self.latched:
             self._drop("estop_latched")
             return []
+        if self._stop_hold(now):
+            self._drop("stop_pending")
+            return []
         reason = self._check(sp.chains)
         if reason:
             self._drop(reason)
@@ -207,6 +232,9 @@ class ArmGate:
     def on_trajectory(self, tr: Trajectory, now: float) -> Outputs:
         if self.latched:
             self._drop("estop_latched")
+            return []
+        if self._stop_hold(now):
+            self._drop("stop_pending")
             return []
         reason = self._trajectory_problem(tr)
         if reason:
@@ -235,6 +263,7 @@ class ArmGate:
         return []
 
     def tick(self, now: float) -> Outputs:
+        self._stop_hold(now)
         return self._finish([], now, heartbeat=True)
 
 
@@ -315,6 +344,9 @@ def run(node, gate: ArmGate, events: Optional[Iterable[dict]] = None,
                 traceback.print_exc()
         elif etype == "INPUT_CLOSED":
             send_all(node, gate.on_input_closed(event["id"], clock()))
+        elif etype == "NODE_FAILED":
+            for port in event.get("affected_input_ids") or []:
+                send_all(node, gate.on_input_closed(port, clock()))
         elif etype == "STOP":
             print("[Gate] stopping")
             break

@@ -90,7 +90,7 @@ The core's safety gate `arm_gate` sits between the executor and the adapter. Inp
 `trajectory_in` (from the executor), `stop_request`, `estop_request`, `release_request` (from `MoveGroup`, an
 application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoint`, `joint_trajectory`, `stop`,
 `estop`, `release` (to the adapter), `halt` (to the executor), `gate_status`. The gate forwards a request to the
-adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories.
+adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed` or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
 
 The trajectory executor takes `trajectory`, `cartesian_trajectory`, `arm_joint_state`, `arm_status`, `halt`,
 `tick`, and sends `setpoint_out` or `trajectory_out` and `execution_status`.

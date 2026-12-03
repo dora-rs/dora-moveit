@@ -7,7 +7,8 @@
 - `port_types` 2.0 (was 1.0): major, because `joint_state` and `robot_state` change from float32[] to JSON when the
   core switches to the contract (the encodings are changed in the commit that does it; this entry only moves the
   version). Added `arm_joint_state`, `arm_status`, `joint_setpoint`, `joint_trajectory`, `stop`, `estop`, `release`,
-  `halt`, `gate_status`, `setpoint_out`, `trajectory_out`, `stop_request`, `estop_request`, `release_request`. New
+  `halt`, `gate_status`, `setpoint_out`, `trajectory_out`, `stop_request`, `estop_request`, `release_request`, `setpoint_in`, `trajectory_in` (the gate's input names for
+  `setpoint_out`, `trajectory_out`). New
   optional key `deprecated` on an entry; `joint_commands`, `joint_positions`, `joint_state`, `robot_state` carry it.
   A package manifest that requires `port_types: ">=1.0,<2"` is rejected from now on.
 

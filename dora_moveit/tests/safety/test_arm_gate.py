@@ -216,6 +216,7 @@ def test_stop_request_forwards_stop_and_halt_without_latch(gate):
     assert dict(out)["stop"] == {"id": "s1"}
     assert dict(out)["halt"] == {"reason": "stop:s1"}
     assert not gate.latched
+    gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.05)  # the stop is answered: motion flows again
     sp = _sp(gate)
     assert gate.on_setpoint(sp, 0.1) == [("joint_setpoint", sp)]
 
@@ -283,3 +284,45 @@ def test_node_input_closed_and_stop(gate):
         clock=lambda: 0.0)
     stops = [json.loads(d) for p, d in node.sent if p == "stop"]
     assert stops == [{"id": "upstream_lost:trajectory_in"}, {"id": "a"}]
+
+
+def test_node_failed_sends_stop_per_affected_input(gate):
+    from dora_moveit.safety.arm_gate import run
+    node = FakeNode()
+    run(node, gate, [{"type": "NODE_FAILED", "affected_input_ids": ["setpoint_in", "trajectory_in"]},
+                     {"type": "NODE_FAILED"}], clock=lambda: 0.0)
+    stops = [json.loads(d) for p, d in node.sent if p == "stop"]
+    assert stops == [{"id": "upstream_lost:setpoint_in"}, {"id": "upstream_lost:trajectory_in"}]
+
+
+def test_in_flight_setpoint_after_stop_is_dropped(gate):
+    gate.on_stop_request("s1", 0.0)
+    assert gate.on_setpoint(_sp(gate), 0.02) == []
+    assert gate.on_trajectory(_traj(gate), 0.03) == []
+    st = status_of(gate.tick(0.3))
+    assert st["last_drop"] == "stop_pending" and st["dropped"] == 2
+
+
+def test_motion_passes_after_adapter_confirms_stop(gate):
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.1)
+    assert gate.on_setpoint(_sp(gate), 0.15) == []
+    gate.on_arm_status(_status(stop=Ack("other", "confirmed")), 0.2)
+    assert gate.on_setpoint(_sp(gate), 0.21) == []
+    gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.3)
+    sp = _sp(gate)
+    assert gate.on_setpoint(sp, 0.31) == [("joint_setpoint", sp)]
+
+
+def test_motion_passes_after_stop_failed_too(gate):
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "failed")), 0.1)
+    assert len(gate.on_setpoint(_sp(gate), 0.2)) == 1
+
+
+def test_stop_hold_releases_after_timeout(gate):
+    gate.on_stop_request("s1", 0.0)
+    assert gate.on_setpoint(_sp(gate), 2.4) == []
+    sp = _sp(gate)
+    assert gate.on_setpoint(sp, 2.6) == [("joint_setpoint", sp)]
+    assert status_of(gate.tick(2.7))["last_drop"] == "stop_unanswered"
