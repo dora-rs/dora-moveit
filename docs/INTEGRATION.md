@@ -119,6 +119,12 @@ acceleration limits scaled by `EXEC_VELOCITY_SCALE` and `EXEC_ACCEL_SCALE` (0.5 
 wider arrival tolerance than 0.02 rad sets `ARRIVAL_TOLERANCE` (all variables: `ExecutorConfig.from_env` in
 `dora_moveit.trajectory_execution.trajectory_executor`).
 
+Every execution starts from the measured position. An arm resting on its hard stop may read a little outside a
+joint limit, and a planner that interpolates from that reading puts its first waypoints just as far out. The
+executor clamps the start and every waypoint that is at most `START_LIMIT_TOLERANCE` (0.05 rad, the contract's
+`start_limit_tolerance`) outside a limit to that limit; further out the execution fails
+(`start_out_of_limits:<chain>.<joint>` or `waypoint_out_of_limits`) and nothing is sent.
+
 ### 2. Implement the adapter
 
 Follow "What the adapter must do" and the checklist in [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md).

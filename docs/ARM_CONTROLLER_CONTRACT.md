@@ -89,7 +89,7 @@ Defaults (an arm may change them; `DEFAULTS` in `messages.py`):
 | `state_min_rate_hz` | 20 Hz | rate of `arm_joint_state` |
 | `status_max_interval_s` | 0.2 s | longest gap between `arm_status` messages |
 | `upstream_lost_s` | 1.0 s | time to be still after an input source is lost |
-| `start_limit_tolerance` | 0.05 rad | how far outside a limit a start reading may be and still be clamped |
+| `start_limit_tolerance` | 0.05 rad | how far outside a limit the executor's start reading, or any planned waypoint, may be and still be clamped to the limit (an arm resting on its hard stop; a plan interpolated from that reading); further out the execution fails with `start_out_of_limits` or `waypoint_out_of_limits` and nothing is sent |
 
 ## Core side
 

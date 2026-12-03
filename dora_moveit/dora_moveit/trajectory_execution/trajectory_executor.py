@@ -4,6 +4,8 @@
 The executor addresses joints by chain and joint name (from the arm description), times the planner's waypoints
 within the description's velocity and acceleration limits, starts from the measured position, and reports an
 execution as ``succeeded`` only after the measured position has stayed at the goal (docs/ARM_CONTROLLER_CONTRACT.md).
+The start and every waypoint at most ``start_limit_tolerance`` outside a joint limit are clamped to it (an arm
+resting on its hard stop, a plan interpolated from that reading); further out the execution fails.
 It sends nothing until the first trajectory arrives.
 
 Inputs: ``trajectory``, ``cartesian_trajectory`` (float32 waypoints, metadata ``num_waypoints``, ``num_joints``;
@@ -55,7 +57,7 @@ from dora_moveit.controller.messages import (
 from dora_moveit.trajectory_execution.timing import TimedPath, limits_from_description, time_parameterize
 
 ACTIVE = ("accepted", "running")
-WAYPOINT_LIMIT_EPS = 1e-6  # planner waypoints may be this far outside a limit (float32 rounding); then clipped
+WAYPOINT_LIMIT_EPS = 1e-6  # float32 rounding: the least slack a waypoint gets, even with start_limit_tolerance 0
 _SETTLE_EPS = 1e-9
 
 
@@ -209,7 +211,8 @@ class TrajectoryExecutor:
             return self._end("failed", "no_feedback")
 
         # Start from the measured position, not the planner's first waypoint. A reading a little outside a limit
-        # (an arm resting on its hard stop) is clamped; further out, nothing is sent.
+        # (an arm resting on its hard stop) is clamped; further out, nothing is sent. The same holds for every
+        # waypoint: a planner that interpolates from such a reading puts its first waypoints just as far out.
         start = self._q
         excess = np.maximum(self.lower - start, start - self.upper)
         if np.any(excess > self.cfg.start_limit_tolerance):
@@ -217,7 +220,8 @@ class TrajectoryExecutor:
         start = np.clip(start, self.lower, self.upper)
 
         rest = wps[1:] if len(wps) > 1 else wps
-        if np.any(rest < self.lower - WAYPOINT_LIMIT_EPS) or np.any(rest > self.upper + WAYPOINT_LIMIT_EPS):
+        tol = max(self.cfg.start_limit_tolerance, WAYPOINT_LIMIT_EPS)
+        if np.any(rest < self.lower - tol) or np.any(rest > self.upper + tol):
             return self._end("failed", "waypoint_out_of_limits")
         rest = np.clip(rest, self.lower, self.upper)
 

@@ -218,11 +218,75 @@ def test_start_far_outside_limits_fails_without_output(ex_with_state):
 def test_waypoint_out_of_limits_fails(ex_with_state):
     ex = ex_with_state
     bad = Q1.copy()
-    bad[2] = 1.2 + 0.01           # j3 upper is 1.2
+    bad[2] = 1.2 + 0.06           # j3 upper is 1.2; further out than start_limit_tolerance (0.05)
     ex.on_trajectory(flat([Q0, bad, Q1]), 3, N, 0.0)
     assert ex.status()["state"] == "failed" and ex.status()["reason"] == "waypoint_out_of_limits"
     out = run_until(ex, 0.2, measured=lambda t: Q0)
     assert not sent(out, "setpoint_out")
+
+
+def test_waypoint_slightly_outside_limits_is_clamped(ex_with_state):
+    ex = ex_with_state
+    near = Q1.copy()
+    near[2] = 1.2 + 0.04          # within start_limit_tolerance of j3's upper limit
+    ex.on_trajectory(flat([Q0, near, Q1]), 3, N, 0.0)
+    assert ex.status()["state"] == "accepted"
+    out = run_until(ex, ex.plan_duration, measured=lambda t: Q0)
+    assert max(m.chains["main"].position[2] for _, m in sent(out, "setpoint_out")) <= 1.2 + 1e-9
+
+
+def _hard_stop_desc():
+    """The ref arm with j2's lower limit at 0, like an arm whose rest pose is its hard stop at 0."""
+    data = _ref_data()
+    main = data["chains"]["main"]
+    main["joints"][1]["lower"] = 0.0
+    main["named_poses"]["home"] = [0.3, 0.2, 0.6, 0.0]
+    return parse_arm_description(data)
+
+
+def _simulated_arm_run(ex, q, t_end):
+    """A simulated arm that is at the last setpoint one tick later. Returns every sent setpoint position."""
+    q, positions, t = np.array(q, dtype=float), [], 0.0
+    while t <= t_end + 1e-9:
+        ex.on_state(state(ex, q), t)
+        for port, msg in ex.tick(t):
+            if port == "setpoint_out":
+                q = np.array(msg.chains["main"].position, dtype=float)
+                positions.append(q)
+        t = round(t + DT, 6)
+    return positions
+
+
+def test_planned_from_hard_stop_reading_is_clamped_and_succeeds():
+    from dora_moveit.motion_planner.planner_simple_op import plan_linear
+
+    desc = _hard_stop_desc()
+    ex = make(desc)
+    start = np.array([0.3, -0.022, 0.6, 0.0])     # resting 0.022 below j2's lower limit 0
+    goal = np.array([0.3, 0.5, 0.6, 0.0])
+    wps = plan_linear(start, goal)                 # the planner interpolates from the measured start
+    assert sum(1 for w in wps if w[1] < 0.0) >= 3  # its first few waypoints are below the limit too
+    ex.on_state(state(ex, start), 0.0)
+    ex.on_trajectory(flat(wps), len(wps), N, 0.0)
+    assert ex.status()["state"] == "accepted", ex.status()["reason"]
+    positions = _simulated_arm_run(ex, start, ex.plan_duration + 1.0)
+    assert positions
+    lo, hi = ex.lower, ex.upper
+    assert lo[1] == 0.0
+    for p in positions:
+        assert np.all(p >= lo - 1e-9) and np.all(p <= hi + 1e-9)
+    assert ex.status()["state"] == "succeeded"
+
+
+def test_planned_waypoint_too_far_below_limit_fails():
+    desc = _hard_stop_desc()
+    ex = make(desc)
+    start = np.array([0.3, -0.022, 0.6, 0.0])
+    far = np.array([0.3, -0.06, 0.6, 0.0])          # 0.06 below the limit: more than start_limit_tolerance
+    ex.on_state(state(ex, start), 0.0)
+    ex.on_trajectory(flat([start, far, np.array([0.3, 0.5, 0.6, 0.0])]), 3, N, 0.0)
+    assert ex.status()["state"] == "failed" and ex.status()["reason"] == "waypoint_out_of_limits"
+    assert not _simulated_arm_run(ex, start, 0.3)
 
 
 def test_no_feedback_before_trajectory_fails(ex):
