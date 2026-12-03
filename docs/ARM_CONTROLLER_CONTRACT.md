@@ -29,7 +29,7 @@ follows it itself).
 
 | Direction | Port | Mode | Content |
 |---|---|---|---|
-| in | `joint_setpoint` | setpoint | `{"seq": int, "expires_in": s, "chains": {<chain>: {"names": [...], "position": [...]}}}` |
+| in | `joint_setpoint` | setpoint | `{"seq": int, "expires_in": s, "chains": {<chain>: {"names": [...], "position": [...]}}}`; `expires_in` in (0, 1.0] s |
 | in | `joint_trajectory` | trajectory | `{"id": str, "timing": "exact"\|"controller", "goal_tolerance": rad, "goal_time_tolerance": s, "chains": {<chain>: [joint names]}, "points": [{"t": s, "chains": {<chain>: [rad...]}}]}` |
 | in | `stop` | both | `{"id": str}`: decelerate and hold the current position |
 | in | `estop` | both | `{"reason": str}`: any content, a malformed message included, is an emergency stop; latched |
@@ -61,8 +61,13 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
   latches also sets `estop`, with the fault as its `reason`.
 - Setpoint mode: when the last setpoint's `expires_in` has passed without a new one, the adapter stops the arm. A
   setpoint is refused as a whole when chain or joint names do not match the description, a value is not a finite
-  number, or a value is outside the description's limits. A refusal is reported as a `fault` and the arm stays where
-  it is.
+  number, a value is outside the description's limits, or `expires_in` is not in (0, 1.0] s (a longer lifetime
+  would defeat the expiry stop; `SETPOINT_EXPIRY_MAX_S` in `messages.py`, enforced by its decoder). A refusal is
+  reported as a `fault` and the arm stays where it is.
+- `stop` and `estop` may arrive more than once: the gate re-sends them until they are acknowledged (Core side). An
+  `estop` while latched changes nothing; a `stop` with the id of the stop the adapter is still holding for
+  (`issued` or `confirmed`, no command followed since) changes nothing either. A `stop` with an id that ended
+  otherwise (`failed`, or followed by a newer command) is a new stop.
 
 **Still** (the arm is "stopped"): every joint's velocity is below `stop_velocity`, or, when the velocity is
 unknown, the position moved less than `still_position_eps` within `still_window_s`.
@@ -90,7 +95,26 @@ The core's safety gate `arm_gate` sits between the executor and the adapter. Inp
 `trajectory_in` (from the executor), `stop_request`, `estop_request`, `release_request` (from `MoveGroup`, an
 application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoint`, `joint_trajectory`, `stop`,
 `estop`, `release` (to the adapter), `halt` (to the executor), `gate_status`. The gate forwards a request to the
-adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed` or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
+adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After
+forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed`
+or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
+
+- **Held-back motion is ended, not paused.** When the gate drops a setpoint or trajectory because a stop is pending
+  or an estop is latched, it also sends `halt` (`{"reason": "stop_pending"}` or `{"reason": "estop_latched"}`, at
+  most every 0.2 s) to the executor, which ends that execution as `stopped`. A motion that reached the executor
+  during the hold therefore never resumes mid-path when the hold ends; the application starts a new one.
+- **Re-sent until acknowledged.** The gate re-sends a forwarded `estop` every 0.2 s until the adapter's
+  `arm_status` shows `estop`, and a forwarded `stop` (same id) every 0.2 s until the adapter reports that id
+  `confirmed` or `failed`, or the stop hold above times out. A lost message is repaired this way; the adapter
+  treats the copies as one (see `arm_status` above).
+- **Trajectory mode: giving up does not stop the controller yet.** When the executor ends a trajectory-mode
+  execution as `failed` on its own (`no_feedback`, `not_arrived`, or a running trajectory replaced by a new one
+  that the executor then refuses: `start_out_of_limits`, `waypoint_out_of_limits`, `bad_trajectory`), no `stop`
+  is sent to the adapter. The controller runs the trajectory it already holds to its end (and gives up after
+  `goal_time_tolerance` if it cannot arrive), while `MoveGroup` already reports failure. In setpoint mode the
+  stream simply ends and the adapter's expiry stops the arm. Sending a `stop` in these cases is planned before the
+  first trajectory-mode package; until then a trajectory-mode application that needs the arm still after a
+  failure calls `stop()`.
 
 The trajectory executor takes `trajectory`, `cartesian_trajectory`, `arm_joint_state`, `arm_status`, `halt`,
 `tick`, and sends `setpoint_out` or `trajectory_out` and `execution_status`.
@@ -118,8 +142,9 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
    nothing is latched is answered `done` and changes nothing; one the adapter cannot honour (for example a
    latching fault that is still present) is answered `refused`. The arm does not resume
    an earlier command after release.
-8. **Refuse what is outside the description.** A setpoint with unknown or missing names, non-finite values, or
-   values outside the limits is refused as a whole, reported in `fault`, and the arm stays where it is.
+8. **Refuse what is outside the description.** A setpoint with unknown or missing names, non-finite values,
+   values outside the limits, or an `expires_in` outside (0, 1.0] s is refused as a whole, reported in `fault`, and
+   the arm stays where it is.
 9. **Stop when the upstream is gone.** When the source of `joint_setpoint`, `joint_trajectory` or `estop` ends (Dora
    InputClosed or NodeFailed), the adapter treats it as `stop` and is still within `upstream_lost_s`.
 10. **Report a lost link and latch.** When the link to the hardware (a CAN bus, USB) is lost, the adapter reports

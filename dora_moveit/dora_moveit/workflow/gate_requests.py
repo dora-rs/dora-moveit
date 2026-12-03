@@ -54,6 +54,11 @@ class GateRequests:
 
         Returns True when the adapter reports this stop ``confirmed``; False when it reports ``failed`` or no
         answer arrives within ``timeout`` s. With ``wait=False`` the request is sent and True is returned.
+
+        A motion that is still in the planner (``go(wait=False)`` before the plan reached the executor) is not
+        cancelled: if its trajectory reaches the executor after the stop has been answered, it runs. One that
+        arrives while the gate still holds for the stop is ended (the gate halts it). Request ids that let the
+        executor refuse a trajectory planned before the stop come in a later work package.
         """
         rid = request_id("stop")
         self._node.send_output("stop_request", encode_request(rid))

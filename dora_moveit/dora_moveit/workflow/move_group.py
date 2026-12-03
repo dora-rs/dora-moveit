@@ -433,6 +433,8 @@ class MoveGroup(GateRequests):
         self._custom_poses[name] = np.asarray(values, dtype=float).copy()
 
     # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
+    # stop() does not cancel a motion that is still in the planner (go(wait=False)): if its trajectory reaches the
+    # executor after the stop was answered, it runs. Request ids that cancel it come in a later work package.
 
     # ==================== Pose-space motion ==================== #
 

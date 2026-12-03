@@ -103,8 +103,14 @@ This section is the order of work; the contract document is the reference.
 
 | Mode | The adapter receives | Choose it when |
 |---|---|---|
-| `setpoint` | A stream of joint targets, one per executor tick (20 ms), each valid for `expires_in` (0.1 s) | The drive takes position targets you can stream (servo or position mode). The core times the motion; the adapter follows the latest target and stops the arm when targets stop coming |
-| `trajectory` | One timed path per motion | The controller has its own trajectory follower (a controller box or vendor SDK that executes a list of points). The adapter reports `execution` and may say `succeeded` only after measured arrival |
+| `setpoint` | A stream of joint targets, one per executor tick (for example every 20 ms), each valid for `expires_in` (0.1 s by default, at most 1.0 s) | The drive takes position targets you can stream (servo or position mode). The core times the motion; the adapter follows the latest target and stops the arm when targets stop coming |
+| `trajectory` | One timed path per motion | The controller has its own trajectory follower (a controller box or vendor SDK that executes a list of points). The adapter reports `execution` and may say `succeeded` only after measured arrival. Not yet handled: when the executor itself gives up (`no_feedback`, `not_arrived`, or a replacing trajectory it refuses), no `stop` is sent, so the controller runs the old trajectory to its end; see the contract's "Core side" |
+
+In trajectory mode, when the executor reports `failed` on its own (`no_feedback`, `not_arrived`, or a running
+trajectory replaced by one the executor refuses), dora-moveit does not yet send `stop` to the adapter: the
+controller finishes the trajectory it holds (bounded by that trajectory and its `goal_time_tolerance`). Sending a
+`stop` there is planned before the first trajectory-mode package; until then call `stop()` after a failed `go()`
+if the arm must be still at once.
 
 The mode is fixed by the package. Set the executor to match: `ARM_CONTROLLER_MODE=setpoint|trajectory` and, for
 trajectory mode, `ARM_CONTROLLER_TIMING=exact` (follow the point times) or `controller` (the times are a hint; the
@@ -126,11 +132,14 @@ manifest's `requires`.
 
 ### 3. Wire it: executor → gate → adapter
 
+The tick rates below are example rates (`dora/timer/millis/<n>`); choose your own within the rules after the
+block.
+
 ```yaml
   - id: my_arm                            # the adapter (role arm[my_arm])
     path: my_arm_adapter.py
     inputs:
-      tick: dora/timer/millis/10
+      tick: dora/timer/millis/10                # example: the adapter's control cycle
       joint_setpoint: arm_gate/joint_setpoint   # trajectory mode: joint_trajectory: arm_gate/joint_trajectory
       stop: arm_gate/stop
       estop: arm_gate/estop
@@ -145,7 +154,7 @@ manifest's `requires`.
       estop_request: app/estop_request
       release_request: app/release_request
       arm_status: my_arm/arm_status
-      tick: dora/timer/millis/50
+      tick: dora/timer/millis/50                # example: gate_status heartbeat and stop / estop re-sends
     outputs: [joint_setpoint, stop, estop, release, halt, gate_status]
     env: {ROBOT_DESCRIPTION: arms/my_arm.arm.yaml, ARM_GATE_MODE: local}
   - id: trajectory_executor
@@ -155,10 +164,22 @@ manifest's `requires`.
       arm_joint_state: my_arm/arm_joint_state
       arm_status: my_arm/arm_status
       halt: arm_gate/halt
-      tick: dora/timer/millis/20
+      tick: dora/timer/millis/20                # example: one setpoint per tick in setpoint mode
     outputs: [setpoint_out, execution_status]           # trajectory mode: trajectory_out
     env: {ROBOT_DESCRIPTION: arms/my_arm.arm.yaml, ARM_CONTROLLER_MODE: setpoint}
 ```
+
+Tick rates:
+
+- **Executor.** In setpoint mode it sends one setpoint per tick, and each expires after `expires_in`
+  (`SETPOINT_EXPIRY_S`, 0.1 s by default). The tick must be well under that expiry, or one late tick brakes the
+  arm mid-path: 20 ms gives five ticks of margin and is what the contract's defaults assume. The in-tree MuJoCo
+  flows under `examples/` tick the executor at 50 ms (two ticks of margin; enough in simulation on one machine),
+  `lm3_mujoco.yml` at 20 ms. For a real arm use 20 ms, or raise `SETPOINT_EXPIRY_S` (at most 1.0 s) together with
+  a slower tick.
+- **Gate.** Its tick paces the `gate_status` heartbeat (at least every 0.2 s) and the re-sending of an
+  unacknowledged `stop` or `estop` (every 0.2 s); 50 ms, as in the in-tree flows, is enough.
+- **Adapter.** Its control cycle must give `arm_joint_state` at 20 Hz or more.
 
 The adapter's `arm_joint_state` also feeds the planning scene (`robot_state`), the IK solver (`joint_state`) and
 `MoveGroup` (`arm_joint_state`); `MoveGroup` takes `gate_status` and sends the gate's three requests. Nothing
@@ -183,9 +204,14 @@ actually did. The adapter runs on the package's **own fake hardware**, never the
 adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_LOG`.
 
 ```bash
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter <dora node path | "python -m module"> \
-    --mode setpoint|trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
+# the adapter as a dora node path
+.venv/bin/python tools/conformance/arm_l1/run.py --adapter my_arm_adapter.py \
+    --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
     [--env K=V ...] [--only <check id prefix>]
+
+# the adapter as a Python module
+.venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
+    --mode trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1
 ```
 
 `--env` goes to the adapter only (use it to select the fake hardware). The run prints one line per check and
@@ -211,6 +237,7 @@ accepts, at least:
   "stop" only damps or holds with motor torque (no mechanical brake, no power cut), say so, and what happens when
   torque is lost. It does not replace the machine's hardware emergency stop.
 - **Changed tolerances** and every L1 check that fails or is skipped for the arm, with the reason.
-- **What L1 does not check** (contract checklist items 12, 15, 17, 18: restart while latched, refusal of bad names
-  and non-finite values, link loss, motor behaviour on link loss): how the package covered each one, or that it
-  did not.
+- **What L1 does not check, or checks only in part** (contract checklist items 12, 15, 17, 18): restart while
+  latched (item 12; L1 checks the latch, not a restart); refusal of bad names, non-finite values and a bad
+  `expires_in` (item 15: L1 checks it only in part, with an out-of-limit value, `A7.limits_refused`); link loss
+  (17); motor behaviour on link loss (18). Say how the package covered each one, or that it did not.

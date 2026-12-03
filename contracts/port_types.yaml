@@ -144,7 +144,7 @@ types:
     unit: rad
     producers: [safety.arm_gate]
     consumers: [hardware node, simulator, controller.reference_setpoint]
-    note: "{seq, expires_in, chains: {<chain>: {names, position}}}; setpoint mode"
+    note: "{seq, expires_in (0, 1.0] s, chains: {<chain>: {names, position}}}; setpoint mode"
   - name: joint_trajectory/v1
     encoding: uint8[] json
     unit: rad, s
@@ -170,7 +170,7 @@ types:
     encoding: uint8[] json
     producers: [safety.arm_gate]
     consumers: [trajectory_execution.trajectory_executor]
-    note: the gate tells the executor to abandon the running execution (stop or estop)
+    note: "{reason}: the gate tells the executor to abandon the running execution (stop, estop, or motion it held back)"
   - name: gate_status/v1
     encoding: uint8[] json
     producers: [safety.arm_gate]
