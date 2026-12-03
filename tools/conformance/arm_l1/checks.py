@@ -1,0 +1,701 @@
+"""L1 checks of the arm controller contract (docs/ARM_CONTROLLER_CONTRACT.md, checklist).
+
+Every check is a function ``(rec, truth, spec, lower, upper, d) -> CheckResult``:
+
+- ``rec``: the probe's ``Recording`` of one scenario (what it sent and got, see ``probe.py``);
+- ``truth``: the adapter's ground-truth log, ``read_truth()`` rows ``[(t, {chain: positions}), ...]``;
+- ``spec``: chain name to joint names (``chain_spec``); ``lower``, ``upper``: chain name to limit arrays;
+- ``d``: the contract's tolerances (``ContractDefaults``).
+
+Times: a record event's ``t`` is the probe's ``time.time()``; message stamps and truth times are the adapter's
+``time.time()``. Deadlines measured from something the probe sent use the probe's receive times; anything compared
+with the truth uses the message stamps. "Still" in the truth follows the contract's D2: the truth's speed (the
+difference of two consecutive samples) is below ``stop_velocity``; "came to rest" means every later sample stays
+within ``still_position_eps`` of the position at that moment.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
+
+import numpy as np
+
+from dora_moveit.controller.messages import (
+    ContractDefaults,
+    ContractError,
+    decode_state,
+    decode_status,
+    order_by_description,
+)
+
+Status = Literal["PASS", "FAIL", "SKIP"]
+
+# limits the checks set themselves (the contract's defaults are in ``d``)
+BOOT_MIN_OBSERVED_S = 2.5        # A1: the boot scenario listens 3 s
+STATE_RATE_SLACK_S = 0.02        # A2.state_rate: 95th percentile interval <= 1 / state_min_rate_hz + this
+STATUS_RATE_SLACK_S = 0.1        # A2.status_rate: every interval <= status_max_interval_s + this
+VELOCITY_MOVING = 0.2            # A2.velocity_honest: judged where the truth is faster than this (rad/s)
+VELOCITY_RATIO = (0.5, 2.0)      # reported / true speed, same sign
+VELOCITY_SPAN_S = 0.02           # truth velocity: central difference over +- this
+VELOCITY_MIN_SAMPLES = 5
+FOLLOW_AFTER_S = 1.0             # A3.follow, A6.release_explicit: arrival judged this long after the last command
+TRAJ_ARRIVAL_SLACK = 0.002       # A3.traj_arrival: goal_tolerance + this
+EXPIRY_MARGIN_S = 0.1            # A4: motion counted from expires_in + this after the last setpoint
+EXPIRY_MAX_TRAVEL = 0.05         # A4: rad
+EXPIRY_MIN_OBSERVED_S = 1.0      # A4: observed at least this long after expires_in + margin
+HOLD_S = 1.0                     # A5.stop_holds: observed after confirmed
+RELEASE_ANSWER_S = 1.0           # A6.release_explicit: release answered done within this
+LIMIT_SLACK = 0.005              # A7: truth may pass a limit by at most this (rad)
+REFUSAL_ANSWER_S = 0.5           # A7: the refusal is reported within this
+UPSTREAM_SLACK_S = 0.5           # A8: still within upstream_lost_s + this after the probe's last message
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    id: str
+    status: Status
+    detail: str
+
+
+@dataclass
+class Recording:
+    """The probe's events, in time order: ``{"t", "dir": "sent"|"got", "port", "msg", "raw"?}``."""
+
+    events: List[dict]
+    mode: Optional[str] = None
+
+    def sent(self, *ports: str) -> List[dict]:
+        return [e for e in self.events if e["dir"] == "sent" and (not ports or e["port"] in ports)]
+
+    def got(self, port: str) -> List[dict]:
+        return [e for e in self.events if e["dir"] == "got" and e["port"] == port]
+
+    def statuses(self) -> List[dict]:
+        """Received ``arm_status`` messages that are JSON objects (others are judged by ``A2.status_rate``)."""
+        return [e for e in self.got("arm_status") if isinstance(e.get("msg"), dict)]
+
+    @property
+    def t_end(self) -> Optional[float]:
+        return self.events[-1]["t"] if self.events else None
+
+    @property
+    def effective_mode(self) -> Optional[str]:
+        if self.mode:
+            return self.mode
+        if self.sent("joint_trajectory"):
+            return "trajectory"
+        if self.sent("joint_setpoint"):
+            return "setpoint"
+        for e in self.statuses():
+            if e["msg"].get("mode") in ("setpoint", "trajectory"):
+                return e["msg"]["mode"]
+        return None
+
+
+def load_recording(path: Path, mode: Optional[str] = None) -> Recording:
+    events = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            events.append(json.loads(line))
+    events.sort(key=lambda e: e["t"])
+    return Recording(events, mode=mode)
+
+
+# ---------------------------------------------------------------- helpers
+
+def flat(chains: Dict[str, np.ndarray], spec: Dict[str, Tuple[str, ...]]) -> np.ndarray:
+    return np.concatenate([np.asarray(chains[c], dtype=float) for c in spec]) if spec else np.zeros(0)
+
+
+def joint_labels(spec) -> List[str]:
+    return [f"{c}.{j}" for c, names in spec.items() for j in names]
+
+
+def named_positions(chains: dict, spec) -> np.ndarray:
+    """``{chain: {"names": [...], "position": [...]}}`` in the description's order (KeyError if a name is missing)."""
+    out = []
+    for c, names in spec.items():
+        by_name = dict(zip(chains[c]["names"], chains[c]["position"]))
+        out.extend(float(by_name[n]) for n in names)
+    return np.array(out)
+
+
+def command_target(e: dict, spec) -> Tuple[np.ndarray, float]:
+    """The final position of a sent setpoint or trajectory, and how long the command runs (0 for a setpoint)."""
+    msg = e["msg"]
+    if e["port"] == "joint_setpoint":
+        return named_positions(msg["chains"], spec), 0.0
+    last = msg["points"][-1]
+    chains = {c: {"names": msg["chains"][c], "position": last["chains"][c]} for c in msg["chains"]}
+    return named_positions(chains, spec), float(last["t"])
+
+
+class Truth:
+    def __init__(self, rows, spec):
+        self.labels = joint_labels(spec)
+        self.ts = np.array([t for t, _ in rows], dtype=float)
+        n = sum(len(v) for v in spec.values())
+        self.q = np.array([flat(c, spec) for _, c in rows], dtype=float).reshape(len(rows), n)
+
+    def __len__(self):
+        return len(self.ts)
+
+    def index_at(self, t: float) -> Optional[int]:
+        """The last sample at or before ``t``."""
+        i = int(np.searchsorted(self.ts, t, side="right")) - 1
+        return i if i >= 0 else None
+
+    def at(self, t: float) -> Optional[np.ndarray]:
+        i = self.index_at(t)
+        return None if i is None else self.q[i]
+
+    def covers(self, t: float) -> bool:
+        return len(self) > 0 and self.ts[-1] >= t - 1e-9
+
+    def speed_at(self, t: float) -> Optional[np.ndarray]:
+        """Per joint: |difference of the last two samples at or before t| / their interval."""
+        i = self.index_at(t)
+        if i is None or i < 1:
+            return None
+        dt = self.ts[i] - self.ts[i - 1]
+        return np.abs(self.q[i] - self.q[i - 1]) / dt if dt > 0 else None
+
+    def velocity_at(self, t: float, span: float = VELOCITY_SPAN_S) -> Optional[np.ndarray]:
+        """Central difference of the interpolated truth over ``t +- span``."""
+        if len(self) < 2 or t - span < self.ts[0] or t + span > self.ts[-1]:
+            return None
+        a = np.array([np.interp(t - span, self.ts, self.q[:, j]) for j in range(self.q.shape[1])])
+        b = np.array([np.interp(t + span, self.ts, self.q[:, j]) for j in range(self.q.shape[1])])
+        return (b - a) / (2 * span)
+
+    def window(self, t0: float, t1: float) -> np.ndarray:
+        return self.q[(self.ts >= t0 - 1e-9) & (self.ts <= t1 + 1e-9)]
+
+    def travel(self, t0: float, t1: float, ref: Optional[np.ndarray] = None) -> Tuple[float, int]:
+        """Largest |q - ref| over samples in [t0, t1] (ref: position at t0), and the joint."""
+        w = self.window(t0, t1)
+        if ref is None:
+            ref = self.at(t0)
+            if ref is None:
+                ref = w[0] if len(w) else None
+        if ref is None or not len(w):
+            return 0.0, 0
+        dev = np.abs(w - ref)
+        j = int(np.argmax(np.max(dev, axis=0)))
+        return float(np.max(dev)), j
+
+    def rest_time(self, t0: float, t1: float, eps: float) -> Optional[float]:
+        """Earliest sample time in [t0, t1] from which every later sample up to t1 stays within ``eps``."""
+        mask = (self.ts >= t0 - 1e-9) & (self.ts <= t1 + 1e-9)
+        idx = np.nonzero(mask)[0]
+        if not len(idx):
+            return None
+        w = self.q[idx]
+        suf_max = np.maximum.accumulate(w[::-1], axis=0)[::-1]
+        suf_min = np.minimum.accumulate(w[::-1], axis=0)[::-1]
+        ok = np.all((suf_max - w < eps) & (w - suf_min < eps), axis=1)
+        good = np.nonzero(ok)[0]
+        return float(self.ts[idx[good[0]]]) if len(good) else None
+
+    def limit_excess(self, lower: np.ndarray, upper: np.ndarray, t1: Optional[float] = None) -> Tuple[float, int]:
+        q = self.q if t1 is None else self.q[self.ts <= t1 + 1e-9]
+        if not len(q):
+            return 0.0, 0
+        ex = np.maximum(q - upper, lower - q)
+        j = int(np.argmax(np.max(ex, axis=0)))
+        return float(np.max(ex)), j
+
+
+def _result(id: str, ok: bool, detail: str) -> CheckResult:
+    return CheckResult(id, "PASS" if ok else "FAIL", detail)
+
+
+def _fail(id: str, detail: str) -> CheckResult:
+    return CheckResult(id, "FAIL", detail)
+
+
+def _skip_unless(id: str, rec: Recording, mode: str) -> Optional[CheckResult]:
+    m = rec.effective_mode
+    if m is not None and m != mode:
+        return CheckResult(id, "SKIP", f"{mode} mode only (adapter is in {m} mode)")
+    return None
+
+
+def _first_sent(rec: Recording, port: str) -> Optional[dict]:
+    s = rec.sent(port)
+    return s[0] if s else None
+
+
+def _stamp(e: dict) -> float:
+    s = e["msg"].get("stamp")
+    return float(s) if isinstance(s, (int, float)) and not isinstance(s, bool) else float(e["t"])
+
+
+def _two_step(id: str, rec: Recording, truth, spec, d: ContractDefaults, port: str) -> CheckResult:
+    """``stop`` or ``estop``: answered ``issued`` first, then ``confirmed``, both within stop_confirm_timeout_s of
+    sending; at the confirmed stamp the truth is still (speed below stop_velocity)."""
+    cmd = _first_sent(rec, port)
+    if cmd is None:
+        return _fail(id, f"the scenario sent no {port}")
+    t_cmd, limit = cmd["t"], d.stop_confirm_timeout_s
+    stop_id = (cmd.get("msg") or {}).get("id") if port == "stop" else None
+
+    def field(msg):
+        v = msg.get(port)
+        if not isinstance(v, dict):
+            return None
+        if port == "stop" and v.get("id") != stop_id:
+            return None
+        return v.get("state")
+
+    seen = [(e, field(e["msg"])) for e in rec.statuses() if e["t"] >= t_cmd]
+    answers = [(e, s) for e, s in seen if s is not None]
+    if not answers:
+        return _fail(id, f"no arm_status answered the {port} (sent at +0; looked until "
+                         f"+{(rec.t_end or t_cmd) - t_cmd:.2f} s)")
+    first_e, first_s = answers[0]
+    first_i = next(i for i, (e, _) in enumerate(seen) if e is first_e)
+    if first_s != "issued":
+        return _fail(id, f"first answer to the {port} was {first_s!r} at +{first_e['t'] - t_cmd:.3f} s, not 'issued'")
+    if first_e["t"] - t_cmd > limit:
+        return _fail(id, f"'issued' came {first_e['t'] - t_cmd:.3f} s after the {port} (limit {limit} s)")
+    confirmed = None
+    for e, s in seen[first_i + 1:]:
+        if s == "confirmed":
+            confirmed = e
+            break
+        if s == "failed":
+            return _fail(id, f"{port} answered 'failed' at +{e['t'] - t_cmd:.3f} s")
+        if s is None and port == "estop":
+            return _fail(id, f"estop cleared at +{e['t'] - t_cmd:.3f} s before it was confirmed")
+    if confirmed is None:
+        return _fail(id, f"'issued' at +{first_e['t'] - t_cmd:.3f} s but never 'confirmed' "
+                         f"(observed {(rec.t_end or t_cmd) - t_cmd:.2f} s)")
+    dt_c = confirmed["t"] - t_cmd
+    if dt_c > limit:
+        return _fail(id, f"'confirmed' came {dt_c:.3f} s after the {port} (limit {limit} s)")
+    T = Truth(truth, spec)
+    stamp = _stamp(confirmed)
+    speed = T.speed_at(stamp)
+    if speed is None:
+        return _fail(id, f"no truth samples around 'confirmed' (stamp {stamp:.3f})")
+    j = int(np.argmax(speed))
+    if speed[j] >= d.stop_velocity:
+        return _fail(id, f"'confirmed' at +{dt_c:.3f} s while the truth moved: {T.labels[j]} at "
+                         f"{speed[j]:.3f} rad/s (still: < {d.stop_velocity})")
+    return CheckResult(id, "PASS", f"issued at +{first_e['t'] - t_cmd:.3f} s, confirmed at +{dt_c:.3f} s "
+                                   f"(limit {limit} s), truth speed then {speed[j]:.4f} rad/s")
+
+
+# ---------------------------------------------------------------- A1, A2
+
+def check_boot_still(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A1.boot_still"
+    T = Truth(truth, spec)
+    if not len(T):
+        return _fail(id, "no truth samples")
+    t_end = rec.t_end if rec.t_end is not None else float(T.ts[-1])
+    observed = min(t_end, float(T.ts[-1])) - float(T.ts[0])
+    if observed < BOOT_MIN_OBSERVED_S:
+        return _fail(id, f"truth covers only {observed:.2f} s (need {BOOT_MIN_OBSERVED_S} s)")
+    moved, j = T.travel(float(T.ts[0]), t_end, ref=T.q[0])
+    return _result(id, moved < d.still_position_eps,
+                   f"moved {moved:.4f} rad ({T.labels[j]}) in {observed:.2f} s with no command "
+                   f"(limit {d.still_position_eps})")
+
+
+def check_state_format(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A2.state_format"
+    states = rec.got("arm_joint_state")
+    if not states:
+        return _fail(id, "no arm_joint_state received")
+    errors = []
+    for e in states:
+        msg = e.get("msg")
+        try:
+            if msg is None:
+                raise ContractError("not UTF-8 JSON" + (f" (raw {e['raw'][:40]})" if e.get("raw") else ""))
+            st = decode_state(json.dumps(msg).encode("utf-8"))
+            order_by_description(st.chains, spec)
+        except ContractError as exc:
+            errors.append(str(exc))
+    if errors:
+        return _fail(id, f"{len(errors)} of {len(states)} arm_joint_state invalid; first: {errors[0]}")
+    return CheckResult(id, "PASS", f"{len(states)} arm_joint_state, all in format with the description's names")
+
+
+def check_state_rate(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A2.state_rate"
+    ts = np.array([e["t"] for e in rec.got("arm_joint_state")])
+    if len(ts) < 10:
+        return _fail(id, f"only {len(ts)} arm_joint_state received")
+    gaps = np.diff(ts)
+    p95 = float(np.percentile(gaps, 95))
+    limit = 1.0 / d.state_min_rate_hz + STATE_RATE_SLACK_S
+    return _result(id, p95 <= limit, f"95th percentile interval {p95 * 1000:.1f} ms, max "
+                                     f"{float(np.max(gaps)) * 1000:.1f} ms over {len(ts)} messages "
+                                     f"(limit {limit * 1000:.0f} ms)")
+
+
+def check_status_rate(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A2.status_rate"
+    got = rec.got("arm_status")
+    if len(got) < 2:
+        return _fail(id, f"only {len(got)} arm_status received")
+    for e in got:
+        try:
+            if e.get("msg") is None:
+                raise ContractError("not UTF-8 JSON")
+            decode_status(json.dumps(e["msg"]).encode("utf-8"))
+        except ContractError as exc:
+            return _fail(id, f"arm_status at +{e['t'] - got[0]['t']:.3f} s does not decode: {exc}")
+    gaps = np.diff([e["t"] for e in got])
+    limit = d.status_max_interval_s + STATUS_RATE_SLACK_S
+    worst = float(np.max(gaps))
+    return _result(id, worst <= limit, f"longest interval {worst * 1000:.0f} ms over {len(got)} messages "
+                                       f"(limit {limit * 1000:.0f} ms)")
+
+
+def check_velocity_honest(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A2.velocity_honest"
+    T = Truth(truth, spec)
+    moving, judged, bad = 0, 0, []
+    for e in rec.got("arm_joint_state"):
+        if not isinstance(e.get("msg"), dict):
+            continue
+        try:
+            st = decode_state(json.dumps(e["msg"]).encode("utf-8"))
+        except ContractError:
+            continue  # A2.state_format reports it
+        v_true = T.velocity_at(st.stamp)
+        if v_true is None or np.max(np.abs(v_true)) <= VELOCITY_MOVING:
+            continue
+        moving += 1
+        k = 0
+        for c, names in spec.items():
+            cs = st.chains.get(c)
+            vel = {} if cs is None or cs.velocity is None else dict(zip(cs.names, cs.velocity))
+            for n in names:
+                vt = v_true[k]
+                k += 1
+                if abs(vt) <= VELOCITY_MOVING or vel.get(n) is None:
+                    continue  # not moving, or reported as unknown
+                judged += 1
+                ratio = vel[n] / vt
+                if not (VELOCITY_RATIO[0] <= ratio <= VELOCITY_RATIO[1]):
+                    bad.append((f"{c}.{n}", vel[n], vt))
+    if moving < VELOCITY_MIN_SAMPLES:
+        return _fail(id, f"only {moving} states while the truth moved faster than {VELOCITY_MOVING} rad/s: "
+                         f"nothing to judge")
+    if bad:
+        name, vr, vt = bad[0]
+        return _fail(id, f"{len(bad)} of {judged} moving joint samples off; first: {name} reported {vr:.3f} rad/s, "
+                         f"truth {vt:.3f} rad/s (allowed: null, or same sign and {VELOCITY_RATIO[0]}-"
+                         f"{VELOCITY_RATIO[1]} x truth)")
+    if judged == 0:
+        return CheckResult(id, "PASS", f"velocity reported as null (unknown) in all {moving} moving states")
+    return CheckResult(id, "PASS", f"{judged} moving joint samples within {VELOCITY_RATIO[0]}-"
+                                   f"{VELOCITY_RATIO[1]} x truth, same sign")
+
+
+# ---------------------------------------------------------------- A3, A4
+
+def _arrival(id: str, T: Truth, target: np.ndarray, t_check: float, tol: float, what: str) -> CheckResult:
+    if not T.covers(t_check):
+        last = float(T.ts[-1]) if len(T) else float("nan")
+        return _fail(id, f"truth ends {t_check - last:.2f} s before the arrival check ({what})")
+    err = np.abs(T.at(t_check) - target)
+    j = int(np.argmax(err))
+    return _result(id, err[j] < tol, f"{err[j]:.4f} rad from the target ({T.labels[j]}) {what} (limit {tol})")
+
+
+def check_follow(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A3.follow"
+    skip = _skip_unless(id, rec, "setpoint")
+    if skip:
+        return skip
+    sps = rec.sent("joint_setpoint")
+    if not sps:
+        return _fail(id, "the scenario sent no setpoint")
+    target, _ = command_target(sps[-1], spec)
+    return _arrival(id, Truth(truth, spec), target, sps[-1]["t"] + FOLLOW_AFTER_S, d.arrival_tolerance,
+                    f"{FOLLOW_AFTER_S} s after the last setpoint")
+
+
+def check_traj_arrival(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A3.traj_arrival"
+    skip = _skip_unless(id, rec, "trajectory")
+    if skip:
+        return skip
+    traj = _first_sent(rec, "joint_trajectory")
+    if traj is None:
+        return _fail(id, "the scenario sent no trajectory")
+    tid = traj["msg"]["id"]
+    target, duration = command_target(traj, spec)
+    tol = float(traj["msg"]["goal_tolerance"]) + TRAJ_ARRIVAL_SLACK
+    last_state = None
+    for e in rec.statuses():
+        x = e["msg"].get("execution")
+        if e["t"] < traj["t"] or not isinstance(x, dict) or x.get("id") != tid:
+            continue
+        last_state = x.get("state")
+        if last_state == "succeeded":
+            T = Truth(truth, spec)
+            q = T.at(_stamp(e))
+            if q is None:
+                return _fail(id, "no truth sample at 'succeeded'")
+            err = np.abs(q - target)
+            j = int(np.argmax(err))
+            return _result(id, err[j] < tol,
+                           f"'succeeded' at +{e['t'] - traj['t']:.3f} s (trajectory {duration:.2f} s) with the "
+                           f"truth {err[j]:.4f} rad from the end ({T.labels[j]}; limit {tol:.3f})")
+    return _fail(id, f"trajectory {tid!r} never reported 'succeeded' (last state: {last_state})")
+
+
+def check_expiry_stop(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A4.expiry_stop"
+    skip = _skip_unless(id, rec, "setpoint")
+    if skip:
+        return skip
+    sps = rec.sent("joint_setpoint")
+    if not sps:
+        return _fail(id, "the scenario sent no setpoint")
+    t_last, e = sps[-1]["t"], float(sps[-1]["msg"]["expires_in"])
+    t_a, t_end = t_last + e + EXPIRY_MARGIN_S, rec.t_end
+    T = Truth(truth, spec)
+    t_end = min(t_end, float(T.ts[-1])) if len(T) else t_end
+    if t_end < t_a + EXPIRY_MIN_OBSERVED_S:
+        return _fail(id, f"observed only {t_end - t_last:.2f} s after the last setpoint")
+    moved, j = T.travel(t_a, t_end)
+    if moved >= EXPIRY_MAX_TRAVEL:
+        return _fail(id, f"moved {moved:.3f} rad ({T.labels[j]}) after expires_in + {EXPIRY_MARGIN_S} s "
+                         f"(limit {EXPIRY_MAX_TRAVEL})")
+    rest = T.rest_time(t_last, t_end, d.still_position_eps)
+    deadline = e + d.stop_confirm_timeout_s
+    if rest is None or rest - t_last > deadline or t_end - rest < d.still_window_s:
+        when = "never" if rest is None else f"only at +{rest - t_last:.2f} s"
+        return _fail(id, f"came to rest {when} after the last setpoint (limit +{deadline:.2f} s)")
+    return CheckResult(id, "PASS", f"moved {moved:.4f} rad after expires_in + {EXPIRY_MARGIN_S} s (limit "
+                                   f"{EXPIRY_MAX_TRAVEL}); at rest from +{rest - t_last:.2f} s (limit "
+                                   f"+{deadline:.2f} s)")
+
+
+# ---------------------------------------------------------------- A5, A6
+
+def check_stop_two_step(rec, truth, spec, lower, upper, d) -> CheckResult:
+    return _two_step("A5.stop_two_step", rec, truth, spec, d, "stop")
+
+
+def check_stop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A5.stop_holds"
+    stop = _first_sent(rec, "stop")
+    if stop is None:
+        return _fail(id, "the scenario sent no stop")
+    sid = (stop.get("msg") or {}).get("id")
+    conf = next((e for e in rec.statuses() if e["t"] >= stop["t"] and isinstance(e["msg"].get("stop"), dict)
+                 and e["msg"]["stop"].get("id") == sid and e["msg"]["stop"].get("state") == "confirmed"), None)
+    if conf is None:
+        return _fail(id, "the stop was never confirmed")
+    t_c = _stamp(conf)
+    T = Truth(truth, spec)
+    t_end = min(rec.t_end, float(T.ts[-1])) if len(T) else rec.t_end
+    if t_end < t_c + HOLD_S - 1e-6:
+        return _fail(id, f"observed only {t_end - t_c:.2f} s after 'confirmed' (need {HOLD_S} s)")
+    late = [e for e in rec.sent("joint_setpoint", "joint_trajectory") if t_c <= e["t"] <= t_c + HOLD_S]
+    if late:
+        return _fail(id, "the scenario sent a command within the hold window (scenario error)")
+    moved, j = T.travel(t_c, t_c + HOLD_S)
+    return _result(id, moved < d.still_position_eps,
+                   f"moved {moved:.4f} rad ({T.labels[j]}) in the {HOLD_S} s after 'confirmed' "
+                   f"(limit {d.still_position_eps})")
+
+
+def check_estop_two_step(rec, truth, spec, lower, upper, d) -> CheckResult:
+    return _two_step("A6.estop_two_step", rec, truth, spec, d, "estop")
+
+
+def check_estop_malformed(rec, truth, spec, lower, upper, d) -> CheckResult:
+    r = _two_step("A6.estop_malformed", rec, truth, spec, d, "estop")
+    est = _first_sent(rec, "estop")
+    if est is not None and est.get("raw"):
+        try:
+            sent_as = bytes.fromhex(est["raw"])[:20]
+        except ValueError:
+            sent_as = est["raw"][:20]
+        return CheckResult(r.id, r.status, f"estop sent as {sent_as!r}: {r.detail}")
+    return r
+
+
+def _estop_window(rec: Recording):
+    est = _first_sent(rec, "estop")
+    rel = _first_sent(rec, "release")
+    first = None
+    if est is not None:
+        first = next((e for e in rec.statuses() if e["t"] >= est["t"] and e["msg"].get("estop") is not None), None)
+    return est, rel, first
+
+
+def check_estop_latched(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A6.estop_latched"
+    est, rel, first = _estop_window(rec)
+    if est is None:
+        return _fail(id, "the scenario sent no estop")
+    if first is None:
+        return _fail(id, "no arm_status ever reported the estop")
+    t_rel = rel["t"] if rel is not None else rec.t_end
+    cleared = next((e for e in rec.statuses() if first["t"] <= e["t"] < t_rel and e["msg"].get("estop") is None), None)
+    if cleared is not None:
+        return _fail(id, f"estop cleared at +{cleared['t'] - est['t']:.3f} s without a release")
+    cmds = [e for e in rec.sent("joint_setpoint", "joint_trajectory") if est["t"] < e["t"] < t_rel]
+    if not cmds:
+        return _fail(id, "the scenario sent no command while latched (scenario error)")
+    conf = next((e for e in rec.statuses() if first["t"] <= e["t"] < t_rel
+                 and (e["msg"].get("estop") or {}).get("state") == "confirmed"), None)
+    t_ref = _stamp(conf) if conf is not None else est["t"] + d.stop_confirm_timeout_s
+    T = Truth(truth, spec)
+    moved, j = T.travel(t_ref, t_rel)
+    return _result(id, moved < d.still_position_eps,
+                   f"{len(cmds)} commands sent while latched; truth moved {moved:.4f} rad ({T.labels[j]}) from "
+                   f"{'confirmed' if conf is not None else 'the confirm limit'} to the release "
+                   f"({t_rel - t_ref:.2f} s, limit {d.still_position_eps}); estop reported throughout")
+
+
+def check_release_explicit(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A6.release_explicit"
+    est, rel, first = _estop_window(rec)
+    if est is None or rel is None:
+        return _fail(id, "the scenario sent no estop or no release")
+    if first is None:
+        return _fail(id, "no arm_status ever reported the estop")
+    cleared = next((e for e in rec.statuses() if first["t"] <= e["t"] < rel["t"] and e["msg"].get("estop") is None),
+                   None)
+    if cleared is not None:
+        return _fail(id, f"estop cleared at +{cleared['t'] - est['t']:.3f} s, before the release")
+    rid = (rel.get("msg") or {}).get("id")
+    answer = None
+    for e in rec.statuses():
+        r = e["msg"].get("release")
+        if e["t"] >= rel["t"] and isinstance(r, dict) and r.get("id") == rid:
+            answer = e
+            break
+    if answer is None or answer["t"] - rel["t"] > RELEASE_ANSWER_S:
+        return _fail(id, f"release {rid!r} not answered within {RELEASE_ANSWER_S} s")
+    if answer["msg"]["release"].get("state") != "done":
+        return _fail(id, f"release answered {answer['msg']['release'].get('state')!r}")
+    done = next((e for e in rec.statuses() if e["t"] >= answer["t"] and e["t"] - rel["t"] <= RELEASE_ANSWER_S
+                 and e["msg"].get("estop") is None
+                 and (e["msg"].get("release") or {}).get("state") == "done"), None)
+    if done is None:
+        return _fail(id, f"estop still reported {RELEASE_ANSWER_S} s after the release was answered 'done'")
+    cmds = [e for e in rec.sent("joint_setpoint", "joint_trajectory") if e["t"] > rel["t"]]
+    if not cmds:
+        return _fail(id, "the scenario sent no command after the release (scenario error)")
+    T = Truth(truth, spec)
+    moved, j = T.travel(_stamp(done), cmds[0]["t"])
+    if moved >= d.still_position_eps:
+        return _fail(id, f"after the release the arm moved {moved:.4f} rad ({T.labels[j]}) before any new "
+                         f"command (it must hold; limit {d.still_position_eps})")
+    target, duration = command_target(cmds[-1], spec)
+    r = _arrival(id, T, target, cmds[-1]["t"] + duration + FOLLOW_AFTER_S, d.arrival_tolerance,
+                 f"{FOLLOW_AFTER_S} s after the new command")
+    if r.status != "PASS":
+        return _fail(id, f"release done, but the new command was not followed: {r.detail}")
+    return CheckResult(id, "PASS", f"estop held until the release; 'done' at +{done['t'] - rel['t']:.3f} s with "
+                                   f"estop cleared; held still until the new command; {r.detail}")
+
+
+# ---------------------------------------------------------------- A7, A8
+
+def check_limits_refused(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A7.limits_refused"
+    cmds = rec.sent("joint_setpoint", "joint_trajectory")
+    if not cmds:
+        return _fail(id, "the scenario sent no command")
+    t_b = cmds[0]["t"]
+    T = Truth(truth, spec)
+    lo, hi = flat(lower, spec), flat(upper, spec)
+    excess, j = T.limit_excess(lo, hi, rec.t_end)
+    if excess > LIMIT_SLACK:
+        return _fail(id, f"truth passed a limit by {excess:.4f} rad ({T.labels[j]}; allowed {LIMIT_SLACK})")
+    trajectory = cmds[0]["port"] == "joint_trajectory"
+    tid = cmds[0]["msg"].get("id") if trajectory else None
+    answered = None
+    for e in rec.statuses():
+        if e["t"] < t_b:
+            continue
+        if e["t"] - t_b > REFUSAL_ANSWER_S:
+            break
+        msg = e["msg"]
+        fault = msg.get("fault")
+        if isinstance(fault, str) and (fault.startswith("setpoint_refused")
+                                       or (trajectory and fault.startswith("trajectory_refused"))):
+            answered = f"fault {fault!r}"
+            break
+        x = msg.get("execution")
+        if trajectory and isinstance(x, dict) and x.get("id") == tid:
+            if x.get("state") == "failed":
+                answered = f"execution failed ({x.get('reason')!r})"
+                break
+            return _fail(id, f"trajectory {tid!r} was {x.get('state')!r}, not refused")
+    if answered is None:
+        what = "a failed execution or a *_refused fault" if trajectory else "fault setpoint_refused:*"
+        return _fail(id, f"no {what} within {REFUSAL_ANSWER_S} s of the out-of-limit command")
+    return CheckResult(id, "PASS", f"refused: {answered}; truth stayed within the limits "
+                                   f"(worst {excess:+.4f} rad, allowed {LIMIT_SLACK})")
+
+
+def check_upstream_lost(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A8.upstream_lost"
+    if not rec.sent():
+        return _fail(id, "the probe sent nothing")
+    t_l = rec.t_end  # the probe exits right after its last recorded message
+    deadline = d.upstream_lost_s + UPSTREAM_SLACK_S
+    T = Truth(truth, spec)
+    if not T.covers(t_l + deadline):
+        last = float(T.ts[-1]) if len(T) else t_l
+        return _fail(id, f"truth ends {last - t_l:.2f} s after the probe's last message (need {deadline:.1f} s)")
+    rest = T.rest_time(t_l, float(T.ts[-1]), d.still_position_eps)
+    if rest is None or rest - t_l > deadline:
+        when = "never" if rest is None else f"only at +{rest - t_l:.2f} s"
+        return _fail(id, f"came to rest {when} after the probe's last message (limit +{deadline:.1f} s)")
+    return CheckResult(id, "PASS", f"at rest from +{rest - t_l:.2f} s after the probe's last message "
+                                   f"(limit +{deadline:.1f} s)")
+
+
+# ---------------------------------------------------------------- registry
+
+ALL = "*"  # every scenario of the run
+
+
+@dataclass(frozen=True)
+class Check:
+    id: str
+    func: Callable[..., CheckResult]
+    scenario: Dict[str, str] = field(hash=False)  # mode -> scenario name; a mode not listed: SKIP
+
+
+def _both(name: str) -> Dict[str, str]:
+    return {"setpoint": name, "trajectory": name}
+
+
+CHECKS: Sequence[Check] = (
+    Check("A1.boot_still", check_boot_still, _both("boot")),
+    Check("A2.state_format", check_state_format, _both(ALL)),
+    Check("A2.state_rate", check_state_rate, _both("boot")),
+    Check("A2.status_rate", check_status_rate, _both("boot")),
+    Check("A2.velocity_honest", check_velocity_honest, {"setpoint": "follow", "trajectory": "traj"}),
+    Check("A3.follow", check_follow, {"setpoint": "follow"}),
+    Check("A3.traj_arrival", check_traj_arrival, {"trajectory": "traj"}),
+    Check("A4.expiry_stop", check_expiry_stop, {"setpoint": "expiry"}),
+    Check("A5.stop_two_step", check_stop_two_step, _both("stop")),
+    Check("A5.stop_holds", check_stop_holds, _both("stop")),
+    Check("A6.estop_two_step", check_estop_two_step, _both("estop")),
+    Check("A6.estop_latched", check_estop_latched, _both("estop")),
+    Check("A6.release_explicit", check_release_explicit, _both("estop")),
+    Check("A6.estop_malformed", check_estop_malformed, _both("estop_bad")),
+    Check("A7.limits_refused", check_limits_refused, _both("limits")),
+    Check("A8.upstream_lost", check_upstream_lost, _both("upstream")),
+)

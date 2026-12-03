@@ -1,0 +1,419 @@
+"""The probe's scenarios: scripts of timed sends and "wait for a status" steps.
+
+A script is a list of actions run in order. ``Send(t, port, payload)`` goes out when ``t`` seconds have passed
+since the anchor; the anchor is the script's start (the first ``arm_joint_state`` the probe receives) and moves to
+the end of every ``WaitStatus``. ``WaitStatus(pred, timeout)`` waits until a received ``arm_status`` (the latest one
+counts) satisfies ``pred``, or ``timeout`` s. ``End(t)``: the probe stops at anchor + ``t`` and exits, which closes
+the adapter's inputs; the observation ends there. In ``upstream`` that exit is the event under test.
+
+A payload is a message dict (sent as JSON; a setpoint's ``seq`` is filled in by the probe), raw bytes (sent as
+they are), or a function of the ``Ctx`` (the latest measured position) giving either.
+
+Motion targets start from the measured position: ``offset_target`` moves each joint 20 % of its range toward the
+middle of the range, clipped into the limits; a smooth (minimum-jerk) ramp takes it there no faster than
+``RAMP_SPEED_FRACTION`` of the description's joint velocity, and in at least ``RAMP_MIN_S``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+
+from dora_moveit.controller.messages import ContractDefaults
+
+START = 0.1                 # s from the first state to the first command
+SP_DT = 0.02                # setpoint stream period (50 Hz)
+OFFSET_FRACTION = 0.2       # of the joint range
+LIMIT_MARGIN = 0.01         # targets stay this far inside the limits (rad)
+RAMP_MIN_S = 1.2
+RAMP_SPEED_FRACTION = 0.8   # peak ramp speed / description velocity
+MIN_JERK_PEAK = 1.875       # peak speed of a minimum-jerk ramp / average speed
+TRAJ_POINTS = 20
+BOOT_LISTEN_S = 3.0
+FOLLOW_STREAM_S = 1.5
+EXPIRY_STREAM_S = 0.3
+LATCH_S = 1.0               # setpoints keep coming this long after the estop
+RELEASE_STEP = 0.1          # the command after the release moves each joint this far (rad), toward the middle
+RELEASE_CMD_S = 0.5
+LIMIT_EXCESS = 0.1          # the out-of-limit command passes the limit by this (rad)
+UPSTREAM_TRAJ_MARGIN_S = 1.0  # trajectory mode: the trajectory's second half lasts upstream_lost_s + this
+OBSERVE_AFTER_S = 1.2       # after the last command, before End, where a check looks 1.0 s later
+
+STOP_ID = "l1_stop"
+RELEASE_ID = "l1_release"
+ESTOP_REASON = "l1_estop"
+MALFORMED_ESTOP = b"not json"
+TRAJ_ID = "l1_traj"
+MOTION_ID = "l1_motion"
+LATCHED_ID = "l1_latched"
+AFTER_RELEASE_ID = "l1_after_release"
+LIMITS_ID = "l1_limits"
+
+Payload = Union[dict, bytes, Callable[["Ctx"], Union[dict, bytes]]]
+
+
+@dataclass
+class Send:
+    t: float
+    port: str
+    payload: Payload
+
+
+@dataclass
+class WaitStatus:
+    pred: Callable[[dict], bool]
+    timeout: float
+    label: str = ""
+
+
+@dataclass
+class End:
+    t: float
+
+
+Action = Union[Send, WaitStatus, End]
+
+
+@dataclass
+class Ctx:
+    q: np.ndarray                                   # latest measured position (flat, description order)
+    memo: Dict[str, Any] = field(default_factory=dict)
+
+    def once(self, key: str, fn: Callable[[], Any]) -> Any:
+        if key not in self.memo:
+            self.memo[key] = fn()
+        return self.memo[key]
+
+
+@dataclass
+class Arm:
+    """The description's joints, flattened in description order (chains in order, joints in order)."""
+
+    spec: Dict[str, Tuple[str, ...]]
+    lower: np.ndarray
+    upper: np.ndarray
+    velocity: np.ndarray
+
+    @classmethod
+    def from_description(cls, desc) -> "Arm":
+        spec = {c.name: tuple(j.name for j in c.joints) for c in desc.chains}
+        joints = [j for c in desc.chains for j in c.joints]
+        return cls(spec, np.array([j.lower for j in joints], dtype=float),
+                   np.array([j.upper for j in joints], dtype=float),
+                   np.array([j.velocity for j in joints], dtype=float))
+
+    def split(self, q: np.ndarray) -> Dict[str, List[float]]:
+        out, k = {}, 0
+        for c, names in self.spec.items():
+            out[c] = [float(x) for x in q[k:k + len(names)]]
+            k += len(names)
+        return out
+
+    def from_state(self, msg: dict) -> np.ndarray:
+        """Flat position from an ``arm_joint_state`` dict, matched by name (KeyError/TypeError if it does not fit)."""
+        out = []
+        for c, names in self.spec.items():
+            ch = msg["chains"][c]
+            by_name = dict(zip(ch["names"], ch["position"]))
+            out.extend(float(by_name[n]) for n in names)
+        return np.array(out)
+
+
+# ---------------------------------------------------------------- messages
+
+def setpoint_msg(arm: Arm, q: np.ndarray, expires_in: float) -> dict:
+    return {"seq": 0, "expires_in": float(expires_in),
+            "chains": {c: {"names": list(arm.spec[c]), "position": v} for c, v in arm.split(q).items()}}
+
+
+def trajectory_msg(arm: Arm, id: str, times: Sequence[float], qs: Sequence[np.ndarray], d: ContractDefaults) -> dict:
+    return {"id": id, "timing": "exact", "goal_tolerance": d.arrival_tolerance,
+            "goal_time_tolerance": d.arrival_timeout_s,
+            "chains": {c: list(names) for c, names in arm.spec.items()},
+            "points": [{"t": round(float(t), 6), "chains": arm.split(q)} for t, q in zip(times, qs)]}
+
+
+def status_pred(field_name: str, states: Tuple[str, ...], id: Optional[str] = None) -> Callable[[dict], bool]:
+    def pred(msg: dict) -> bool:
+        v = msg.get(field_name) if isinstance(msg, dict) else None
+        return isinstance(v, dict) and v.get("state") in states and (id is None or v.get("id") == id)
+    return pred
+
+
+# ---------------------------------------------------------------- motion
+
+def offset_target(arm: Arm, q0: np.ndarray) -> np.ndarray:
+    rng = arm.upper - arm.lower
+    direction = np.where(q0 <= (arm.lower + arm.upper) / 2, 1.0, -1.0)
+    return np.clip(q0 + direction * OFFSET_FRACTION * rng, arm.lower + LIMIT_MARGIN, arm.upper - LIMIT_MARGIN)
+
+
+def ramp_time(arm: Arm, q0: np.ndarray, q1: np.ndarray) -> float:
+    need = MIN_JERK_PEAK * np.abs(q1 - q0) / (RAMP_SPEED_FRACTION * arm.velocity)
+    return float(max(RAMP_MIN_S, np.max(need) if len(need) else 0.0))
+
+
+def min_jerk(q0: np.ndarray, q1: np.ndarray, T: float, t: float) -> np.ndarray:
+    s = min(max(t / T, 0.0), 1.0)
+    return q0 + (q1 - q0) * (10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5)
+
+
+def stream(arm: Arm, t0: float, t1: float, q_of: Callable[[float], np.ndarray], expires_in: float) -> List[Send]:
+    """Setpoints every SP_DT from t0 to t1 (inclusive); ``q_of`` gets the time since t0."""
+    n = int(np.floor((t1 - t0) / SP_DT + 1e-6))
+    return [Send(round(t0 + k * SP_DT, 6), "joint_setpoint", setpoint_msg(arm, q_of(k * SP_DT), expires_in))
+            for k in range(n + 1)]
+
+
+def stream_fn(t0: float, t1: float, payload: Callable[["Ctx"], dict]) -> List[Send]:
+    n = int(np.floor((t1 - t0) / SP_DT + 1e-6))
+    return [Send(round(t0 + k * SP_DT, 6), "joint_setpoint", payload) for k in range(n + 1)]
+
+
+def ramp_trajectory(arm: Arm, id: str, q0: np.ndarray, q1: np.ndarray, T: float, d: ContractDefaults) -> dict:
+    times = [T * k / TRAJ_POINTS for k in range(TRAJ_POINTS + 1)]
+    return trajectory_msg(arm, id, times, [min_jerk(q0, q1, T, t) for t in times], d)
+
+
+def _toward_middle(arm: Arm, q: np.ndarray, step: float) -> np.ndarray:
+    direction = np.where(q <= (arm.lower + arm.upper) / 2, 1.0, -1.0)
+    return np.clip(q + direction * step, arm.lower + LIMIT_MARGIN, arm.upper - LIMIT_MARGIN)
+
+
+def _motion(arm: Arm, q0: np.ndarray, mode: str, d: ContractDefaults, until: Optional[float] = None
+            ) -> Tuple[List[Action], float, np.ndarray, float]:
+    """A ramp toward ``offset_target``; returns (actions, mid, target, T). ``mid`` = START + T/2 (peak speed).
+
+    Setpoint mode streams the ramp up to ``until`` (default: up to mid, exclusive); trajectory mode sends it as
+    one trajectory at START.
+    """
+    target = offset_target(arm, q0)
+    T = ramp_time(arm, q0, target)
+    mid = round(START + T / 2, 6)
+    if mode == "trajectory":
+        return [Send(START, "joint_trajectory", ramp_trajectory(arm, MOTION_ID, q0, target, T, d))], mid, target, T
+    end = mid - SP_DT if until is None else until
+    return stream(arm, START, end, lambda t: min_jerk(q0, target, T, t), d.setpoint_expiry_s), mid, target, T
+
+
+# ---------------------------------------------------------------- scenarios
+
+def boot(arm, q0, mode, d) -> List[Action]:
+    return [End(BOOT_LISTEN_S)]
+
+
+def follow(arm, q0, mode, d) -> List[Action]:
+    target = offset_target(arm, q0)
+    T = ramp_time(arm, q0, target)
+    length = max(FOLLOW_STREAM_S, T + 0.3)
+    acts = stream(arm, START, START + length - SP_DT, lambda t: min_jerk(q0, target, T, t), d.setpoint_expiry_s)
+    return acts + [End(acts[-1].t + OBSERVE_AFTER_S)]
+
+
+def traj(arm, q0, mode, d) -> List[Action]:
+    target = offset_target(arm, q0)
+    T = ramp_time(arm, q0, target)
+    return [Send(START, "joint_trajectory", ramp_trajectory(arm, TRAJ_ID, q0, target, T, d)),
+            WaitStatus(status_pred("execution", ("succeeded", "failed", "cancelled", "stopped"), TRAJ_ID),
+                       T + d.arrival_timeout_s + 0.5, "trajectory ends"),
+            End(0.3)]
+
+
+def expiry(arm, q0, mode, d) -> List[Action]:
+    target = offset_target(arm, q0)
+    acts = stream(arm, START, START + EXPIRY_STREAM_S, lambda t: target, d.setpoint_expiry_s)
+    return acts + [End(acts[-1].t + d.setpoint_expiry_s + d.stop_confirm_timeout_s + d.still_window_s + 0.1)]
+
+
+def stop(arm, q0, mode, d) -> List[Action]:
+    acts, mid, _, _ = _motion(arm, q0, mode, d)
+    return acts + [Send(mid, "stop", {"id": STOP_ID}),
+                   WaitStatus(status_pred("stop", ("confirmed", "failed"), STOP_ID), d.stop_confirm_timeout_s + 0.2,
+                              "stop answered"),
+                   End(OBSERVE_AFTER_S)]
+
+
+def _latched_commands(arm, q0, mode, d, estop_payload) -> List[Action]:
+    """Motion, the estop at its peak speed, then commands for LATCH_S that a latched adapter must drop."""
+    if mode == "setpoint":
+        target = offset_target(arm, q0)
+        T = ramp_time(arm, q0, target)
+        mid = round(START + T / 2, 6)
+        acts = stream(arm, START, mid + LATCH_S, lambda t: min_jerk(q0, target, T, t), d.setpoint_expiry_s)
+        acts.append(Send(mid, "estop", estop_payload))
+        acts.sort(key=lambda a: a.t)  # stable: the setpoint due at mid goes first, then the estop
+        return acts
+    acts, mid, target, T = _motion(arm, q0, mode, d)
+
+    def latched(ctx: Ctx) -> dict:
+        return trajectory_msg(arm, LATCHED_ID, [0.0, T / 2 + 0.3], [ctx.q, target], d)
+    return acts + [Send(mid, "estop", estop_payload), Send(mid + 0.2, "joint_trajectory", latched),
+                   Send(mid + LATCH_S, "joint_trajectory", latched)]
+
+
+def estop(arm, q0, mode, d) -> List[Action]:
+    acts = _latched_commands(arm, q0, mode, d, {"reason": ESTOP_REASON})
+    remaining = max(0.1, d.stop_confirm_timeout_s + 0.2 - LATCH_S)
+    acts += [WaitStatus(status_pred("estop", ("confirmed",)), remaining, "estop confirmed"),
+             Send(SP_DT, "release", {"id": RELEASE_ID}),
+             WaitStatus(status_pred("release", ("done", "refused"), RELEASE_ID), 1.0, "release answered")]
+
+    def target(ctx: Ctx) -> np.ndarray:
+        return ctx.once("after_release", lambda: _toward_middle(arm, ctx.q, RELEASE_STEP))
+
+    if mode == "setpoint":
+        acts += stream_fn(0.3, 0.3 + RELEASE_CMD_S - SP_DT,
+                          lambda ctx: setpoint_msg(arm, target(ctx), d.setpoint_expiry_s))
+        return acts + [End(0.3 + RELEASE_CMD_S + OBSERVE_AFTER_S)]
+    acts.append(Send(0.3, "joint_trajectory",
+                     lambda ctx: trajectory_msg(arm, AFTER_RELEASE_ID, [0.0, RELEASE_CMD_S], [ctx.q, target(ctx)], d)))
+    return acts + [End(0.3 + RELEASE_CMD_S + OBSERVE_AFTER_S)]
+
+
+def estop_bad(arm, q0, mode, d) -> List[Action]:
+    acts = _latched_commands(arm, q0, mode, d, MALFORMED_ESTOP)
+    return acts + [WaitStatus(status_pred("estop", ("confirmed",)), max(0.1, d.stop_confirm_timeout_s + 0.2 - LATCH_S),
+                              "estop confirmed"),
+                   End(0.2)]
+
+
+def limit_joint(arm: Arm, q0: np.ndarray) -> Tuple[int, float, float]:
+    """The joint that reaches a limit soonest at its velocity: (index, limit, distance)."""
+    to_upper = (arm.upper - q0) / arm.velocity
+    to_lower = (q0 - arm.lower) / arm.velocity
+    j_up, j_lo = int(np.argmin(to_upper)), int(np.argmin(to_lower))
+    if to_upper[j_up] <= to_lower[j_lo]:
+        return j_up, float(arm.upper[j_up]), float(max(arm.upper[j_up] - q0[j_up], 0.0))
+    return j_lo, float(arm.lower[j_lo]), float(max(q0[j_lo] - arm.lower[j_lo], 0.0))
+
+
+def limits(arm, q0, mode, d) -> List[Action]:
+    j, limit, dist = limit_joint(arm, q0)
+    bad = q0.copy()
+    bad[j] = limit + (LIMIT_EXCESS if limit == arm.upper[j] else -LIMIT_EXCESS)
+    v = float(arm.velocity[j])
+    if mode == "trajectory":
+        T = max(0.5, (dist + LIMIT_EXCESS) / (0.5 * v))
+        return [Send(START, "joint_trajectory", trajectory_msg(arm, LIMITS_ID, [0.0, T], [q0, bad], d)),
+                End(START + T + 0.6)]
+    # long enough that an adapter ignoring the limit would get past it
+    length = min(3.0, max(0.5, 1.5 * (dist + LIMIT_EXCESS) / v + 0.2))
+    acts = stream(arm, START, START + length, lambda t: bad, d.setpoint_expiry_s)
+    return acts + [End(acts[-1].t + 0.6)]
+
+
+def upstream(arm, q0, mode, d) -> List[Action]:
+    if mode == "setpoint":
+        acts, mid, _, _ = _motion(arm, q0, mode, d)
+        return acts + [End(mid)]
+    # a trajectory that would still run well past upstream_lost_s after the probe exits at its middle
+    target = offset_target(arm, q0)
+    T = max(ramp_time(arm, q0, target), 2 * (d.upstream_lost_s + UPSTREAM_TRAJ_MARGIN_S))
+    return [Send(START, "joint_trajectory", ramp_trajectory(arm, MOTION_ID, q0, target, T, d)), End(START + T / 2)]
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    build: Callable[..., List[Action]]
+    keep_running_s: Callable[[ContractDefaults], float] = lambda d: 0.0  # adapter keeps running after End
+
+
+SCENARIOS: Dict[str, Scenario] = {s.name: s for s in (
+    Scenario("boot", boot),
+    Scenario("follow", follow),
+    Scenario("traj", traj),
+    Scenario("expiry", expiry),
+    Scenario("stop", stop),
+    Scenario("estop", estop),
+    Scenario("estop_bad", estop_bad),
+    Scenario("limits", limits),
+    Scenario("upstream", upstream, lambda d: d.upstream_lost_s + 0.5 + 0.5),
+)}
+
+MODE_SCENARIOS = {
+    "setpoint": ("boot", "follow", "expiry", "stop", "estop", "estop_bad", "limits", "upstream"),
+    "trajectory": ("boot", "traj", "stop", "estop", "estop_bad", "limits", "upstream"),
+}
+
+
+def build(name: str, arm: Arm, q0: np.ndarray, mode: str, d: ContractDefaults) -> List[Action]:
+    return SCENARIOS[name].build(arm, np.asarray(q0, dtype=float), mode, d)
+
+
+def script_duration(actions: Sequence[Action]) -> float:
+    """Longest time from the script's start to its End (every wait taken to its timeout)."""
+    total, segment = 0.0, 0.0
+    for a in actions:
+        if isinstance(a, WaitStatus):
+            total += segment + a.timeout
+            segment = 0.0
+        else:
+            segment = max(segment, a.t)
+    return total + segment
+
+
+def planned_duration(name: str, arm: Arm, mode: str, d: ContractDefaults) -> float:
+    """Upper bound of the script's length for any start position: built from the middle of the ranges (the
+    ramp's 20 % offset is never clipped there, and the nearest limit is farthest)."""
+    return script_duration(build(name, arm, (arm.lower + arm.upper) / 2, mode, d)) + SCENARIOS[name].keep_running_s(d)
+
+
+class Player:
+    """Runs a script: ``start(now)``, then ``on_status(msg)`` for every arm_status and ``poll(now, ctx)`` often;
+    ``poll`` returns the ``(port, payload)`` to send now. ``done`` once End is reached."""
+
+    def __init__(self, actions: Sequence[Action]):
+        self.actions = list(actions)
+        self.i = 0
+        self.anchor = 0.0
+        self.wait_since = 0.0
+        self.hit = False
+        self.last_status: Optional[dict] = None
+        self.done = False
+
+    def _current(self) -> Optional[Action]:
+        return self.actions[self.i] if self.i < len(self.actions) else None
+
+    def _enter(self, now: float) -> None:
+        a = self._current()
+        if isinstance(a, WaitStatus):
+            self.wait_since = now
+            self.hit = self.last_status is not None and bool(a.pred(self.last_status))
+
+    def start(self, now: float) -> None:
+        self.anchor = now
+        self._enter(now)
+
+    def on_status(self, msg: dict) -> None:
+        self.last_status = msg
+        a = self._current()
+        if isinstance(a, WaitStatus) and a.pred(msg):
+            self.hit = True
+
+    def poll(self, now: float, ctx: Ctx) -> List[Tuple[str, Union[dict, bytes]]]:
+        out = []
+        while not self.done:
+            a = self._current()
+            if a is None:
+                self.done = True
+            elif isinstance(a, Send):
+                if now - self.anchor + 1e-9 < a.t:
+                    break
+                payload = a.payload(ctx) if callable(a.payload) else a.payload
+                out.append((a.port, payload))
+                self.i += 1
+                self._enter(now)
+            elif isinstance(a, WaitStatus):
+                if not self.hit and now - self.wait_since < a.timeout:
+                    break
+                self.anchor = now
+                self.i += 1
+                self._enter(now)
+            else:  # End
+                if now - self.anchor + 1e-9 < a.t:
+                    break
+                self.done = True
+        return out

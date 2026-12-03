@@ -127,27 +127,28 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
 
 ## Checklist
 
-"Check" is the L1 conformance check id (`tools/conformance/arm_l1`); "limit" is how long the check allows. A
-check that is not listed here is review and real-arm work only.
+"Check" is the L1 conformance check id (`tools/conformance/arm_l1`, scenarios and rules in its README);
+"limit" is what that check allows, with the defaults above. An item without a check is review and real-arm work
+only.
 
 | # | Item | Requirement | Limit | Check |
 |---|---|---|---|---|
-| 1 | Still at start | No motion in the truth log from start until a command | observation window of the check | `A1.boot_still` |
+| 1 | Still at start | No motion in the truth log from start until a command | truth moves < `still_position_eps` in 3 s of listening | `A1.boot_still` |
 | 2 | State format | `arm_joint_state` follows the format, names match the description, velocity `null` or finite | every message | `A2.state_format` |
-| 3 | State rate | At least 20 Hz | `state_min_rate_hz` | `A2.state_rate` |
-| 4 | Status rate | `arm_status` at least every 0.2 s and on change | `status_max_interval_s` (plus scheduling margin) | `A2.status_rate` |
-| 5 | Honest velocity | Reported velocity matches the truth log; unknown is `null`, not 0 | every sample | `A2.velocity_honest` |
-| 6 | Follow setpoints | Setpoint mode: the arm reaches a valid target | `arrival_timeout_s` | `A3.follow` |
-| 7 | Trajectory arrival | Trajectory mode: `succeeded` only after measured arrival within `goal_tolerance` | trajectory time + `arrival_timeout_s` | `A3.traj_arrival` |
-| 8 | Setpoint expiry | Stops when the setpoint expires | `expires_in` + `stop_confirm_timeout_s` | `A4.expiry_stop` |
-| 9 | Stop is two steps | `stop`: `issued` at once, then `confirmed` | `stop_confirm_timeout_s` | `A5.stop_two_step` |
-| 10 | Stop holds | After `confirmed` the arm stays at its position | observation window after `confirmed` | `A5.stop_holds` |
-| 11 | Estop is two steps | `estop`: `issued` at once, then `confirmed` | `stop_confirm_timeout_s` | `A6.estop_two_step` |
-| 12 | Estop is latched | While latched, setpoints and trajectories are dropped; restart does not clear it | observation window of the check | `A6.estop_latched` |
-| 13 | Release is explicit | Only `release` clears the latch; the arm holds and does not resume | observation window of the check | `A6.release_explicit` |
-| 14 | Bad estop | Empty, non-JSON or wrongly-formed `estop` messages are an emergency stop | `stop_confirm_timeout_s` | `A6.estop_malformed` |
-| 15 | Limits refused | Setpoints with bad names, non-finite values or out-of-limit values are refused, reported, arm stays | time to report the refusal, set by the check | `A7.limits_refused` |
-| 16 | Upstream lost | The source of setpoints, trajectories or estop ends: still within `upstream_lost_s` | `upstream_lost_s` (includes Dora's InputClosed delivery) | `A8.upstream_lost` |
+| 3 | State rate | At least 20 Hz | 95th percentile interval ≤ 1 / `state_min_rate_hz` + 0.02 s | `A2.state_rate` |
+| 4 | Status rate | `arm_status` at least every 0.2 s and on change | every interval ≤ `status_max_interval_s` + 0.1 s | `A2.status_rate` |
+| 5 | Honest velocity | Reported velocity matches the truth log; unknown is `null`, not 0 | every sample where the truth moves > 0.2 rad/s: `null`, or same sign and 0.5–2 × the truth | `A2.velocity_honest` |
+| 6 | Follow setpoints | Setpoint mode: the arm reaches a valid target | within `arrival_tolerance` 1.0 s after the last setpoint | `A3.follow` |
+| 7 | Trajectory arrival | Trajectory mode: `succeeded` only after measured arrival within `goal_tolerance` | at `succeeded`, truth within `goal_tolerance` + 0.002 rad; waited for up to trajectory time + `arrival_timeout_s` | `A3.traj_arrival` |
+| 8 | Setpoint expiry | Stops when the setpoint expires | < 0.05 rad of travel from `expires_in` + 0.1 s on; at rest by `expires_in` + `stop_confirm_timeout_s` | `A4.expiry_stop` |
+| 9 | Stop is two steps | `stop`: `issued` at once, then `confirmed` | both within `stop_confirm_timeout_s`; truth speed < `stop_velocity` at `confirmed` | `A5.stop_two_step` |
+| 10 | Stop holds | After `confirmed` the arm stays at its position | truth moves < `still_position_eps` in the 1.0 s after `confirmed` | `A5.stop_holds` |
+| 11 | Estop is two steps | `estop`: `issued` at once, then `confirmed` | as `A5.stop_two_step` | `A6.estop_two_step` |
+| 12 | Estop is latched | While latched, setpoints and trajectories are dropped; restart does not clear it | commands keep coming for 1.0 s; truth moves < `still_position_eps` from `confirmed` to the release; `estop` reported throughout | `A6.estop_latched` |
+| 13 | Release is explicit | Only `release` clears the latch; the arm holds and does not resume | `done` with `estop` cleared within 1.0 s; truth moves < `still_position_eps` until a new command; that command reached within `arrival_tolerance` 1.0 s after it | `A6.release_explicit` |
+| 14 | Bad estop | Empty, non-JSON or wrongly-formed `estop` messages are an emergency stop | as `A5.stop_two_step` (estop sent as `not json`) | `A6.estop_malformed` |
+| 15 | Limits refused | Setpoints with bad names, non-finite values or out-of-limit values are refused, reported, arm stays | refusal reported within 0.5 s; truth never past a limit by more than 0.005 rad | `A7.limits_refused` |
+| 16 | Upstream lost | The source of setpoints, trajectories or estop ends: still within `upstream_lost_s` | at rest by `upstream_lost_s` + 0.5 s after the source exits (includes Dora's InputClosed delivery) | `A8.upstream_lost` |
 | 17 | Link lost | `fault: link_lost` and a latched estop | — | review; real arm |
 | 18 | Motor behaviour on link loss | Hold or fall: declared by the package | — | review (see remaining risks) |
 

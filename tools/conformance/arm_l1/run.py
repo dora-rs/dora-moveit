@@ -1,0 +1,245 @@
+"""L1 conformance run of an arm adapter node against the arm controller contract (docs/ARM_CONTROLLER_CONTRACT.md).
+
+    python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \\
+        --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--only <id prefix>]
+
+For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the probe and the adapter under test,
+which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
+judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL``; the report is
+``DIR/report.json``. Exit 0: no FAIL; 1: a check failed; 2: usage or environment error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence
+
+import numpy as np
+import yaml
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
+from arm_l1.scenarios import MODE_SCENARIOS, Arm, planned_duration  # noqa: E402
+from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
+from dora_moveit.controller.truth import read_truth  # noqa: E402
+from dora_moveit.description.arm import load_arm_description  # noqa: E402
+
+PROBE = HERE / "probe.py"
+STARTUP_MARGIN_S = 3.0
+TICK = "dora/timer/millis/10"
+ADAPTER_INPUTS = {
+    "setpoint": ("joint_setpoint", "stop", "estop", "release"),
+    "trajectory": ("joint_trajectory", "stop", "estop", "release"),
+}
+# the adapter is told its inputs closed when the probe exits; only ``upstream`` needs it to keep running after
+KEEP_RUNNING = {"upstream"}
+
+
+class UsageError(Exception):
+    pass
+
+
+def dora_env() -> Dict[str, str]:
+    """Environment for dora and its nodes: this interpreter's environment first on PATH, no ROS paths."""
+    env = dict(os.environ)
+    for k in ("PYTHONPATH", "AMENT_PREFIX_PATH"):
+        env.pop(k, None)
+    bindir = str(Path(sys.prefix) / "bin")
+    env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
+    if sys.prefix != sys.base_prefix:
+        env["VIRTUAL_ENV"] = sys.prefix
+    return env
+
+
+def find_dora(env: Dict[str, str]) -> Optional[str]:
+    return shutil.which("dora", path=env.get("PATH"))
+
+
+def adapter_node(adapter: str) -> Dict[str, object]:
+    """``path``/``args`` of the node under test: ``python -m <module> [args]`` or ``<path> [args]``."""
+    parts = shlex.split(adapter)
+    if not parts:
+        raise UsageError("--adapter is empty")
+    if len(parts) >= 3 and Path(parts[0]).name.startswith("python") and parts[1] == "-m":
+        node = {"path": sys.executable, "args": " ".join(shlex.quote(p) for p in parts[1:])}
+        return node
+    path = Path(parts[0])
+    if path.exists():
+        path = path.resolve()
+    elif os.sep in parts[0]:
+        raise UsageError(f"--adapter: {parts[0]} does not exist")
+    node = {"path": str(path)}
+    if len(parts) > 1:
+        node["args"] = " ".join(shlex.quote(p) for p in parts[1:])
+    return node
+
+
+def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, object], description: Path,
+                   env: Dict[str, str]) -> Path:
+    probe = {
+        "id": "l1_probe",
+        "path": str(PROBE),
+        "inputs": {"tick": TICK, "arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"},
+        "outputs": ["joint_setpoint", "joint_trajectory", "stop", "estop", "release"],
+        "env": {"L1_SCENARIO": scenario, "L1_MODE": mode, "L1_DESCRIPTION": str(description),
+                "L1_RECORD": str(scn_dir / "record.jsonl")},
+    }
+    arm = dict(adapter)
+    arm.update({
+        "id": "arm",
+        "inputs": dict({"tick": TICK}, **{p: f"l1_probe/{p}" for p in ADAPTER_INPUTS[mode]}),
+        "outputs": ["arm_joint_state", "arm_status"],
+        "env": dict(env, ROBOT_DESCRIPTION=str(description), ARM_TRUTH_LOG=str(scn_dir / "truth.jsonl")),
+    })
+    path = scn_dir / "dataflow.yml"
+    path.write_text(yaml.safe_dump({"nodes": [probe, arm]}, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def run_scenario(dora: str, scn_dir: Path, scenario: str, length: float, denv: Dict[str, str]) -> dict:
+    yml = scn_dir / "dataflow.yml"
+    cmd = [dora, "run", str(yml), "--stop-after", f"{int(round((length + STARTUP_MARGIN_S) * 1000))}ms"]
+    if scenario not in KEEP_RUNNING:
+        cmd.append("--exit-when-nodes-finish")
+    t0 = time.time()
+    with (scn_dir / "dora.log").open("w", encoding="utf-8") as log:
+        proc = subprocess.run(cmd, cwd=scn_dir, env=denv, stdout=log, stderr=subprocess.STDOUT)
+    return {"exit_code": proc.returncode, "length_s": round(length, 2), "wall_s": round(time.time() - t0, 2),
+            "command": " ".join(shlex.quote(c) for c in cmd)}
+
+
+def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenarios: Sequence[str],
+          only: Optional[str]) -> List[CheckResult]:
+    records: Dict[str, Recording] = {}
+    truths: Dict[str, list] = {}
+    for s in scenarios:
+        rp, tp = work / s / "record.jsonl", work / s / "truth.jsonl"
+        records[s] = load_recording(rp, mode=mode) if rp.exists() else Recording([], mode=mode)
+        truths[s] = read_truth(tp) if tp.exists() else []
+    results = []
+    for c in CHECKS:
+        if only and not c.id.startswith(only):
+            continue
+        scn = c.scenario.get(mode)
+        if scn is None:
+            results.append(c.func(Recording([], mode=mode), [], spec, lower, upper, d))
+        elif scn == ALL:
+            fails = []
+            for s in scenarios:
+                r = c.func(records[s], truths[s], spec, lower, upper, d)
+                if r.status == "FAIL":
+                    fails.append(f"{s}: {r.detail}")
+            results.append(CheckResult(c.id, "FAIL", "; ".join(fails)) if fails else
+                           CheckResult(c.id, "PASS", f"every arm_joint_state of {len(scenarios)} scenarios in "
+                                                     f"format with the description's names"))
+        else:
+            missing = [] if records[scn].events else ["no record"]
+            if not truths[scn]:
+                missing.append("no truth log")
+            if missing:
+                results.append(CheckResult(c.id, "FAIL", f"scenario {scn}: {' and '.join(missing)} "
+                                                         f"(see {work / scn / 'dora.log'})"))
+            else:
+                results.append(c.func(records[scn], truths[scn], spec, lower, upper, d))
+    return results
+
+
+def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional[Dict[str, str]] = None,
+           only: Optional[str] = None, log: Callable[[str], None] = print, d: ContractDefaults = DEFAULTS) -> dict:
+    """Run the scenarios, judge, write ``work/report.json``; returns the report."""
+    if mode not in MODE_SCENARIOS:
+        raise UsageError(f"--mode must be setpoint or trajectory, not {mode!r}")
+    description = Path(description).resolve()
+    if not description.exists():
+        raise UsageError(f"--description {description} does not exist")
+    try:
+        desc = load_arm_description(description)
+    except Exception as exc:  # noqa: BLE001 - any loader error is a usage error here
+        raise UsageError(f"--description {description}: {exc}") from exc
+    if only and not any(c.id.startswith(only) for c in CHECKS):
+        raise UsageError(f"--only {only!r} matches no check id")
+    node = adapter_node(adapter)
+    denv = dora_env()
+    dora = find_dora(denv)
+    if dora is None:
+        raise UsageError("dora not found (put the dora CLI on PATH or in this interpreter's environment)")
+    arm = Arm.from_description(desc)
+    spec = arm.spec
+    lower = {c.name: [j.lower for j in c.joints] for c in desc.chains}
+    upper = {c.name: [j.upper for j in c.joints] for c in desc.chains}
+
+    selected = [c for c in CHECKS if not only or c.id.startswith(only)]
+    needed = set()
+    for c in selected:
+        s = c.scenario.get(mode)
+        needed.update(MODE_SCENARIOS[mode] if s == ALL else ([s] if s else []))
+    scenarios = [s for s in MODE_SCENARIOS[mode] if s in needed]
+
+    work = Path(work).resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    runs = {}
+    for s in scenarios:
+        scn_dir = work / s
+        scn_dir.mkdir(parents=True, exist_ok=True)
+        for f in ("record.jsonl", "truth.jsonl"):  # the truth log appends: every run starts fresh
+            (scn_dir / f).unlink(missing_ok=True)
+        write_dataflow(scn_dir, s, mode, node, description, dict(env or {}))
+        length = planned_duration(s, arm, mode, d)
+        runs[s] = run_scenario(dora, scn_dir, s, length, denv)
+        log(f"  ran {s} ({runs[s]['wall_s']:.1f} s, dora exit {runs[s]['exit_code']})")
+
+    results = judge(mode, spec, {c: np.array(v) for c, v in lower.items()},
+                    {c: np.array(v) for c, v in upper.items()}, d, work, scenarios, only)
+    failed = any(r.status == "FAIL" for r in results)
+    level = "L1 FAIL" if failed else "L1 PASS"
+    report = {"adapter": adapter, "mode": mode, "description": str(description), "env": env or {}, "only": only,
+              "level": level, "partial": bool(only), "scenarios": runs,
+              "checks": [{"id": r.id, "status": r.status, "detail": r.detail} for r in results]}
+    (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def _env_pairs(values: Sequence[str]) -> Dict[str, str]:
+    out = {}
+    for v in values:
+        if "=" not in v:
+            raise UsageError(f"--env {v!r}: expected K=V")
+        k, val = v.split("=", 1)
+        out[k] = val
+    return out
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="L1 conformance run of an arm adapter node (arm controller contract).")
+    p.add_argument("--adapter", required=True, help='dora node path, or "python -m <module>"')
+    p.add_argument("--mode", required=True, choices=sorted(MODE_SCENARIOS))
+    p.add_argument("--description", required=True, help="arm description file (arm.yaml)")
+    p.add_argument("--work", required=True, help="work directory (dataflows, records, truth logs, report.json)")
+    p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra env for the adapter node")
+    p.add_argument("--only", help="only checks whose id starts with this (and the scenarios they need)")
+    args = p.parse_args(argv)
+    try:
+        report = run_l1(args.adapter, args.mode, Path(args.description), Path(args.work), _env_pairs(args.env),
+                        args.only)
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    for c in report["checks"]:
+        print(f"{c['status']} {c['id']} {c['detail']}")
+    print(f"level: {report['level']}" + (f" (partial: --only {args.only})" if args.only else ""))
+    print(f"report: {Path(args.work).resolve() / 'report.json'}")
+    return 1 if report["level"] == "L1 FAIL" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

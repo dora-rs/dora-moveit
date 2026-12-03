@@ -1,0 +1,116 @@
+"""Self-test of the L1 checks: the good reference stand-ins pass, and every bad stand-in is caught.
+
+    python tools/conformance/arm_l1/selftest.py [--work DIR] [--case NAME ...]
+
+Runs ``run.py``'s L1 run against the reference stand-ins (``dora_moveit/controller/reference_*.py``) on the
+reference arm ``ref_arm.arm.yaml``. Good stand-ins (both modes): every check PASS, or SKIP for the other mode.
+Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL. Prints a table; the report is
+``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is not; 2: usage or environment error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import List, NamedTuple, Optional, Sequence
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+
+from arm_l1.run import UsageError, run_l1  # noqa: E402
+
+REF_ARM = HERE / "ref_arm.arm.yaml"
+STAND_INS = {
+    "setpoint": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_setpoint.py",
+    "trajectory": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_trajectory.py",
+}
+
+
+class Case(NamedTuple):
+    name: str
+    mode: str
+    fault: str                # REF_FAULT; "" for a good stand-in
+    must_fail: Optional[str]  # check id that must FAIL; None: no check may FAIL
+
+
+CASES: Sequence[Case] = (
+    Case("good_setpoint", "setpoint", "", None),
+    Case("good_trajectory", "trajectory", "", None),
+    Case("boot_motion", "setpoint", "boot_motion", "A1.boot_still"),
+    Case("ignore_expiry", "setpoint", "ignore_expiry", "A4.expiry_stop"),
+    Case("stop_never_confirmed", "setpoint", "stop_never_confirmed", "A5.stop_two_step"),
+    Case("confirm_while_moving", "setpoint", "confirm_while_moving", "A5.stop_two_step"),
+    Case("estop_not_latched", "setpoint", "estop_not_latched", "A6.estop_latched"),
+    Case("drop_malformed_estop", "setpoint", "drop_malformed_estop", "A6.estop_malformed"),
+    Case("ignore_limits", "setpoint", "ignore_limits", "A7.limits_refused"),
+    Case("success_before_arrival", "trajectory", "success_before_arrival", "A3.traj_arrival"),
+    Case("velocity_zero", "setpoint", "velocity_zero", "A2.velocity_honest"),
+)
+
+
+def judge_case(case: Case, report: dict) -> dict:
+    by_id = {c["id"]: c for c in report["checks"]}
+    fails = [c["id"] for c in report["checks"] if c["status"] == "FAIL"]
+    if case.must_fail is None:
+        ok = not fails
+        got = "all PASS/SKIP" if ok else "FAIL " + ", ".join(fails)
+    else:
+        target = by_id.get(case.must_fail, {"status": "missing", "detail": ""})
+        ok = target["status"] == "FAIL"
+        got = f"{case.must_fail} {target['status']}"
+    others = [f for f in fails if f != case.must_fail]
+    return {"case": case.name, "mode": case.mode, "fault": case.fault,
+            "expect": "no FAIL" if case.must_fail is None else f"{case.must_fail} FAIL",
+            "got": got, "other_fails": others, "ok": ok,
+            "detail": by_id.get(case.must_fail, {}).get("detail", "") if case.must_fail else ""}
+
+
+def table(rows: List[dict]) -> str:
+    head = ("case", "mode", "expect", "got", "other FAILs", "ok")
+    cells = [head] + [(r["case"], r["mode"], r["expect"], r["got"], ", ".join(r["other_fails"]) or "-",
+                       "yes" if r["ok"] else "NO") for r in rows]
+    widths = [max(len(c[i]) for c in cells) for i in range(len(head))]
+    lines = ["  ".join(c[i].ljust(widths[i]) for i in range(len(head))).rstrip() for c in cells]
+    lines.insert(1, "  ".join("-" * w for w in widths))
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Self-test of the L1 arm controller checks.")
+    p.add_argument("--work", help="work directory (default: a new temporary directory)")
+    p.add_argument("--case", action="append", choices=[c.name for c in CASES], help="run only these cases")
+    args = p.parse_args(argv)
+    work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix="arm_l1_selftest_"))
+    cases = [c for c in CASES if not args.case or c.name in args.case]
+    rows, t0 = [], time.time()
+    for case in cases:
+        t_case = time.time()
+        try:
+            report = run_l1(str(STAND_INS[case.mode]), case.mode, REF_ARM, work / case.name,
+                            env={"REF_FAULT": case.fault} if case.fault else {}, log=lambda s: None)
+        except UsageError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        row = judge_case(case, report)
+        row["wall_s"] = round(time.time() - t_case, 1)
+        rows.append(row)
+        print(f"{'ok ' if row['ok'] else 'NO '} {case.name:24s} {row['got']}  ({row['wall_s']:.0f} s)", flush=True)
+    total = time.time() - t0
+    print()
+    print(table(rows))
+    ok = all(r["ok"] for r in rows)
+    print(f"\nselftest: {'PASS' if ok else 'FAIL'} ({sum(r['ok'] for r in rows)}/{len(rows)} as expected, "
+          f"{total:.0f} s)")
+    (work / "selftest_report.json").write_text(json.dumps({"ok": ok, "total_s": round(total, 1), "cases": rows},
+                                                          indent=2), encoding="utf-8")
+    print(f"report: {work / 'selftest_report.json'}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
