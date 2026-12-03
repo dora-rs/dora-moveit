@@ -89,8 +89,8 @@ def test_setpoints_dropped_while_latched(gate):
     gate.on_estop_request("button", 0.0)
     assert gate.on_setpoint(_sp(gate), 0.1) == [("halt", {"reason": "estop_latched"})]
     for i in range(1, 3):
-        assert gate.on_setpoint(_sp(gate), 0.1 + i * 0.02) == []  # the halt is rate-limited
-    assert gate.on_trajectory(_traj(gate), 0.2) == []
+        assert gate.on_setpoint(_sp(gate), 0.1 + i * 0.02) == [("halt", {"reason": "estop_latched"})]
+    assert gate.on_trajectory(_traj(gate), 0.2) == [("halt", {"reason": "estop_latched"})]
     out = gate.tick(0.3)
     st = status_of(out)
     assert st["dropped"] == 4 and st["last_drop"] == "estop_latched"
@@ -300,7 +300,7 @@ def test_node_failed_sends_stop_per_affected_input(gate):
 def test_in_flight_setpoint_after_stop_is_dropped(gate):
     gate.on_stop_request("s1", 0.0)
     assert gate.on_setpoint(_sp(gate), 0.02) == [("halt", {"reason": "stop_pending"})]
-    assert gate.on_trajectory(_traj(gate), 0.03) == []
+    assert gate.on_trajectory(_traj(gate), 0.03) == [("halt", {"reason": "stop_pending"})]
     st = status_of(gate.tick(0.3))
     assert st["last_drop"] == "stop_pending" and st["dropped"] == 2
 
@@ -310,7 +310,7 @@ def test_motion_passes_after_adapter_confirms_stop(gate):
     gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.1)
     assert ports(gate.on_setpoint(_sp(gate), 0.15)) == ["halt"]
     gate.on_arm_status(_status(stop=Ack("other", "confirmed")), 0.2)
-    assert gate.on_setpoint(_sp(gate), 0.21) == []
+    assert ports(gate.on_setpoint(_sp(gate), 0.21)) == ["halt"]
     gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.3)
     sp = _sp(gate)
     assert gate.on_setpoint(sp, 0.31) == [("joint_setpoint", sp)]
@@ -332,12 +332,11 @@ def test_stop_hold_releases_after_timeout(gate):
 
 # ---------------------------------------------------------------- halt on held-back motion (C1)
 
-def test_dropped_motion_halts_rate_limited(gate):
+def test_every_dropped_motion_is_halted(gate):
+    # no rate limit: a second execution right after the first must be ended too (see test_gate_executor.py)
     gate.on_stop_request("s1", 0.0)
-    halts = [t for t in [0.02 * k for k in range(1, 30)]
-             if gate.on_setpoint(_sp(gate), t) == [("halt", {"reason": "stop_pending"})]]
-    assert halts[0] == pytest.approx(0.02)
-    assert all(b - a >= 0.2 - 1e-9 for a, b in zip(halts, halts[1:])) and len(halts) >= 2
+    for t in [0.02 * k for k in range(1, 30)]:
+        assert gate.on_setpoint(_sp(gate), t) == [("halt", {"reason": "stop_pending"})]
     gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.7)
     gate.on_estop_request("x", 0.8)
     assert gate.on_trajectory(_traj(gate), 1.2) == [("halt", {"reason": "estop_latched"})]
@@ -388,12 +387,18 @@ def test_stop_resent_with_same_id_until_terminal(gate):
     for k in range(1, 9):
         stops += [(round(0.05 * k, 3), m) for m in _sent(gate.tick(0.05 * k), "stop")]
     assert [t for t, _ in stops] == [0.2, 0.4] and all(m == {"id": "s1"} for _, m in stops)
-    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.41)  # issued is not an answer yet: keep sending
+    gate.on_arm_status(_status(stop=Ack("other", "confirmed")), 0.41)  # another id is not a report of s1
     assert _sent(gate.tick(0.6), "stop") == [{"id": "s1"}]
-    gate.on_arm_status(_status(stop=Ack("other", "confirmed")), 0.65)
-    assert _sent(gate.tick(0.8), "stop") == [{"id": "s1"}]
     gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.85)
     assert not any(_sent(gate.tick(0.9 + 0.05 * k), "stop") for k in range(10))
+
+
+def test_no_stop_resend_once_adapter_reports_the_id_issued(gate):
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.1)
+    assert not any(_sent(gate.tick(0.05 * k), "stop") for k in range(1, 40))
+    # the hold itself goes on until a terminal state
+    assert gate.on_setpoint(_sp(gate), 1.0) == [("halt", {"reason": "stop_pending"})]
 
 
 def test_stop_resend_ends_with_the_hold_timeout(gate):

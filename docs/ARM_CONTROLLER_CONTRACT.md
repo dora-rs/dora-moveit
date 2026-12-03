@@ -64,7 +64,9 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
   number, a value is outside the description's limits, or `expires_in` is not in (0, 1.0] s (a longer lifetime
   would defeat the expiry stop; `SETPOINT_EXPIRY_MAX_S` in `messages.py`, enforced by its decoder). A refusal is
   reported as a `fault` and the arm stays where it is.
-- `stop` and `estop` may arrive more than once: the gate re-sends them until they are acknowledged (Core side). An
+- `stop` and `estop` may arrive more than once: the gate re-sends them until the adapter reports them in `arm_status`
+  (an `estop`, or a `stop` with that id in any state; Core side), so a copy can still arrive before the adapter's
+  first report. Treat copies as one. An
   `estop` while latched changes nothing; a `stop` with the id of the stop the adapter is still holding for
   (`issued` or `confirmed`, no command followed since) changes nothing either. A `stop` with an id that ended
   otherwise (`failed`, or followed by a newer command) is a new stop.
@@ -100,13 +102,16 @@ forwarding a `stop` it also holds back setpoints and trajectories until the adap
 or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
 
 - **Held-back motion is ended, not paused.** When the gate drops a setpoint or trajectory because a stop is pending
-  or an estop is latched, it also sends `halt` (`{"reason": "stop_pending"}` or `{"reason": "estop_latched"}`, at
-  most every 0.2 s) to the executor, which ends that execution as `stopped`. A motion that reached the executor
+  or an estop is latched, it also sends `halt` (`{"reason": "stop_pending"}` or `{"reason": "estop_latched"}`;
+  one per dropped message, so every execution whose motion is dropped is ended) to the executor, which ends that
+  execution as `stopped`. A motion that reached the executor
   during the hold therefore never resumes mid-path when the hold ends; the application starts a new one.
-- **Re-sent until acknowledged.** The gate re-sends a forwarded `estop` every 0.2 s until the adapter's
-  `arm_status` shows `estop`, and a forwarded `stop` (same id) every 0.2 s until the adapter reports that id
-  `confirmed` or `failed`, or the stop hold above times out. A lost message is repaired this way; the adapter
-  treats the copies as one (see `arm_status` above).
+- **Re-sent until reported.** The gate re-sends a forwarded `estop` every 0.2 s until the adapter's
+  `arm_status` shows `estop`, and a forwarded `stop` (same id) every 0.2 s until the adapter's `arm_status.stop`
+  carries that id (`issued`, `confirmed` or `failed`), or the stop hold times out. A lost message is repaired this
+  way. A copy can still arrive before the adapter's first report, so the adapter should treat copies as one (see
+  `arm_status` above); once it reports the id, no more copies are sent. The stop-pending hold above is unchanged:
+  it ends at `confirmed` or `failed`, or at the timeout.
 - **Trajectory mode: giving up does not stop the controller yet.** When the executor ends a trajectory-mode
   execution as `failed` on its own (`no_feedback`, `not_arrived`, or a running trajectory replaced by a new one
   that the executor then refuses: `start_out_of_limits`, `waypoint_out_of_limits`, `bad_trajectory`), no `stop`
@@ -172,7 +177,7 @@ only.
 | 12 | Estop is latched | While latched, setpoints and trajectories are dropped; restart does not clear it | commands keep coming for 1.0 s after `confirmed` (at least 0.5 s required); truth moves < `still_position_eps` from `confirmed` to the release; `estop` reported throughout | `A6.estop_latched` |
 | 13 | Release is explicit | Only `release` clears the latch; the arm holds and does not resume | `done` with `estop` cleared within 1.0 s; truth moves < `still_position_eps` until a new command; that command reached within `arrival_tolerance` 1.0 s after it | `A6.release_explicit` |
 | 14 | Bad estop | Empty, non-JSON or wrongly-formed `estop` messages are an emergency stop | as `A5.stop_two_step` (estop sent as `not json`) | `A6.estop_malformed` |
-| 15 | Limits refused | Setpoints with bad names, non-finite values or out-of-limit values are refused, reported, arm stays | refusal reported within 0.5 s; truth never past a limit by more than 0.005 rad | `A7.limits_refused` |
+| 15 | Limits refused | Setpoints with bad names, non-finite values, out-of-limit values or an `expires_in` outside (0, 1.0] s are refused, reported, arm stays | refusal reported within 0.5 s; truth never past a limit by more than 0.005 rad | `A7.limits_refused` |
 | 16 | Upstream lost | The source of setpoints, trajectories or estop ends: still within `upstream_lost_s` | at rest by `upstream_lost_s` + 0.5 s after the source exits (includes Dora's InputClosed delivery) | `A8.upstream_lost` |
 | 17 | Link lost | `fault: link_lost` and a latched estop | — | review; real arm |
 | 18 | Motor behaviour on link loss | Hold or fall: declared by the package | — | review (see remaining risks) |

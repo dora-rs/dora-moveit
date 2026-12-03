@@ -19,12 +19,18 @@ Rules:
   0.5 s pass without an answer (``last_drop = "stop_unanswered"``). Setpoints already in flight when the stop went
   out would otherwise overtake it and make the adapter settle the stop as ``failed``.
 - A setpoint or trajectory dropped because a stop is pending or an estop is latched also sends ``halt`` to the
-  executor (``{"reason": "stop_pending"}`` or ``{"reason": "estop_latched"}``, at most every ``HALT_REPEAT_S``), so
-  the executor ends that execution as ``stopped``. Without it an execution that started during the hold would keep
-  advancing its path time and resume mid-path, with a position step, once the hold ends.
+  executor (``{"reason": "stop_pending"}`` or ``{"reason": "estop_latched"}``), so the executor ends that
+  execution as ``stopped``. Without it an execution that started during the hold would keep
+  advancing its path time and resume mid-path, with a position step, once the hold ends. Every dropped motion
+  message is halted, with no rate limit: setpoints carry no execution id (their ``seq`` runs on across
+  executions), so the gate cannot tell a second execution from the in-flight copy of the first, and a limit would
+  leave the second one running. The cost is at most a halt per dropped message (a halt reaching an idle executor
+  is ignored, and the executor stops sending once it ends the execution).
 - A forwarded ``estop`` is sent again every ``RESEND_S`` until the adapter reports ``estop``; a forwarded ``stop``
-  (same id) until the adapter reports that id ``confirmed`` or ``failed`` or the stop hold times out. A lost
-  message is then repaired; adapters treat a repeated estop or a repeated stop with the same id as one.
+  (same id) until the adapter's ``arm_status.stop`` carries that id (in any state) or the stop hold ends. A lost
+  message is then repaired; a copy can still arrive before the adapter's first report, so adapters should treat a
+  repeated estop or a repeated stop with the same id as one. The stop-pending hold itself still lasts until the
+  id is ``confirmed`` or ``failed`` (or the timeout).
 - Nothing from before the latch is replayed after a release.
 - Setpoints and trajectories must match the arm description (chains, joints), be finite and lie within the limits
   (no tolerance: the executor has clamped already); others are dropped, with the reason in ``last_drop``.
@@ -68,7 +74,6 @@ Outputs = List[Tuple[str, object]]
 MODE_CHOICES = ("local", "external")
 STOP_ANSWER_MARGIN_S = 0.5
 MALFORMED_STOP = "malformed_stop"
-HALT_REPEAT_S = 0.2  # least interval between two halts sent for dropped motion
 RESEND_S = 0.2       # interval of re-sending an estop or stop the adapter has not acknowledged
 _EPS = 1e-9
 
@@ -94,7 +99,6 @@ class ArmGate:
         self._stop_deadline = 0.0
         self._stop_sent_at = 0.0
         self._estop_sent_at = 0.0
-        self._drop_halt_at: Optional[float] = None
         self._sent_sig: Optional[tuple] = None
         self._sent_at: Optional[float] = None
 
@@ -155,20 +159,19 @@ class ArmGate:
         self.last_drop = reason
 
     def _drop_and_halt(self, reason: str, now: float) -> Outputs:
-        """Drop held-back motion and end the execution that sent it (rate-limited halt)."""
+        """Drop held-back motion and end the execution that sent it (a halt for every dropped message)."""
         self._drop(reason)
-        if self._drop_halt_at is None or now - self._drop_halt_at >= HALT_REPEAT_S - _EPS:
-            self._drop_halt_at = now
-            return [("halt", {"reason": reason})]
-        return []
+        return [("halt", {"reason": reason})]
 
     def _resend(self, now: float) -> Outputs:
-        """Re-send an estop or stop the adapter has not acknowledged yet."""
+        """Re-send an estop the adapter does not report yet, or a stop whose id it does not report yet."""
         out: Outputs = []
         if self.latched and not self._adapter_estop_seen and now - self._estop_sent_at >= RESEND_S - _EPS:
             self._estop_sent_at = now
             out.append(("estop", {"reason": self.latch_reason}))
-        if self._stop_hold(now) and now - self._stop_sent_at >= RESEND_S - _EPS:
+        reported = self.adapter is not None and self.adapter.stop is not None \
+            and self.adapter.stop.id == self._stop_id
+        if self._stop_hold(now) and not reported and now - self._stop_sent_at >= RESEND_S - _EPS:
             self._stop_sent_at = now
             out.append(("stop", {"id": self._stop_id}))
         return out

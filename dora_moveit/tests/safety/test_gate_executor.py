@@ -141,3 +141,18 @@ def test_motion_after_the_hold_runs_from_the_measured_position():
     assert st["state"] == "succeeded", st
     assert np.allclose(rig.q, Q1, atol=1e-3)
     assert all(np.max(np.abs(q - m)) < STEP_LIMIT for _, q, m in rig.forwarded)
+
+
+def test_second_execution_inside_the_halt_window_is_halted_too():
+    # stop, exec-1 at 0.14 s, exec-2 at 0.2 s, adapter confirms at 0.3 s. A global halt rate limit (0.2 s) once
+    # left exec-2 un-halted: the hold ended and it continued mid-path, ending `succeeded` after a skipped prefix.
+    rig = Rig()
+    rig.run_until(0.25, {
+        0.1: lambda r: r.route(r.gate.on_stop_request("s1", r.t)),
+        0.14: lambda r: r.trajectory(),
+        0.2: lambda r: r.trajectory(),
+    })
+    assert rig.gate.last_drop == "stop_pending"
+    rig.run_until(4.0, {0.3: lambda r: r.route(r.gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), r.t))})
+    _assert_no_resume(rig)
+    assert [t for t, r in rig.halts if r == "stop_pending" and t >= 0.2]  # exec-2 got its own halt

@@ -177,8 +177,8 @@ Tick rates:
   flows under `examples/` tick the executor at 50 ms (two ticks of margin; enough in simulation on one machine),
   `lm3_mujoco.yml` at 20 ms. For a real arm use 20 ms, or raise `SETPOINT_EXPIRY_S` (at most 1.0 s) together with
   a slower tick.
-- **Gate.** Its tick paces the `gate_status` heartbeat (at least every 0.2 s) and the re-sending of an
-  unacknowledged `stop` or `estop` (every 0.2 s); 50 ms, as in the in-tree flows, is enough.
+- **Gate.** Its tick paces the `gate_status` heartbeat (at least every 0.2 s) and the re-sending of a
+  `stop` or `estop` the adapter has not yet reported (every 0.2 s); 50 ms, as in the in-tree flows, is enough.
 - **Adapter.** Its control cycle must give `arm_joint_state` at 20 Hz or more.
 
 The adapter's `arm_joint_state` also feeds the planning scene (`robot_state`), the IK solver (`joint_state`) and
