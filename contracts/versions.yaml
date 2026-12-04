@@ -1,0 +1,27 @@
+# Interface versions of this dora-moveit: the one place the core declares them (rules: contracts/README.md;
+# history: contracts/CHANGELOG.md). Read by dora_moveit.description.versions: a package manifest's `requires`
+# (dora_moveit_package.yaml) is checked against these before any other file of the package is read.
+#
+# version      MAJOR.MINOR. Minor +1: an optional field, an enum value, an optional output. Major +1: a field
+#              removed or renamed, optional made required, a meaning or a unit changed. Only the current major
+#              is supported.
+# fingerprint  16 hex digits over the field table in code, or null: no field table in code, the document is the
+#              contract. A test fails when the code's fields change and this file does not: bump the version,
+#              add a CHANGELOG entry, then the new fingerprint.
+# doc          the document that defines the interface.
+interfaces:
+  arm_description:                 # <arm>.arm.yaml: joints, limits, link transforms, collision, named poses
+    version: "1.0"
+    owner: dora-moveit
+    doc: docs/ARM_DESCRIPTION.md
+    fingerprint: "969a59d006e3fd7d"
+  package_manifest:                # dora_moveit_package.yaml (same shape as Dora Nav's dora_nav_package.yaml)
+    version: "1.0"
+    owner: dora-moveit
+    doc: docs/INTEGRATION.md
+    fingerprint: "feedf72618d18e87"
+  port_types:                      # contracts/port_types.yaml: the core's ports, their encoding and units
+    version: "1.0"
+    owner: dora-moveit
+    doc: contracts/port_types.yaml
+    fingerprint: "fa8d79fdc1503b5e"

@@ -2,7 +2,10 @@
 # ========================
 
 # Dora-rs framework
-dora-rs>=0.3.0
+dora-rs>=1.1,<2
+
+# YAML for arm descriptions and package manifests
+pyyaml>=6
 
 # NumPy for numerical computations
 numpy>=1.20.0

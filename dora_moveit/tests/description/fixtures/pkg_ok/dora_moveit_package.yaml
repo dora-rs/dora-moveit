@@ -1,0 +1,9 @@
+# Test package: the reference arm (a made-up arm, not real hardware) in a package of its own.
+manifest_version: "1.0"
+package: ref-arm-dora-node
+requires:
+  arm_description: ">=1.0,<2"
+  port_types: ">=1.0,<2"
+verified: []
+provides:
+  arms: {ref_arm: arms/ref_arm.arm.yaml}
