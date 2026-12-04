@@ -3,12 +3,12 @@
     python tools/conformance/arm_l1/selftest.py [--work DIR] [--case NAME ...]
 
 Runs ``run.py``'s L1 run against the reference stand-ins (``dora_moveit/controller/reference_*.py``) on the
-reference arm ``ref_arm.arm.yaml``. Good stand-ins (both modes): every check PASS, or SKIP for the other mode.
-Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL, and the run must count as evidence: the
-target scenario ran with dora exit 0 and left a record and a truth log, the check did not fail for lack of data,
-and ``A2.state_format`` PASSed (a stand-in that crashed, e.g. on a renamed fault, is not a catch). Prints a
-table; the report is ``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is not; 2: usage
-or environment error.
+reference arm ``ref_arm_package/arms/ref_arm.arm.yaml``. Good stand-ins (both modes): every check PASS, or SKIP
+for the other mode. Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL, and the run must count
+as evidence: the target scenario ran with dora exit 0 and left a record and a truth log, the check did not fail
+for lack of data, and ``A2.state_format`` PASSed (a stand-in that crashed, e.g. on a renamed fault, is not a
+catch). Prints a table; the report is ``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is
+not; 2: usage or environment error.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ sys.path.insert(0, str(HERE.parent))
 from arm_l1.checks import CHECKS  # noqa: E402
 from arm_l1.run import UsageError, run_l1  # noqa: E402
 
-REF_ARM = HERE / "ref_arm.arm.yaml"
+REF_ARM = HERE.parent / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
 STAND_INS = {
     "setpoint": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_setpoint.py",
     "trajectory": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_trajectory.py",

@@ -14,7 +14,7 @@ from arm_l1 import run
 from arm_l1.run import UsageError, parse_overrides
 from dora_moveit.controller.messages import DEFAULTS
 
-REF_ARM = run.HERE / "ref_arm.arm.yaml"
+REF_ARM = run.HERE.parent / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
 
 
 def test_set_overrides_arrival_tolerance():

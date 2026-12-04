@@ -23,7 +23,7 @@ from arm_l1.scenarios import (
     status_pred,
 )
 
-REF_ARM = Path(__file__).resolve().parents[1] / "ref_arm.arm.yaml"
+REF_ARM = Path(__file__).resolve().parents[2] / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
 ARM = Arm.from_description(load_arm_description(REF_ARM))
 HOME = np.array([0.3, -0.4, 0.6, 0.0])
 
