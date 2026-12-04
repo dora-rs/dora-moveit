@@ -232,6 +232,7 @@ block.
       arm_joint_state: my_arm/arm_joint_state
       arm_status: my_arm/arm_status
       halt: arm_gate/halt
+      cartesian_trajectory: app/cartesian_trajectory   # only when the app uses MoveGroup (compute_cartesian_path)
       tick: dora/timer/millis/20                # example: one setpoint per tick in setpoint mode
     outputs: [setpoint_out, execution_status]           # trajectory mode: trajectory_out
     env: {ROBOT_DESCRIPTION: arms/my_arm.arm.yaml, ARM_CONTROLLER_MODE: setpoint}
@@ -250,7 +251,7 @@ Tick rates:
 - **Adapter.** Its control cycle must give `arm_joint_state` at 20 Hz or more.
 
 The adapter's `arm_joint_state` also feeds the planning scene (`robot_state`), the IK solver (`joint_state`) and
-`MoveGroup` (`arm_joint_state`); `MoveGroup` takes `gate_status` and sends the gate's three requests. Nothing
+`MoveGroup` (`arm_joint_state`); `MoveGroup` takes `gate_status`, sends the gate's three requests, and sends Cartesian paths (`cartesian_trajectory`) straight to the executor. Nothing
 reaches the adapter except through the gate. `<dora-moveit>` is the core checkout, relative to the dataflow file
 (or run the nodes as `path: python` with `args: -m dora_moveit.safety.arm_gate` and `-m
 dora_moveit.trajectory_execution.trajectory_executor`). The in-tree dataflows under [`examples/`](../examples/) are wired

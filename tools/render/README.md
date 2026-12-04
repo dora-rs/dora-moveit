@@ -42,7 +42,7 @@ on stderr; 1 the files could not be written.
   (`trajectory_out` in trajectory mode) goes to the gate, the gate's `joint_setpoint` (`joint_trajectory`),
   `stop`, `estop`, `release` go to `arm`. Timers: gate 50 ms, planning scene 1000 ms, executor 20 ms; the
   adapter's own tick is in its manifest `inputs`.
-- **App**: with `uses: [move_group]` it gets MoveGroup's full port set (plan, IK and scene requests, the gate's
+- **App**: with `uses: [move_group]` it gets MoveGroup's full port set (plan, IK and scene requests, the Cartesian path to the executor, the gate's
   stop / estop / release requests and their status inputs); without, it reads only `arm/arm_joint_state` and
   `arm/arm_status` and sends nothing to the core. Extra inputs (for example from a fragment) come from the
   manifest's `apps.<name>.inputs`.

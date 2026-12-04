@@ -80,6 +80,21 @@ def test_backbone_wiring_matches_contract(ref_pkg, tmp_path):
                if "ROBOT_DESCRIPTION" in n.get("env", {}))
 
 
+def test_move_group_app_sends_cartesian_trajectory(tmp_path):
+    """MoveGroup.compute_cartesian_path()/execute() send cartesian_trajectory; the executor must receive it."""
+    pkg = copy_pkg(tmp_path)
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws"))
+    assert "cartesian_trajectory" in nodes["app"]["outputs"]
+    assert nodes["trajectory_executor"]["inputs"]["cartesian_trajectory"] == "app/cartesian_trajectory"
+
+
+def test_plain_app_has_no_cartesian_input(ref_pkg, tmp_path):
+    r = render_flow([ref_pkg], FlowRequest(adapter="ref_fake", app="print_state"), tmp_path)
+    nodes = nodes_of(r)
+    assert "cartesian_trajectory" not in nodes["trajectory_executor"]["inputs"]
+    assert "cartesian_trajectory" not in nodes["app"].get("outputs", [])
+
+
 def test_setpoint_flow_with_move_group_matches_reference_wiring(tmp_path):
     """Every node's inputs and outputs as in the hand-written reference flow (setpoint mode, MoveGroup app)."""
     pkg = copy_pkg(tmp_path)
@@ -104,13 +119,15 @@ def test_setpoint_flow_with_move_group_matches_reference_wiring(tmp_path):
                       ["ik_solution", "ik_status"]),
         "trajectory_executor": ({"trajectory": "planner/trajectory", "arm_joint_state": "arm/arm_joint_state",
                                  "arm_status": "arm/arm_status", "halt": "arm_gate/halt",
+                                 "cartesian_trajectory": "app/cartesian_trajectory",
                                  "tick": "dora/timer/millis/20"},
                                 ["setpoint_out", "execution_status"]),
         "app": ({"arm_joint_state": "arm/arm_joint_state", "gate_status": "arm_gate/gate_status",
                  "plan_status": "planner/plan_status", "trajectory": "planner/trajectory",
                  "execution_status": "trajectory_executor/execution_status", "ik_solution": "ik_solver/ik_solution",
                  "ik_status": "ik_solver/ik_status", "command_result": "planning_scene/command_result"},
-                ["plan_request", "ik_request", "scene_command", "stop_request", "estop_request", "release_request"]),
+                ["plan_request", "ik_request", "scene_command", "stop_request", "estop_request", "release_request",
+                 "cartesian_trajectory"]),
     }
     desc = str(pkg.provides_arms["ref_arm"])
     assert all(n["env"]["ROBOT_DESCRIPTION"] == desc for n in nodes.values())
