@@ -1,5 +1,16 @@
 # Interface changes
 
+## 2026-12-03 (A3)
+
+- **`package_manifest` 1.1** (was 1.0). Minor: four optional keys under `provides`, the inputs of the dataflow
+  renderer. A 1.0 manifest loads unchanged.
+  - `provides.adapters`: adapter nodes (`arm`, `kind` real|fake|sim|read, `mode` setpoint|trajectory, `path` or
+    `module`, `args`, `env`, `inputs`, `outputs`, `tolerances`, `model`, `model_build`, `pinned`).
+  - `provides.apps`: application nodes (`path` or `module`, `args`, `env`, `uses`, `vars`, `inputs`).
+  - `provides.fragments`: name to YAML file.
+  - `provides.flows`: named presets (`adapter`, `app`, `fragments`, `set`, `planner`, `backbone`).
+  - A manifest 1.2 is rejected with the version message.
+
 ## 2026-12-02 (A2)
 
 The core talks to an arm only through the arm controller contract, behind the safety gate `arm_gate`.

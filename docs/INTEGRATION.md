@@ -9,7 +9,7 @@ controller now; further conformance levels and the manipulation API are added as
 | Interface | Version | Defined in |
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
-| Package manifest | 1.0 | this document |
+| Package manifest | 1.1 | this document |
 | Port types | 2.0 | [`contracts/port_types.yaml`](../contracts/port_types.yaml) |
 | Arm controller contract | 1.0 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
 
@@ -44,15 +44,76 @@ provides:
 | `requires` | yes | Interface name → version range. Ranges are comma-separated clauses `>=`, `>`, `<=`, `<`, `==` with `MAJOR` or `MAJOR.MINOR` (`<2` means `<2.0`). Anything else (`^1.0`, `1.x`, an empty string) is an error, never "satisfied". |
 | `verified` | no | Accepted combinations of a dora-moveit commit and a package commit. **Records only**: dora-moveit never reads them to decide compatibility. |
 | `provides.arms` | yes | Arm name → path of an arm description, relative to the package root. A path that leaves the package is rejected. |
+| `provides.adapters` | no (1.1) | Adapter nodes the dataflow renderer can place; see "Manifest 1.1" below. |
+| `provides.apps` | no (1.1) | Application nodes, with the variables a run may set. |
+| `provides.fragments` | no (1.1) | Fragment name → YAML file with extra nodes, relative to the package root. |
+| `provides.flows` | no (1.1) | Named presets: an adapter, an app, fragments, variable settings, planner and backbone. |
 
 Unknown keys are errors, with the key named.
+
+### Manifest 1.1: adapters, apps, fragments, flows
+
+The four new keys are optional: a 1.0 manifest loads unchanged (`Package.adapters` and the others are empty). A
+package that wants a generated dataflow declares them; without `provides.adapters` the renderer reports that the
+package declares no adapter nodes.
+
+```yaml
+manifest_version: "1.1"
+provides:
+  arms: {my_arm: arms/my_arm.arm.yaml}
+  adapters:
+    my_arm_real:
+      arm: my_arm                      # a name in provides.arms
+      kind: real                       # real | fake | sim | read (read: observes only, never enables)
+      mode: setpoint                   # setpoint | trajectory; not allowed when kind is read
+      path: nodes/my_arm.py            # or module: <python module>; exactly one of the two
+      args: ""                         # optional
+      env: {MY_BUS: can, MY_ENABLE: "1"}
+      inputs: {tick: dora/timer/millis/20}     # optional: inputs besides the contract ports
+      outputs: []                      # optional: outputs besides arm_joint_state, arm_status
+      tolerances: {arrival_tolerance: 0.04}    # optional: contract defaults (ContractDefaults field names)
+      pinned: [MY_ENABLE]              # optional: variables that must have a value in the generated env
+    my_arm_sim:
+      arm: my_arm
+      kind: sim
+      mode: setpoint
+      path: nodes/sim.py
+      model: build/my_arm.xml          # kind sim: required; relative to the package root, need not exist at load
+      model_build: "python tools/build_sim.py"  # optional: shown by L0 when the model is missing
+  apps:
+    joint_moves:
+      path: apps/joint_moves.py        # or module
+      uses: [move_group]               # only move_group
+      vars:                            # what --set and a preset's set may change
+        APP_SCALE: {default: "1.0"}
+        APP_PROBE: {default: "0", values: ["0", "1"]}
+  fragments: {extra: fragments/extra.yml}
+  flows:
+    my_arm_real: {adapter: my_arm_real, app: joint_moves, set: {APP_SCALE: "0.1"}}
+    my_arm_sim:  {adapter: my_arm_sim, app: joint_moves, planner: ompl, fragments: [extra]}
+```
+
+Rules, each reported with the manifest path and the key:
+
+- `kind` is one of `real`, `fake`, `sim`, `read`. `mode` is `setpoint` or `trajectory`, required except for `read`,
+  where it must be absent.
+- `path` and `module` (adapters and apps): exactly one. Paths are relative to the package root, must stay inside it
+  and the file must exist. The exception is an adapter's `model`: a missing file is reported by the L0 check, not
+  at load.
+- `kind: sim` needs `model`.
+- `tolerances` keys must be `ContractDefaults` field names; values are positive finite numbers.
+- `uses` allows only `move_group`.
+- A preset's `adapter`, `app` and `fragments` must name entries of the package. `planner` is `simple` (default) or
+  `ompl`. `backbone` is `full` (default) or `none`; `none` needs an adapter with `kind: read`.
+- A preset's `set` keys must be declared in the app's `vars`, and values must be in `values` when it is given.
+- `adapters.<name>.arm` must be in `provides.arms`.
 
 ### What dora-moveit checks, in this order
 
 1. The manifest exists and `manifest_version` is one dora-moveit reads.
 2. Every `requires` entry is an interface dora-moveit has, at a version inside the range. Every unmet entry is
    reported as "the package needs X range, this dora-moveit has X version".
-3. The manifest has only known keys. (After the version checks: a manifest for a newer dora-moveit may carry keys
+3. The manifest has only known keys (including those of the 1.1 entries). (After the version checks: a manifest for a newer dora-moveit may carry keys
    this one does not know, and gets the version message instead.)
 4. Only then are the package's other files looked at: each `provides.arms` path must be inside the package and
    exist. An arm description is parsed when it is used (`Package.arm(name)`), and its own `version` is checked
