@@ -30,7 +30,7 @@ from dora_moveit.controller.truth import TruthLog, read_truth
 from dora_moveit.description.arm import load_arm_description
 
 REPO = Path(__file__).resolve().parents[3]
-REF_ARM = REPO / "tools" / "conformance" / "arm_l1" / "ref_arm.arm.yaml"
+REF_ARM = REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
 DT = 0.01
 
 

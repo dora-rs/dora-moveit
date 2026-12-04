@@ -32,6 +32,7 @@ from dora import Node
 from dora_moveit.config import load_config
 from dora_moveit.config import is_dual_arm, get_arm_config
 from dora_moveit.controller.state_input import StateInput, description_from_env
+from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
 from dora_moveit.ik_solver.advanced_ik_solver import TracIKSolver, DifferentialEvolutionIKSolver, IKRequest, IKResult
 
 
@@ -366,7 +367,7 @@ def main():
     config = load_config()
     # Solver selectable via IK_SOLVER_TYPE env (default "tracik" for back-compat).
     # "de" / "simple" use the pure-numpy NumericalIKSolver — no tracikpy needed.
-    solver_type = os.environ.get("IK_SOLVER_TYPE", "tracik")
+    solver_type = os.environ.get("IK_SOLVER_TYPE", DEFAULT_SOLVER_TYPE)
     ik_op = IKOperator(num_joints=config.NUM_JOINTS, solver_type=solver_type)
     description = description_from_env()
     state_input = StateInput.from_description(description, "IK")

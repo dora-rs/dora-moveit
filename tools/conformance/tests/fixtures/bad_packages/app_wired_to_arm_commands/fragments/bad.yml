@@ -1,0 +1,6 @@
+# Bad on purpose: a node that reads the app's stop request and outputs `stop` (the arm's command port name).
+nodes:
+  - id: app2
+    path: dynamic
+    inputs: {stop_request: app/stop_request}
+    outputs: [stop]

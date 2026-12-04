@@ -1,0 +1,5 @@
+# Bad on purpose: a fragment node that outputs the arm's command port name.
+nodes:
+  - id: injector
+    path: dynamic
+    outputs: [joint_setpoint]

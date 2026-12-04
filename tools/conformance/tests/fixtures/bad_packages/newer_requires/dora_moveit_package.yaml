@@ -1,0 +1,41 @@
+# The reference arm package: a made-up arm (not real hardware) packaged the way a real arm package is, so that the
+# renderer and the conformance checks can be run and tested without any robot repository. Manifest 1.1
+# (docs/INTEGRATION.md). The adapters are the core's reference stand-in (dora_moveit.controller.reference_setpoint),
+# an ideal simulated arm that keeps the arm controller contract.
+manifest_version: "1.1"
+package: ref-arm-package
+requires:
+  arm_description: ">=2.0,<3"
+  port_types: ">=2.0,<3"
+  arm_controller_contract: ">=1.0,<2"
+verified: []
+provides:
+  arms: {ref_arm: arms/ref_arm.arm.yaml}
+  adapters:
+    ref_fake:                       # the fake hardware L1 runs against
+      arm: ref_arm
+      kind: fake
+      mode: setpoint
+      module: dora_moveit.controller.reference_setpoint
+      inputs: {tick: dora/timer/millis/20}
+    ref_read:                       # observes only: no command input is wired (backbone none)
+      arm: ref_arm
+      kind: read
+      pinned: [REF_ENABLE]            # an enable-like variable the dataflow must always write explicitly
+      env: {REF_ENABLE: "0"}
+      module: dora_moveit.controller.reference_setpoint
+      inputs: {tick: dora/timer/millis/20}
+    ref_sim:                        # MuJoCo model generated from the arm description (tools/description/to_mjcf.py)
+      arm: ref_arm
+      kind: sim
+      mode: setpoint
+      module: dora_mujoco.main
+      model: sim/ref_arm.xml
+      env: {MODEL_NAME: "@MODEL@", SIM_INITIAL_POSE: home, MUJOCO_HEADLESS: "1"}
+      inputs: {tick: dora/timer/millis/20}
+  apps:
+    print_state: {path: apps/print_state.py}
+  flows:
+    ref_fake: {adapter: ref_fake, app: print_state}
+    ref_read: {adapter: ref_read, app: print_state, backbone: none}
+    ref_sim: {adapter: ref_sim, app: print_state}
