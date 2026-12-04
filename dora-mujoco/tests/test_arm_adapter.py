@@ -297,6 +297,29 @@ def test_stop_confirmed_only_once_still_over_the_last_tick(gen72, seconds, until
     assert np.max(np.abs(gen72.q() - at_confirm)) < 0.002
 
 
+@pytest.mark.parametrize("kind", ["stop", "estop"])
+def test_brake_of_a_light_wrist_with_a_stiff_servo(kind):
+    # LM3's wrist: velocity gain kv 250-300 on 4e-4..1e-2 kg m^2 with force limits of 20-100 N*m. Braked from the L1
+    # ramp's speed (about 2.2 rad/s), kv x velocity is far above the force limit. The servo must not take part in the
+    # brake: a clamped force is integrated explicitly and turns the wrist's velocity around every physics step, a
+    # cycle (|qvel| 3-5 rad/s, 0.005 rad) that outlasts the brake, so the stop was never confirmed.
+    lm3 = Rig(LM3_XML, LM3_DESC, LM3_MAP, pose="safe")
+    lm3.tick(2)
+    q0 = lm3.q()
+    lm3.stream(q0, _l1_ramp_target(lm3), 1.6, until=0.5)
+    assert np.max(np.abs(lm3.sim.data.qvel)) > 2.0
+    getattr(lm3.core, f"on_{kind}")("s1" if kind == "stop" else "test", lm3.t)
+    for _ in range(200):
+        lm3.tick()
+        if getattr(lm3.status(), kind).state != "issued":
+            break
+    assert getattr(lm3.status(), kind).state == "confirmed"
+    at_confirm = lm3.q()
+    lm3.tick(100)
+    assert np.max(np.abs(lm3.sim.data.qvel)) < 0.01
+    assert np.max(np.abs(lm3.q() - at_confirm)) < 0.002
+
+
 def test_estop_latched_until_release(gen72):
     gen72.tick(2)
     q0 = gen72.q()

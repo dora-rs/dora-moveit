@@ -158,8 +158,8 @@ What the simulated arm does in this mode:
 - The arm joints' gravity and other bias forces are compensated, as a real arm's servo does.
 - The arm joints' damping (10 for every hinge in this node) is lowered to half of force limit / description
   velocity where that is smaller, so that a joint can reach its description velocity.
-- `stop`, `estop` and an expired setpoint brake the arm (raised damping, time constant about 5 ms) and hold it
-  where it came to rest. A stop or estop is reported `confirmed` once every joint is slower than 0.05 rad/s, both
+- `stop`, `estop` and an expired setpoint brake the arm (raised damping, time constant about 5 ms; the position
+  servos add no force while braking, their `kv` included) and hold it where it came to rest. A stop or estop is reported `confirmed` once every joint is slower than 0.05 rad/s, both
   measured now and on average over the last tick.
 
 L1 (from the repository root; about 30 s):

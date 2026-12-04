@@ -12,12 +12,17 @@ How the core's commands are carried out:
   as D4), like a servo drive's limits: a smooth stream of setpoints within the limits is followed closely (the
   setpoints' velocity is fed forward), a step is not passed on as a jump. Without the profile a MuJoCo position
   servo given a 1.2 rad step reaches twice the description's velocity.
-- ``hold`` and ``estop``: brake, then hold where the arm came to rest. While braking, ``ctrl`` follows the measured
-  position every physics step, so the servo adds no spring force, and the arm joints' damping is raised so that
-  each stops with a time constant of about ``BRAKE_TAU_S``; once every arm joint is slower than
-  ``BRAKE_REST_VELOCITY`` (or after ``BRAKE_MAX_S``), the damping is put back and ``ctrl`` stays at that position.
-  Holding the position measured when the hold began would make a moving arm overshoot and come back, and it would
-  still move after its stop was confirmed.
+- ``hold`` and ``estop``: brake, then hold where the arm came to rest. While braking the servo adds no force:
+  ``ctrl`` follows the measured position every physics step (no spring force) and the arm actuators' velocity gain
+  (``kv``) is set to zero; the arm joints' damping is raised so that each stops with a time constant of about
+  ``BRAKE_TAU_S``. Once every arm joint is slower than ``BRAKE_REST_VELOCITY`` (or after ``BRAKE_MAX_S``), damping
+  and ``kv`` are put back and ``ctrl`` stays at that position. Holding the position measured when the hold began
+  would make a moving arm overshoot and come back, and it would still move after its stop was confirmed.
+  Why ``kv`` is off: with ``ctrl`` at the measured position the servo's force is ``-kv * qvel``, which on a stiff
+  servo (LM3's wrist: kv 250 against a 20 N*m force limit) is clamped to the force limit. MuJoCo integrates a
+  clamped force explicitly (no velocity derivative), and on a light joint (inertia far below ``timestep * kv``) it
+  turns the velocity around every physics step: a cycle of a few rad/s that outlasts the brake and the hold. The
+  joint damping is never clamped and always integrated implicitly.
 - The core judges "still" (stop and estop ``confirmed``) by the larger of the measured velocity and the mean speed
   over the last tick, so a decelerating arm is not reported still while it covered more than ``stop_velocity``
   per second in the last control period.
@@ -260,6 +265,8 @@ class MujocoArmAdapter:
         self.map, self.core, self.wall = joint_map, core, wall
         self._dofs = np.concatenate([joint_map.qvel_index[c] for c in joint_map.spec])
         self._damping = self.model.dof_damping[self._dofs].copy()  # the arm joints' damping outside a brake
+        self._acts = np.concatenate([joint_map.ctrl_index[c] for c in joint_map.spec])
+        self._kv = self.model.actuator_biasprm[self._acts, 2].copy()  # -kv of the arm's servos outside a brake
         # raising damping is stable only where MuJoCo integrates it implicitly (not RK4)
         self._can_brake = int(self.model.opt.integrator) != int(mujoco.mjtIntegrator.mjINT_RK4)
         for c in joint_map.spec:
@@ -361,9 +368,11 @@ class MujocoArmAdapter:
         if self._can_brake:
             inertia = _mass_diagonal(self.model, self.data)[self._dofs]
             self.model.dof_damping[self._dofs] = np.maximum(self._damping, inertia / BRAKE_TAU_S)
+            self.model.actuator_biasprm[self._acts, 2] = 0.0  # the servo adds no damping force (module doc)
 
     def _end_brake(self) -> None:
         self.model.dof_damping[self._dofs] = self._damping
+        self.model.actuator_biasprm[self._acts, 2] = self._kv
 
     def physics_step(self, step_fn: Optional[Callable[[], None]] = None) -> None:
         """One physics step with the arm's bias forces compensated and the brake carried out."""
