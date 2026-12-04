@@ -201,7 +201,8 @@ def test_pinned_default_only_applies_to_rendered_side_and_backbone(tmp_path):
         "app: env.ARM_CONTROLLER_TIMING: (missing) != 'exact'"]
 
 
-MG_OUTPUTS = ["plan_request", "ik_request", "scene_command", "stop_request", "estop_request", "release_request"]
+MG_OUTPUTS = ["plan_request", "ik_request", "scene_command", "stop_request", "estop_request", "release_request",
+              "cartesian_trajectory"]
 
 
 def test_move_group_app_config_module_is_a_pinned_default(tmp_path):

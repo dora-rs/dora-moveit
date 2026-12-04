@@ -82,7 +82,7 @@ MOVE_GROUP_INPUTS: Dict[str, str] = {
     "command_result": "planning_scene/command_result",
 }
 MOVE_GROUP_OUTPUTS = ["plan_request", "ik_request", "scene_command", "stop_request", "estop_request",
-                      "release_request"]
+                      "release_request", "cartesian_trajectory"]
 # What any other app reads; it sends nothing to the core.
 PLAIN_APP_INPUTS: Dict[str, str] = {"arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"}
 ADAPTER_OUTPUTS = ["arm_joint_state", "arm_status"]
@@ -518,7 +518,9 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
                       {"IK_SOLVER_TYPE": DEFAULT_SOLVER_TYPE, CONFIG_MODULE_ENV: ""}),
             core_node("trajectory_executor",
                       {"trajectory": "planner/trajectory", "arm_joint_state": "arm/arm_joint_state",
-                       "arm_status": "arm/arm_status", "halt": "arm_gate/halt", "tick": EXECUTOR_TICK},
+                       "arm_status": "arm/arm_status", "halt": "arm_gate/halt",
+                       **({"cartesian_trajectory": "app/cartesian_trajectory"} if mg else {}),
+                       "tick": EXECUTOR_TICK},
                       ["setpoint_out" if setpoint else "trajectory_out", "execution_status"], executor_env),
         ]
 
