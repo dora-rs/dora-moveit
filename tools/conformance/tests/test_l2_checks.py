@@ -267,7 +267,7 @@ def test_selftest_l0_cases(tmp_path):
 
     assert selftest.main(["--level", "0", "--work", str(tmp_path)]) == 0
     rep = json.loads((tmp_path / "selftest_report.json").read_text())
-    assert len(rep["cases"]) == 9 and all(r["ok"] for r in rep["cases"])
+    assert len(rep["cases"]) == 11 and all(r["ok"] for r in rep["cases"])
 
 
 # ------------------------------------------------------------------------------------------------ tolerances
@@ -311,3 +311,12 @@ def test_set_stop_timeout_reaches_the_app(tmp_path):
 
     assert float(app_env({})["L2_STOP_CONFIRM_TIMEOUT_S"]) == DEFAULTS.stop_confirm_timeout_s
     assert float(app_env({"stop_confirm_timeout_s": 4.0})["L2_STOP_CONFIRM_TIMEOUT_S"]) == 4.0
+
+
+def test_l2_app_config_module_written_empty_by_the_renderer(tmp_path, monkeypatch):
+    """The L2 app is a MoveGroup app: the renderer writes ROBOT_CONFIG_MODULE empty, whatever the shell exports."""
+    from dora_moveit.description.package import load_package
+
+    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "some.robot.config")
+    r = suite.render_l2([load_package(REF)], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
+    assert next(n for n in r.dataflow["nodes"] if n["id"] == "app")["env"]["ROBOT_CONFIG_MODULE"] == ""

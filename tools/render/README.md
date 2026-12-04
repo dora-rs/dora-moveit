@@ -51,31 +51,51 @@ on stderr; 1 the files could not be written.
 - **Env, written out in full**: the adapter's `env`, the app's `env` and every `vars` entry (default or set value),
   and every variable a core node reads. `ROBOT_DESCRIPTION` (the arm description, absolute) goes on every core
   node, `arm` and `app`. Each core node also gets `DORA_MOVEIT_CONTRACTS` (the absolute contracts directory
-  this core renders with). The nodes that call `load_config()` (planning scene, planner, IK, executor) get
-  `ROBOT_CONFIG_MODULE: ""`, which counts as unset. The rest: `ARM_GATE_MODE: local`, `PLANNER_TYPE`,
+  this core renders with). The nodes that call `load_config()` (planning scene, planner, IK, executor, and an
+  app with `uses: [move_group]`, whose MoveGroup calls it too) get `ROBOT_CONFIG_MODULE: ""`, which counts as
+  unset; such an app may not set it itself. The rest: `ARM_GATE_MODE: local`, `PLANNER_TYPE`,
   `IK_SOLVER_TYPE` (its default, `tracik`), and on the executor `ARM_CONTROLLER_MODE`, `ARM_CONTROLLER_TIMING`,
   `EXEC_VELOCITY_SCALE`, `EXEC_ACCEL_SCALE` and all four tolerance variables. These take the executor's own
   defaults (`ExecutorConfig.from_env`; contract `DEFAULTS` for the tolerances) with the adapter's `tolerances`
   applied (`arrival_tolerance` → `ARRIVAL_TOLERANCE`, `arrival_timeout_s` → `ARRIVAL_TIMEOUT_S`,
   `setpoint_expiry_s` → `SETPOINT_EXPIRY_S`, `start_limit_tolerance` → `START_LIMIT_TOLERANCE`). Any other
-  tolerance is refused, because the executor does not read it. Nothing comes from the environment of the shell
-  that renders. Dora hands that environment to every node, so the values written in the file are what override
-  it (a read-only adapter's `ENABLE: "0"`, say). A variable an adapter lists in `pinned` must be in its `env`.
+  tolerance is refused, because the executor does not read it. Nothing written into a node comes from the
+  environment of the shell that renders, with one exception: `DORA_MOVEIT_CONTRACTS`, when set, chooses the
+  contracts directory the renderer loads packages and versions against and writes into the core nodes
+  (`contracts_dir()`; `compare.py` and the conformance checks read it the same way); unset, it is the core
+  checkout's `contracts/`. Dora hands the shell's environment to every node, so the values written in the file
+  are what override it (a read-only adapter's `ENABLE: "0"`, say). A variable an adapter lists in `pinned` must
+  be in its `env`.
 - **Known hand-off (A4):** `ARM_CONTROLLER_TIMING` is always written as `exact`. The manifest has no key in A3 for
   a trajectory-mode adapter whose controller does its own timing (`controller`). Such packages wait for A4.
 - **Placeholders** in env values and args: `@PKG@` (root of the package the text comes from), `@WORKSPACE@`,
-  `@FLOW_DIR@` (`WS/flows/<name>`), `@MODEL@` (the adapter's `model`), all expanded to absolute paths.
+  `@FLOW_DIR@` (`WS/flows/<name>`), `@MODEL@` (the adapter's `model`), all expanded to absolute paths. Write a
+  path into the package as `@PKG@/...`: a bare relative path in an adapter's or app's `env` or `args` is passed
+  through as written, and the node resolves it against its working directory, which is the generated flow's
+  directory (`WS/flows/<name>`), not the package.
 - **Fragments** (`provides.fragments`, a YAML file with only `nodes:`) are merged by node id. Node paths are
   relative to the fragment file and must stay in the package (a bare name that is no file there, such as an
   executable on `PATH`, is kept as written). A fragment may not use a backbone id or `app`, may not output a
   contract command port name, and its outputs may not feed any input of the backbone or of `arm`, except an extra
-  `arm` input the adapter declares in its manifest `inputs` (never a command port).
+  `arm` input the adapter declares in its manifest `inputs` (never a command port). Known limit: a fragment node
+  may itself read core outputs (`planner/trajectory`, `app/...`) and re-emit them to such a declared `arm` input;
+  the renderer and L0 do not follow data through a fragment. Fragments are package code, trusted like the
+  adapter.
 
 Refused, each with the manifest file and key: unknown or duplicate names across packages, a package without
 `provides.adapters` (manifest 1.0), `--set` of an undeclared variable or a value outside its `values`, a package
-setting `ROBOT_DESCRIPTION`, an adapter `inputs` entry on a contract command port, an app input clashing with
-the core's wiring, a read adapter with the backbone or a non-read adapter without it, a MoveGroup app without
-the backbone.
+setting `ROBOT_DESCRIPTION` (or a MoveGroup app setting `ROBOT_CONFIG_MODULE`), an adapter `inputs` entry on a
+contract command port, an adapter `inputs` entry from a core node other than `arm_gate` (`planning_scene`,
+`planner`, `ik_solver`, `trajectory_executor`, `app`: the arm reads the core only through the gate; timers,
+fragment outputs and the gate's other outputs such as `gate_status` are allowed), an app input clashing with the
+core's wiring, a read adapter with the backbone or a non-read adapter without it, a MoveGroup app without the
+backbone.
+
+Before a flow is returned (and so before anything is written), the renderer runs the checks conformance L0 runs
+on it (`dora_moveit.render.wiring`): every input comes from a node and output that exist, and the safety wiring
+of `static.safety_wiring` holds (the arm's commands only from `arm_gate`, the arm reads no other core node,
+only `arm` reads the gate's command outputs, only the gate reads the executor's setpoint / trajectory output, no
+non-core node feeds a core node). A flow that fails is refused with `flow <name>: nodes: <problems>`.
 
 Every Python node runs with the rendering interpreter: core nodes and `module:` adapters and apps as
 `<python> -m <module>`; an adapter, app or fragment node whose path is a `.py` file as `path: <python>`,
@@ -94,4 +114,5 @@ Nodes are matched by id; paths are resolved against each file's directory; a thi
 `-m dora_moveit.nodes.<node>`; `path: X.py` equals `path: <python>, args: X.py`; inputs, outputs and env are
 compared (`ROBOT_DESCRIPTION` by parsed content); order and comments are ignored. Each difference is one line,
 `<node>: <field>: <hand value> != <rendered value>`. Variables only the renderer pins, at the value the core node
-uses anyway, are listed as `pinned default:` and do not count. Exit 0 = no differences, 1 = differences, 2 = error.
+uses anyway, are listed as `pinned default:` and do not count; so is `ROBOT_CONFIG_MODULE: ""` on a rendered
+MoveGroup `app` (one with every MoveGroup output). Exit 0 = no differences, 1 = differences, 2 = error.

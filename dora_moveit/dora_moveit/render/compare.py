@@ -10,7 +10,9 @@ directory of their own file. Which interpreter runs a ``.py`` file is not compar
 
 Pinned defaults: the renderer writes every variable a core node reads (``b`` is the rendered side). With ``ignore_pinned_defaults`` (the
 default) an env variable that is only in ``b``, on a backbone node, with the value the node uses anyway when
-it is unset, is not a difference; it is listed in ``Comparison.pinned_defaults``.
+it is unset, is not a difference; it is listed in ``Comparison.pinned_defaults``. The same holds for
+``ROBOT_CONFIG_MODULE: ""`` on the node ``app`` when ``b`` gives it MoveGroup's outputs (an app with
+``uses: [move_group]``, which calls ``load_config()`` like the core nodes).
 
 A difference is the line ``<node id>: <field>: <a's value> != <b's value>`` (``(missing)`` for an absent one).
 """
@@ -30,7 +32,7 @@ import yaml
 from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contracts_dir
 from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
 from dora_moveit.nodes import NODE_MODULES
-from dora_moveit.render.render import CONFIG_MODULE_ENV
+from dora_moveit.render.render import CONFIG_MODULE_ENV, MOVE_GROUP_OUTPUTS
 from dora_moveit.trajectory_execution.trajectory_executor import ExecutorConfig
 
 MISSING = "(missing)"
@@ -161,6 +163,7 @@ def _core_defaults() -> Dict[str, Dict[str, str]]:
         contracts = ""
     common = {CONFIG_MODULE_ENV: "", CONTRACTS_ENV: contracts}
     defaults = {nid: dict(common) for nid in NODE_MODULES}
+    defaults["app"] = {CONFIG_MODULE_ENV: ""}  # only for a MoveGroup app (_is_move_group_app)
     defaults["arm_gate"]["ARM_GATE_MODE"] = "local"
     defaults["planner"]["PLANNER_TYPE"] = "simple"
     defaults["ik_solver"]["IK_SOLVER_TYPE"] = DEFAULT_SOLVER_TYPE
@@ -170,6 +173,11 @@ def _core_defaults() -> Dict[str, Dict[str, str]]:
         "ARRIVAL_TOLERANCE": cfg.arrival_tolerance, "ARRIVAL_TIMEOUT_S": cfg.arrival_timeout_s,
         "SETPOINT_EXPIRY_S": cfg.setpoint_expiry_s, "START_LIMIT_TOLERANCE": cfg.start_limit_tolerance})
     return defaults
+
+
+def _is_move_group_app(nid: str, node: dict) -> bool:
+    """The rendered ``app`` node of an app with ``uses: [move_group]`` (it has every MoveGroup output)."""
+    return nid == "app" and set(MOVE_GROUP_OUTPUTS) <= set(node.get("outputs") or [])
 
 
 def _is_default(nid: str, key: str, value: Any, defaults: Dict[str, Dict[str, str]]) -> bool:
@@ -223,7 +231,8 @@ def compare(a: Path, b: Path, ignore_pinned_defaults: bool = True) -> Comparison
                     _robot_description_equal(va, vb):
                 continue
             line = f"{nid}: {key}: {_show(va)} != {_show(vb)}"
-            if key.startswith("env.") and nid in NODE_MODULES and va is MISSING and vb is not MISSING:
+            if key.startswith("env.") and va is MISSING and vb is not MISSING and \
+                    (nid in NODE_MODULES or _is_move_group_app(nid, nodes_b[nid])):
                 if ignore_pinned_defaults and _is_default(nid, key[4:], vb, defaults):
                     result.pinned_defaults.append(line)
                     continue

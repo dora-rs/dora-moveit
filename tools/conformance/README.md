@@ -23,11 +23,15 @@ also applied to the L0 renders.
 | `static.description` | the arm's description loads; named poses are inside the limits |
 | `static.adapters` | the arm has a `fake` adapter; every adapter's `module`/`path` is found, `mode` is legal; a `sim` adapter's model file exists (else the message gives its `model_build`) |
 | `static.apps` | app paths/modules exist, `uses` is legal, `vars` defaults are among their `values` |
-| `static.render` | every manifest flow, plus the arm's fake and sim adapters, renders in memory into a valid dataflow (sources and outputs exist, ids unique) |
-| `static.safety_wiring` | in every rendered flow: the arm's command inputs come only from `arm_gate`; only the gate reads the executor's setpoint/trajectory; no non-core node feeds a core node; no command port in a `backbone: none` flow (`check_safety_wiring(dataflow)`) |
+| `static.render` | every manifest flow, plus the arm's fake and sim adapters, renders in memory into a valid dataflow (sources and outputs exist, ids unique); FAIL when no flow can be rendered at all (for example a package that declares no app) |
+| `static.safety_wiring` | in every rendered flow: the arm's command inputs come only from `arm_gate`; no `arm` input comes from another core node (`planning_scene`, `planner`, `ik_solver`, `trajectory_executor`, `app`; timers, fragment nodes and the gate's other outputs are allowed); only `arm` reads the gate's command outputs; only the gate reads the executor's setpoint/trajectory; no non-core node feeds a core node; no command port in a `backbone: none` flow (`check_safety_wiring(dataflow)`, in `dora_moveit.render.wiring`; the renderer runs it too and refuses such a flow, so a package that wires one fails `static.render`) |
 | `static.ports` | every port the core backbone connects is in `contracts/port_types.yaml` and not deprecated |
-| `static.safety_env` | each variable an adapter lists in `pinned` is written, with a value, in the rendered `arm` env (`check_safety_env`) |
+| `static.safety_env` | each variable an adapter lists in `pinned` is written, with a value, in the rendered `arm` env (`check_safety_env`); every `kind: read` adapter of the arm pins at least one variable (its enable); a `kind: real` adapter that pins nothing is a note in the PASS detail |
 | `static.core_untouched` | the core checkout is unchanged by the whole run (L0, and the dora runs of L1 and L2): `git status --porcelain --untracked-files=all` before L0 and after the last level (file mtimes when it is not a git checkout); printed last |
+
+Known limit of `static.safety_wiring`: a fragment node may read core outputs (`planner/trajectory`, `app/...`) and
+re-emit them to an input the adapter declares; the check does not follow data through a fragment. Fragments are
+package code and are trusted like the adapter.
 
 ## L1: the adapter against the contract, fake arm (dora)
 

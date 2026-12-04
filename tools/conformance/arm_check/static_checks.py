@@ -16,7 +16,6 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 from dora_moveit.description.arm import DescriptionError
 from dora_moveit.description.package import Package, PackageError, load_package
 from dora_moveit.description.ports import load_port_types
-from dora_moveit.render.merge import BACKBONE_IDS, CONTRACT_COMMAND_PORTS
 from dora_moveit.render.render import (
     ADAPTER_OUTPUTS,
     TOLERANCE_ENV,
@@ -26,71 +25,15 @@ from dora_moveit.render.render import (
     render_flow,
     request_from_preset,
 )
+from dora_moveit.render.wiring import SKELETON, check_safety_wiring, dataflow_problems, edges
 
 from arm_check.report import Check
 
-# The core's own nodes behind the gate; ``arm`` (the package's adapter) and ``app`` are the other two backbone ids.
-SKELETON = tuple(i for i in BACKBONE_IDS if i not in ("arm", "app"))
-EXECUTOR_OUT = ("setpoint_out", "trajectory_out")
+# The wiring checks (check_safety_wiring, dataflow_problems) are the renderer's: render_flow refuses a flow that fails
+# them, and L0 runs them again on every flow it renders.
 
 
-def _split(src: str) -> Tuple[str, str]:
-    node, _, out = str(src).partition("/")
-    return node, out
-
-
-def _edges(dataflow: Mapping) -> List[Tuple[str, str, str, str]]:
-    """``(consumer, input key, source node, source output)`` of every input that comes from a node (not a timer)."""
-    out = []
-    for n in dataflow.get("nodes", []):
-        for key, src in (n.get("inputs") or {}).items():
-            sn, so = _split(src)
-            if sn != "dora":
-                out.append((n["id"], key, sn, so))
-    return out
-
-
-# ------------------------------------------------------------------------------------------------ wiring
-
-
-def check_safety_wiring(dataflow: Mapping) -> List[str]:
-    """Problems with how a generated dataflow wires the arm's commands; empty means safe.
-
-    - the arm's command inputs (``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``release``) come
-      only from ``arm_gate``;
-    - nothing but the arm reads the gate's command outputs, and nothing but the gate reads the executor's
-      setpoint / trajectory output;
-    - no node outside the core backbone feeds an input of a core node (fragments may feed the app and the
-      arm's declared non-command inputs);
-    - no node outside the gate outputs a command port name;
-    - a flow without the gate (``backbone: none``) has no command port at all.
-    """
-    ids = {n["id"] for n in dataflow.get("nodes", [])}
-    gated = "arm_gate" in ids
-    problems: List[str] = []
-    for n in dataflow.get("nodes", []):
-        nid = n["id"]
-        for out in n.get("outputs") or []:
-            if out in CONTRACT_COMMAND_PORTS and (nid != "arm_gate" or not gated):
-                problems.append(f"node {nid!r} outputs {out!r}, a command port name"
-                                + ("" if gated else " (a flow without arm_gate has no command port)"))
-        if nid == "arm":
-            for key, src in (n.get("inputs") or {}).items():
-                sn, _ = _split(src)
-                if key in CONTRACT_COMMAND_PORTS and (sn != "arm_gate" or not gated):
-                    problems.append(f"arm input {key!r} comes from {src!r}; command inputs may only come from "
-                                    f"arm_gate" + ("" if gated else " (and this flow has none)"))
-    for consumer, key, sn, so in _edges(dataflow):
-        if sn == "arm_gate" and so in CONTRACT_COMMAND_PORTS and consumer != "arm":
-            problems.append(f"node {consumer!r} input {key!r} reads arm_gate/{so}; only arm may read the gate's "
-                            f"command outputs")
-        if sn == "trajectory_executor" and so in EXECUTOR_OUT and consumer != "arm_gate":
-            problems.append(f"node {consumer!r} input {key!r} reads trajectory_executor/{so}; only arm_gate may "
-                            f"read it")
-        if consumer in SKELETON and sn not in BACKBONE_IDS:
-            problems.append(f"core node {consumer!r} input {key!r} comes from {sn}/{so}, a node outside the core "
-                            f"backbone")
-    return problems
+# ------------------------------------------------------------------------------------------------ env
 
 
 def check_safety_env(dataflow: Mapping, pinned: Sequence[str]) -> List[str]:
@@ -255,20 +198,33 @@ def _requests(packages: Sequence[Package], arm: str) -> List[Tuple[str, FlowRequ
     return out
 
 
-def _dataflow_problems(df: Mapping) -> List[str]:
-    nodes = df.get("nodes", [])
-    problems, seen = [], set()
-    for n in nodes:
-        if n["id"] in seen:
-            problems.append(f"node id {n['id']!r} appears twice")
-        seen.add(n["id"])
-    outputs = {n["id"]: n.get("outputs") for n in nodes}
-    for consumer, key, sn, so in _edges(df):
-        if sn not in outputs:
-            problems.append(f"{consumer}/{key}: source node {sn!r} does not exist")
-        elif so not in (outputs[sn] or []):
-            problems.append(f"{consumer}/{key}: node {sn!r} declares no output {so!r}")
-    return problems
+def _why_no_flow(packages: Sequence[Package], arm: str) -> str:
+    if not any(p.apps for p in packages):
+        return ("the package declares no app" if len(packages) == 1 else "none of the packages declares an app") + \
+            " (a flow is an adapter and an app: manifest 1.1 provides.apps)"
+    return (f"no flow preset, and arm {arm!r} has no fake or sim adapter to render with an app "
+            f"(manifest 1.1 provides.flows / provides.adapters)")
+
+
+def check_adapter_pins(packages: Sequence[Package], arm: str,
+                       flows: Mapping[str, Rendered]) -> Tuple[List[str], List[str]]:
+    """``(problems, notes)`` on what the hardware adapters pin: every adapter of the arm and every adapter a rendered
+    flow uses. A ``read`` adapter that pins nothing is a problem (its enable variable(s) must be written, so an
+    exported enable cannot power the arm in a read-only flow); a ``real`` one that pins nothing is a note."""
+    used = {r.record["adapter"]["name"] for r in flows.values()}
+    adapters = {a.name: a for p in packages for a in p.adapters.values() if a.arm == arm or a.name in used}
+    problems, notes = [], []
+    for name in sorted(adapters):
+        a = adapters[name]
+        if a.pinned:
+            continue
+        if a.kind == "read":
+            problems.append(f"adapter {name} (kind read) pins no variable: a read adapter must pin its enable "
+                            f"variable(s)")
+        elif a.kind == "real":
+            notes.append(f"adapter {name} (kind real) pins no variable; a variable the shell exports (enable, bus) "
+                         f"reaches it unless the manifest writes and pins it")
+    return problems, notes
 
 
 def check_ports(flows: Mapping[str, Rendered]) -> Check:
@@ -282,7 +238,7 @@ def check_ports(flows: Mapping[str, Rendered]) -> Check:
             problems.append(f"flow {flow}: {what} {port!r} is deprecated in port_types.yaml ({registry[port]})")
 
     for name, r in flows.items():
-        for consumer, key, sn, so in _edges(r.dataflow):
+        for consumer, key, sn, so in edges(r.dataflow):
             if consumer in SKELETON or (consumer == "arm" and sn in SKELETON):
                 check(name, key, f"{consumer} input")
             if sn in SKELETON or consumer in SKELETON:
@@ -341,12 +297,14 @@ def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_r
             except (RenderError, PackageError, DescriptionError, OSError) as exc:
                 errors.append(f"flow {name}: {str(exc)}".replace("\n", " "))
                 continue
-            bad = _dataflow_problems(r.dataflow)
+            bad = dataflow_problems(r.dataflow)
             if bad:
                 errors.append(f"flow {name}: not a valid dataflow: " + "; ".join(bad))
                 continue
             flows[name] = r
             renders[name] = r.render_id
+        if not flows and not errors:
+            errors.append("no flow could be rendered: " + _why_no_flow(packages, arm))
         checks.append(_verdict("static.render", errors, f"{len(flows)} flow(s) rendered in memory and valid: "
                                                          f"{', '.join(flows)}"))
         if not flows:
@@ -356,13 +314,15 @@ def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_r
             checks.append(_verdict("static.safety_wiring", wiring, f"{len(flows)} flow(s): the arm's commands come "
                                                                     f"only from arm_gate"))
             checks.append(check_ports(flows))
-            env, pinned_n = [], 0
+            env, notes = check_adapter_pins(packages, arm, flows)
+            pinned_n = 0
             for n, r in flows.items():
                 pinned = r.record["adapter"]["pinned"]
                 pinned_n += len(pinned)
                 env += [f"flow {n}: {p}" for p in check_safety_env(r.dataflow, pinned)]
             checks.append(_verdict("static.safety_env", env, f"{pinned_n} pinned variable(s) written with a value "
-                                                              f"in {len(flows)} flow(s)"))
+                                                              f"in {len(flows)} flow(s)"
+                                   + "".join(f"; note: {x}" for x in notes)))
     if core_check:
         checks.append(core_untouched(before, CoreSnapshot(core_root)))
     order = ["static.manifest", "static.description", "static.adapters", "static.apps", "static.render",

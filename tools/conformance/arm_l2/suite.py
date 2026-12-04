@@ -83,7 +83,7 @@ def render_l2(packages: Sequence[Union[Path, Package]], arm: str, workspace: Pat
     record = (Path(work) / "L2" / "record.jsonl").resolve()
     d = judge_defaults(overrides)
     app = App(name=APP_NAME, path=APP, module=None, uses=("move_group",),
-              env={"L2_RECORD": str(record), "ROBOT_CONFIG_MODULE": "",
+              env={"L2_RECORD": str(record),
                    "L2_STOP_CONFIRM_TIMEOUT_S": repr(float(d.stop_confirm_timeout_s))})
     req = FlowRequest(adapter=adapter.name, app=APP_NAME, name=f"l2_{arm}")
     extra = {k: float(v) for k, v in (overrides or {}).items() if k in TOLERANCE_ENV}

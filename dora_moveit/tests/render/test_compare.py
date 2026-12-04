@@ -201,6 +201,23 @@ def test_pinned_default_only_applies_to_rendered_side_and_backbone(tmp_path):
         "app: env.ARM_CONTROLLER_TIMING: (missing) != 'exact'"]
 
 
+MG_OUTPUTS = ["plan_request", "ik_request", "scene_command", "stop_request", "estop_request", "release_request"]
+
+
+def test_move_group_app_config_module_is_a_pinned_default(tmp_path):
+    """The renderer writes ROBOT_CONFIG_MODULE "" on an app with uses: [move_group] (its MoveGroup outputs)."""
+    mk = lambda name, env, outs: flow(tmp_path / name, [{"id": "app", "path": "app.py", "outputs": outs, "env": env}])
+    result = compare(mk("a.yml", {}, MG_OUTPUTS), mk("b.yml", {"ROBOT_CONFIG_MODULE": ""}, MG_OUTPUTS))
+    assert result.diffs == [] and result.pinned_defaults == ["app: env.ROBOT_CONFIG_MODULE: (missing) != ''"]
+    assert compare_dataflows(mk("c.yml", {}, MG_OUTPUTS), mk("d.yml", {"ROBOT_CONFIG_MODULE": ""}, MG_OUTPUTS),
+                             ignore_pinned_defaults=False)
+    # not empty: a difference; an app without MoveGroup's outputs: a difference
+    assert compare_dataflows(mk("e.yml", {}, MG_OUTPUTS), mk("f.yml", {"ROBOT_CONFIG_MODULE": "x.y"}, MG_OUTPUTS))
+    assert compare_dataflows(mk("g.yml", {}, []), mk("h.yml", {"ROBOT_CONFIG_MODULE": ""}, []))
+    # another app variable is still a difference
+    assert compare_dataflows(mk("i.yml", {}, MG_OUTPUTS), mk("j.yml", {"APP_X": "1"}, MG_OUTPUTS))
+
+
 def test_numeric_default_compared_as_number(tmp_path):
     from dora_moveit.trajectory_execution.trajectory_executor import ExecutorConfig
     default = ExecutorConfig.from_env({}).arrival_tolerance

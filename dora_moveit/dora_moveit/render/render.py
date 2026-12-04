@@ -3,9 +3,14 @@
 The core places its backbone behind the safety gate and wires the package's adapter node (``arm``) and
 application (``app``) to it; fragments are merged by node id (``merge.merge_nodes``). Everything that ends up
 in a node's environment is written out explicitly: the adapter's ``env``, the app's ``env`` and ``vars`` (default
-or set value), the core's own variables and ``ROBOT_DESCRIPTION``. Nothing is read from the environment of the
-process that renders, because dora passes the shell's environment to every node and only the values written in
-the dataflow override it.
+or set value), the core's own variables and ``ROBOT_DESCRIPTION``. Nothing written into a node is read from the
+environment of the process that renders, because dora passes the shell's environment to every node and only the
+values written in the dataflow override it. One exception: ``DORA_MOVEIT_CONTRACTS`` (``contracts_dir()``), when
+set, chooses the contracts directory packages are loaded against and the core nodes are given; ``compare`` and
+``load_package`` read it the same way.
+
+Before a flow is returned, it must pass the checks L0 runs on it (``dora_moveit.render.wiring``: valid sources
+and outputs, safety wiring), so a flow L0 would fail on those is never written.
 
 ``render_flow`` builds everything in memory; ``write_rendered`` writes ``<workspace>/flows/<name>/<name>.gen.yml``
 and ``render.json`` through fsynced temporary files renamed into place, so a failed render or write leaves the
@@ -38,6 +43,7 @@ from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contra
 from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
 from dora_moveit.nodes import NODE_MODULES
 from dora_moveit.render.merge import BACKBONE_IDS, CONTRACT_COMMAND_PORTS, MergeError, check_fragment, merge_nodes
+from dora_moveit.render.wiring import ARM_FORBIDDEN_SOURCES, check_safety_wiring, dataflow_problems, split_source
 from dora_moveit.trajectory_execution.trajectory_executor import ExecutorConfig
 
 # Contract defaults (ContractDefaults field) -> the trajectory executor's variable: the ones the executor reads
@@ -446,6 +452,11 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
         if "ROBOT_DESCRIPTION" in env:
             raise RenderError(f"{man}: {where}.ROBOT_DESCRIPTION: set by the renderer to the arm's description; "
                               f"a package may not set it")
+    if "move_group" in app.uses:
+        for where, names in (("env", app.env), ("vars", app.vars)):
+            if CONFIG_MODULE_ENV in names:
+                raise RenderError(f"{p_man}: {p_where}.{where}.{CONFIG_MODULE_ENV}: set (empty) by the renderer for "
+                                  f"an app with uses: [move_group]; MoveGroup reads ROBOT_DESCRIPTION")
     for var in adapter.pinned:
         if var not in adapter.env:
             raise RenderError(f"{a_man}: {a_where}.pinned: {var} not in env")
@@ -523,7 +534,9 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
                 "inputs": app_inputs}
     if mg:
         app_node["outputs"] = list(MOVE_GROUP_OUTPUTS)
-    app_node["env"] = {"ROBOT_DESCRIPTION": desc,
+    # MoveGroup calls load_config(), like the core nodes: ROBOT_CONFIG_MODULE written empty, so one exported in the
+    # shell cannot make it fail (both set) or change its config.
+    app_node["env"] = {"ROBOT_DESCRIPTION": desc, **({CONFIG_MODULE_ENV: ""} if mg else {}),
                        **{k: expand(v, p_pkg, p_man, f"{p_where}.env.{k}") for k, v in app.env.items()},
                        **{k: expand(v, p_pkg, p_man, f"{p_where}.vars.{k}") for k, v in var_values.items()}}
 
@@ -547,12 +560,22 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
         raise RenderError(f"{flow}: nodes: {exc}") from None
 
     check_backbone_sources(nodes, fragment_nodes, adapter.inputs)
-    for key in adapter.inputs:
+    for key, src in adapter.inputs.items():
         if key in CONTRACT_COMMAND_PORTS:
             raise RenderError(f"{a_man}: {a_where}.inputs.{key}: {key} is a contract command port; only the core "
                               f"wires it (from arm_gate), and not at all in a read-only flow")
+        src_id = split_source(src)[0]
+        if src_id in ARM_FORBIDDEN_SOURCES:
+            raise RenderError(f"{a_man}: {a_where}.inputs.{key}: adapter {adapter.name!r} reads {src}, an output of "
+                              f"the core's {src_id!r}; the arm reads the core only through arm_gate")
 
+    # The checks L0 runs on a rendered flow (static.render, static.safety_wiring): a flow that would fail them is
+    # never returned, so the CLI never writes one.
     dataflow = {"nodes": nodes}
+    problems = dataflow_problems(dataflow) + check_safety_wiring(dataflow)
+    if problems:
+        raise RenderError(f"{flow}: nodes: " + "; ".join(problems))
+
     core_id = _core_identity()
     command = _command(packages, workspace, req, name, python, core_id)
     body = ("# Generated by the dora-moveit renderer (tools/render); do not edit by hand. Regenerate with:\n"

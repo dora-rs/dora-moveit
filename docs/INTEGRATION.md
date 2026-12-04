@@ -393,7 +393,16 @@ An adapter is the node called `arm` in the dataflow; an app is the node called `
 (`arm_gate`, `planning_scene`, `planner`, `ik_solver`, `trajectory_executor`) is added by the renderer and wired
 as in step 3. A flow preset names an adapter and an app, and optionally `fragments` (extra nodes), `set` (values
 for the app's `vars`), `planner` (`simple`, the default, or `ompl`) and `backbone` (`full`, or `none` for a `read`
-adapter). Placeholders in `env` values and `args`: `@PKG@`, `@WORKSPACE@`, `@FLOW_DIR@`, `@MODEL@`.
+adapter). Placeholders in `env` values and `args`: `@PKG@`, `@WORKSPACE@`, `@FLOW_DIR@`, `@MODEL@`. Write
+package paths as `@PKG@/...`: a bare relative path in an adapter's or app's `env` or `args` is passed through
+as written, and is relative to the generated flow's directory (`WS/flows/<name>`), where dora runs the nodes,
+not to the package.
+
+The adapter reads the core only through `arm_gate`: an adapter `inputs` entry from `planning_scene`, `planner`,
+`ik_solver`, `trajectory_executor` or `app` is refused (timers, fragment outputs and the gate's `gate_status` are
+fine). Known limit: a fragment node may read core outputs and re-emit them to an input the adapter declares; the
+renderer and L0 do not follow data through a fragment. Fragments are package code and are trusted like the
+adapter.
 
 ### Render a flow
 
@@ -443,12 +452,19 @@ What the generated file is like:
 - **Nothing comes from the shell.** The renderer writes every environment variable a core node reads, with the
   executor's own defaults and the adapter's `tolerances` (only `arrival_tolerance`, `arrival_timeout_s`,
   `setpoint_expiry_s`, `start_limit_tolerance`: the ones the executor reads), the app's `vars` and the adapter's
-  `env`. dora hands the shell's environment to every node; the explicit values override it. Rendering
+  `env`, and `ROBOT_CONFIG_MODULE: ""` on a MoveGroup app. dora hands the shell's environment to every node; the
+  explicit values override it. The one variable the renderer itself reads is `DORA_MOVEIT_CONTRACTS`: when set,
+  it chooses the contracts directory packages are checked against and the core nodes are given (unset: the core
+  checkout's `contracts/`); `compare.py` and the conformance checks read it the same way. Rendering
   `ref_read` with `REF_ENABLE=1` exported still gives `REF_ENABLE: '0'` in the `arm` env. For the same reason, a
   shell variable with the name of an app variable no longer changes it: use `--set`, and a separate workspace
   if you want two variants side by side.
 - **`pinned`**: a variable an adapter lists there must be in its `env`, or the render is refused. Use it for the
-  switches that make hardware move (an enable, a bus selector).
+  switches that make hardware move (an enable, a bus selector), and for any variable that changes how the
+  hardware is driven. L0 fails a `kind: read` adapter that pins nothing, and notes a `kind: real` one.
+- **Checked before it is written**: the renderer runs L0's validity and safety wiring checks on the flow it
+  builds and refuses one that fails (`flow <name>: nodes: ...`), so it never writes a flow L0 would fail on
+  those.
 - **Python nodes run with the interpreter that rendered**: core nodes as `-m dora_moveit.nodes.<id>`, and a
   `.py` file of the package as `path: <python>`, `args: <file>`, so the shell's `VIRTUAL_ENV` cannot choose a
   different Python.
@@ -467,7 +483,7 @@ python tools/conformance/run.py check --package PKG --arm ref_arm --level 0|1|2 
 
 | Level | Needs | Proves |
 |---|---|---|
-| L0 | nothing running | the manifest, description, adapters, apps and every flow are valid; every flow renders; the arm's commands come only from `arm_gate`; the ports are registered; pinned variables are written |
+| L0 | nothing running | the manifest, description, adapters, apps and every flow are valid; every flow renders (a package with no flow to render fails `static.render`); the arm's commands come only from `arm_gate` and the arm reads no other core node; the ports are registered; pinned variables are written, and every `read` adapter pins at least one |
 | L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (A2's checks `A1.*` to `A8.*`) |
 | L2 | dora, `mujoco`, `dora_mujoco` | the arm's `kind: sim` adapter, with the core backbone and MoveGroup, boots still, reaches its named poses, stops, latches estop, releases and shuts down cleanly |
 

@@ -588,3 +588,89 @@ def test_app_override_renders_a_core_app(ref_pkg, tmp_path):
     assert r.record["app"] == {"name": "core_l2", "package": None, "uses": ["move_group"]}
     with pytest.raises(RenderError, match="app_override"):
         render_flow([ref_pkg], FlowRequest(adapter="ref_sim", app="other"), tmp_path / "ws", app_override=app)
+
+
+# ------------------------------------------------------------------------------------------------ arm inputs, safety
+
+
+@pytest.mark.parametrize("key,src", [
+    ("trajectory", "planner/trajectory"),
+    ("plan", "app/plan_request"),
+    ("status", "trajectory_executor/execution_status"),
+    ("ik", "ik_solver/ik_solution"),
+    ("scene", "planning_scene/scene_update"),
+])
+def test_adapter_input_from_a_core_node_other_than_the_gate_is_refused(tmp_path, key, src):
+    """The arm reads the core only through arm_gate: an adapter input from any other backbone node is refused,
+    naming the adapter, the input and its source."""
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"]["inputs"].update({key: src}))
+    with pytest.raises(RenderError, match=rf"provides\.adapters\.ref_fake\.inputs\.{key}: .*{src}"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+
+
+def test_adapter_input_from_a_core_node_is_refused_in_a_read_flow(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_read"]["inputs"].update(
+        state="app/arm_joint_state"))
+    with pytest.raises(RenderError, match=r"provides\.adapters\.ref_read\.inputs\.state: .*app/arm_joint_state"):
+        render_flow([pkg], request_from_preset([pkg], "ref_read"), tmp_path / "ws")
+
+
+def test_adapter_may_read_the_gate_status_and_timers(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"]["inputs"].update(
+        gate="arm_gate/gate_status", slow="dora/timer/millis/500"))
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws"))
+    assert nodes["arm"]["inputs"]["gate"] == "arm_gate/gate_status"
+    assert nodes["arm"]["inputs"]["slow"] == "dora/timer/millis/500"
+
+
+@pytest.mark.parametrize("src,match", [
+    ("trajectory_executor/setpoint_out", r"only arm_gate may read"),
+    ("arm_gate/joint_setpoint", r"only arm may read the gate's command outputs"),
+])
+def test_render_refuses_wiring_l0_would_fail(tmp_path, src, match):
+    """The renderer runs L0's safety wiring check on the flow before it returns (and so before the CLI writes)."""
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].update(inputs={"spy": src}))
+    with pytest.raises(RenderError, match=rf"flow ref_moves: nodes: .*{match}"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+
+
+def test_render_refuses_an_input_from_a_missing_node_or_output(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].update(inputs={"x": "nowhere/out"}))
+    with pytest.raises(RenderError, match=r"flow ref_moves: nodes: .*source node 'nowhere' does not exist"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].update(inputs={"x": "arm/nothing"}),
+                   name="pkg2")
+    with pytest.raises(RenderError, match=r"declares no output 'nothing'"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+
+
+def test_cli_writes_nothing_for_unsafe_wiring(tmp_path, capsys):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].update(
+        inputs={"spy": "trajectory_executor/setpoint_out"}))
+    ws = tmp_path / "ws"
+    assert cli().main(["--package", str(pkg.root), "--workspace", str(ws), "--flow", "ref_moves"]) != 0
+    assert "only arm_gate may read" in capsys.readouterr().err
+    assert not (ws / "flows" / "ref_moves").exists() or not any((ws / "flows" / "ref_moves").iterdir())
+
+
+# ------------------------------------------------------------------------------------------------ MoveGroup apps
+
+
+def test_move_group_app_config_module_written_empty(monkeypatch, tmp_path):
+    """MoveGroup calls load_config(): ROBOT_DESCRIPTION is set, so ROBOT_CONFIG_MODULE from the shell would make it
+    fail (both set); the renderer writes it empty for every app with uses: [move_group]."""
+    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "some.robot.config")
+    pkg = copy_pkg(tmp_path)
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws"))
+    assert nodes["app"]["env"]["ROBOT_CONFIG_MODULE"] == ""
+    plain = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws"))
+    assert "ROBOT_CONFIG_MODULE" not in plain["app"]["env"]
+
+
+@pytest.mark.parametrize("where", ["env", "vars"])
+def test_move_group_app_may_not_set_config_module(tmp_path, where):
+    value = "x.y" if where == "env" else {"default": "x.y"}
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].setdefault(where, {}).update(
+        ROBOT_CONFIG_MODULE=value))
+    with pytest.raises(RenderError, match=rf"provides\.apps\.moves\.{where}\.ROBOT_CONFIG_MODULE"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
