@@ -21,6 +21,8 @@ provides:
     ref_read:                       # observes only: no command input is wired (backbone none)
       arm: ref_arm
       kind: read
+      pinned: [REF_ENABLE]            # an enable-like variable the dataflow must always write explicitly
+      env: {REF_ENABLE: "0"}
       module: dora_moveit.controller.reference_setpoint
       inputs: {tick: dora/timer/millis/20}
     ref_sim:                        # MuJoCo model generated from the arm description (tools/description/to_mjcf.py)
