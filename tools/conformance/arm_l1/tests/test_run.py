@@ -296,7 +296,7 @@ def test_confirm_each_prompts_before_every_scenario(tmp_path, monkeypatch, capsy
     err = capsys.readouterr().err
     for i, s in enumerate(setpoint):
         assert f"[{i + 1}/{len(setpoint)}] {s}:" in err
-    assert "Streams the ramp's target (a step) for 0.3 s" in err    # the expiry scenario's docstring line
+    assert "Streams a step target for 0.3 s" in err    # the expiry scenario's docstring line
     assert json.loads((tmp_path / "report.json").read_text())["confirm_each"] is True
 
 
