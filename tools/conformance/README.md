@@ -1,7 +1,8 @@
 # Arm package conformance
 
-`run.py check` proves that an arm package fits the core, in levels. Each level builds on the one before; a SKIP
-stops the level exactly as a FAIL does.
+`run.py check` proves that an arm package fits the core, in levels. All levels up to `--level` run. Each level builds on
+the one before: the level reached is the highest one whose checks all PASS with every level below it also PASS (a
+SKIP counts as not passed, exactly as a FAIL does).
 
 ```
 python tools/conformance/run.py check --package DIR [--package DIR ...] --arm ARM --level 0|1|2 \

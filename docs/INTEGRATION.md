@@ -281,7 +281,18 @@ python tools/conformance/run.py check --package path/to/my-arm-dora-node --arm m
 
 It runs L0 (the static checks), then L1 against the fake adapter's `module` or `path`, `args`, `env` and `mode`,
 and prints one line per check and `level: L1` (see "Check a package" below for the whole output). Without a
-`kind: fake` adapter it stops at L0 with `FAIL static.adapters`. The L1 scenarios and checks are A2's: they are
+`kind: fake` adapter L1 is not run: it prints one `SKIP L1 ...` line, `static.adapters` FAILs in L0, and the level
+is `none` (exit 1):
+
+```
+FAIL static.adapters arm 'nope' declares no adapter of kind fake (L1 runs against it)
+...
+SKIP L1 arm 'nope' declares no fake adapter (kind: fake); L1 runs against it
+PASS static.core_untouched <core checkout> unchanged (git status)
+level: none
+```
+
+The L1 scenarios and checks are A2's: they are
 in [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
 
 To run L1 alone, without a manifest, call A2's runner directly:
@@ -460,8 +471,9 @@ python tools/conformance/run.py check --package PKG --arm ref_arm --level 0|1|2 
 | L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (A2's checks `A1.*` to `A8.*`) |
 | L2 | dora, `mujoco`, `dora_mujoco` | the arm's `kind: sim` adapter, with the core backbone and MoveGroup, boots still, reaches its named poses, stops, latches estop, releases and shuts down cleanly |
 
-Each level runs only if the one before it has passed: the run stops at the first level with a FAIL or SKIP, and
-a SKIP is not a pass. Exit 0 means the requested level was reached. L0 on the reference package takes under a
+All levels up to `--level` run, whatever the lower ones gave, so one run reports everything it can. The level
+reached is the highest level whose checks all PASS with every level below it also PASS; a SKIP is not a pass.
+Exit 0 means the requested level was reached. L0 on the reference package takes under a
 second:
 
 ```bash
