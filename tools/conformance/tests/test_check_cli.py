@@ -1,7 +1,10 @@
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -49,9 +52,25 @@ def test_cli_custom_work_and_report(tmp_path):
 
 def test_cli_usage_errors(tmp_path):
     base = ["--package", str(REF), "--arm", "ref_arm", "--workspace", str(tmp_path / "ws")]
-    for extra in (["--level", "1"], ["--level", "2"], ["--set", "bogus"], ["--set", "nope=1"],
-                  ["--set", "arrival_tolerance=abc"]):
+    for extra in (["--level", "3"], ["--set", "bogus"], ["--set", "nope=1"], ["--set", "arrival_tolerance=abc"],
+                  ["--set", "arrival_tolerance=-1"], ["--set", "arrival_tolerance=nan"]):
         got = cli(*base, *extra)
         assert got.returncode == 2, extra
-    assert "level 1 comes in a later task" in cli(*base, "--level", "1").stderr
     assert cli("--package", str(tmp_path / "missing"), "--arm", "ref_arm", "--workspace", str(tmp_path)).returncode == 1
+
+
+def test_level_1_skips_without_a_fake_adapter(tmp_path):
+    root = tmp_path / "pkg"
+    shutil.copytree(REF, root, ignore=shutil.ignore_patterns("__pycache__"))
+    manifest = root / "dora_moveit_package.yaml"
+    data = yaml.safe_load(manifest.read_text())
+    del data["provides"]["adapters"]["ref_fake"]
+    del data["provides"]["flows"]["ref_fake"]
+    manifest.write_text(yaml.safe_dump(data, sort_keys=False))
+    ws = tmp_path / "ws"
+    out = cli("--package", str(root), "--arm", "ref_arm", "--level", "1", "--workspace", str(ws))
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "SKIP L1 arm 'ref_arm' declares no fake adapter" in out.stdout
+    rep = json.loads((ws / "conformance" / "ref_arm" / "report.json").read_text())
+    assert rep["levels"]["L1"]["checks"][0]["status"] == "SKIP" and rep["levels"]["L2"] is None
+    assert not (ws / "conformance" / "ref_arm" / "L1").exists()

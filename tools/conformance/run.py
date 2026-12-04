@@ -5,23 +5,44 @@
 
 Prints one line ``<PASS|FAIL|SKIP> <id> <detail>`` per check and ``level: L<n>`` (``none`` when not even L0 is
 reached); the report is ``<work>/report.json`` (``--work`` defaults to ``<workspace>/conformance/<arm>``).
-Exit 0: the requested level was reached; 1: it was not; 2: usage error. L0 needs no dora.
+Exit 0: the requested level was reached; 1: it was not; 2: usage error (also: dora not found for L1 or L2);
+130: interrupted (Ctrl-C).
+
+Every level up to ``--level`` runs, whatever the one below gave (more to read when something fails); the level
+reached is the last of an unbroken run of levels with every check PASS.
+
+- L0: static checks, no dora (``arm_check/static_checks.py``).
+- L1: A2's L1 run (``arm_l1/run.py``) against the arm's ``kind: fake`` adapter (its ``path`` or ``module``, ``args``,
+  ``env`` and ``mode``), in ``<work>/L1``; its report goes verbatim under ``levels.L1``. It counts as PASS when no
+  check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: L1 is one SKIP with the reason.
+- L2: the arm's ``kind: sim`` adapter, the core backbone and the core's L2 app in one dataflow
+  (``arm_l2/suite.py``), in ``<work>/L2``; six checks. No sim adapter, or a trajectory-mode one: six SKIPs.
+
+``--set`` overrides a contract default for both: L1 judges with it (A2 semantics), L2's executor gets the ones it
+reads and L2 judges with it on top of the sim adapter's ``tolerances``.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import math
+import shlex
 import shutil
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from arm_check.report import Check, git_commit, level_of, write_report  # noqa: E402
 from arm_check.static_checks import run_static_detailed  # noqa: E402
-from dora_moveit.controller.messages import ContractDefaults  # noqa: E402
+from arm_l1.run import UsageError as L1UsageError  # noqa: E402
+from arm_l1.run import run_l1  # noqa: E402
+from arm_l2.suite import run_l2  # noqa: E402
+from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
+from dora_moveit.description.package import Adapter, Package, load_package  # noqa: E402
 
 CORE_ROOT = HERE.parents[1]
 
@@ -44,6 +65,8 @@ def parse_overrides(values: Sequence[str]) -> Dict[str, float]:
             out[name] = float(text)
         except ValueError:
             raise UsageError(f"--set {item!r}: {text!r} is not a number") from None
+        if not math.isfinite(out[name]) or out[name] <= 0:
+            raise UsageError(f"--set {item!r}: the value must be a finite number above 0")
     return out
 
 
@@ -51,9 +74,56 @@ def _say(check: Check) -> None:
     print(f"{check.status} {check.id} {check.detail}".rstrip(), flush=True)
 
 
+def _expand(text: str, pkg: Package, adapter: Adapter, workspace: Path, flow_dir: Path) -> str:
+    """The renderer's placeholders in an adapter's ``args`` and ``env``, for L1 (which runs it without the renderer)."""
+    for key, val in (("@PKG@", pkg.root), ("@WORKSPACE@", workspace), ("@FLOW_DIR@", flow_dir),
+                     ("@MODEL@", adapter.model)):
+        if key in text:
+            if val is None:
+                raise UsageError(f"adapter {adapter.name}: {key} is used, but the adapter declares no model")
+            text = text.replace(key, str(val))
+    return text
+
+
+def _fake_adapter(packages: Sequence[Path], arm: str):
+    """``(package, adapter)`` of the arm's first ``kind: fake`` adapter, or ``(None, why not)``."""
+    try:
+        loaded = [load_package(Path(p)) for p in packages]
+    except Exception as exc:  # noqa: BLE001 - static.manifest reports why
+        return None, f"the packages did not load ({str(exc).splitlines()[0]})"
+    fakes = [(p, a) for p in loaded for a in p.adapters.values() if a.arm == arm and a.kind == "fake"]
+    if not fakes:
+        return None, f"arm {arm!r} declares no fake adapter (kind: fake); L1 runs against it"
+    return fakes[0], ""
+
+
+def run_level1(packages: Sequence[Path], arm: str, workspace: Path, work: Path,
+               overrides: Dict[str, float]) -> Tuple[dict, List[Check]]:
+    """``(levels.L1, checks for the level)``: the A2 L1 report verbatim, or a SKIP without a fake adapter."""
+    found, why = _fake_adapter(packages, arm)
+    if found is None:
+        return {"skipped": why, "checks": [{"id": "L1", "status": "SKIP", "detail": why}]}, [Check("L1", "SKIP", why)]
+    pkg, adapter = found
+    flow_dir = work / "L1"
+    args = _expand(adapter.args, pkg, adapter, workspace, flow_dir)
+    if adapter.module is not None:
+        command = shlex.join([sys.executable, "-m", adapter.module]) + (f" {args}" if args else "")
+    else:
+        command = shlex.quote(str(adapter.path)) + (f" {args}" if args else "")
+    env = {k: _expand(v, pkg, adapter, workspace, flow_dir) for k, v in adapter.env.items()}
+    print(f"  L1: {adapter.name} ({adapter.mode}): {command}", flush=True)
+    d = dataclasses.replace(DEFAULTS, **overrides)
+    try:
+        report = run_l1(command, adapter.mode, pkg.provides_arms[arm], flow_dir, env=env, d=d,
+                        log=lambda s: print(f"  L1: {s.strip()}", flush=True))
+    except L1UsageError as exc:
+        raise UsageError(f"L1: {exc}") from None
+    report = {"package_adapter": adapter.name, **report}
+    status = "FAIL" if report["failed"] else "PASS"
+    return report, [Check("L1", status, report["level"])]
+
+
 def cmd_check(args: argparse.Namespace) -> int:
-    if args.level > 0:
-        raise UsageError(f"level {args.level} comes in a later task")
     overrides = parse_overrides(args.overrides)
     workspace = Path(args.workspace).resolve()
     work = Path(args.work).resolve() if args.work else workspace / "conformance" / args.arm
@@ -62,7 +132,25 @@ def cmd_check(args: argparse.Namespace) -> int:
     l0, renders = run_static_detailed(packages, args.arm, workspace, CORE_ROOT, overrides)
     for c in l0:
         _say(c)
-    level = level_of({0: l0})
+    by_level: Dict[int, List[Check]] = {0: l0}
+    l1_report = l2_report = None
+    if args.level >= 1:
+        l1_report, by_level[1] = run_level1(packages, args.arm, workspace, work, overrides)
+        for c in l1_report["checks"]:
+            _say(Check(c["id"], c["status"], c["detail"]))
+        if "level" in l1_report:
+            print(f"L1: {l1_report['level']}", flush=True)
+    if args.level >= 2:
+        try:
+            l2_report = run_l2(packages, args.arm, workspace, work, overrides, log=lambda s: print(s, flush=True))
+        except L1UsageError as exc:
+            raise UsageError(f"L2: {exc}") from None
+        by_level[2] = [Check(c["id"], c["status"], c["detail"]) for c in l2_report["checks"]]
+        for c in by_level[2]:
+            _say(c)
+        if l2_report.get("render_id"):
+            renders[f"l2_{args.arm}"] = l2_report["render_id"]
+    level = level_of(by_level)
     print(f"level: {level}", flush=True)
 
     payload = {
@@ -72,7 +160,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         "arm": args.arm,
         "requested_level": args.level,
         "level": level,
-        "levels": {"L0": {"checks": [c.as_dict() for c in l0]}, "L1": None, "L2": None},
+        "levels": {"L0": {"checks": [c.as_dict() for c in l0]}, "L1": l1_report, "L2": l2_report},
         "renders": renders,
         "overrides": overrides,
         "work": str(work),
@@ -112,6 +200,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except UsageError as exc:
         print(f"run.py: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("run.py: interrupted: the running dataflow was stopped, no report written", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

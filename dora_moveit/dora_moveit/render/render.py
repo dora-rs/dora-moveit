@@ -33,7 +33,7 @@ import yaml
 
 import dora_moveit
 from dora_moveit.description.arm import DescriptionError
-from dora_moveit.description.package import MANIFEST_FILE, Package, PackageError
+from dora_moveit.description.package import MANIFEST_FILE, App, Package, PackageError
 from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contracts_dir
 from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
 from dora_moveit.nodes import NODE_MODULES
@@ -362,8 +362,13 @@ def check_backbone_sources(nodes: Sequence[dict], fragment_nodes: Mapping[str, T
 
 
 def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, python: str = sys.executable,
-                extra_tolerances: Optional[Dict[str, float]] = None) -> Rendered:
-    """Render the flow in memory. ``extra_tolerances`` (for L2) override the adapter's ``tolerances``."""
+                extra_tolerances: Optional[Dict[str, float]] = None, app_override: Optional[App] = None) -> Rendered:
+    """Render the flow in memory. ``extra_tolerances`` (for L2) override the adapter's ``tolerances``.
+
+    ``app_override``: an app that belongs to the core rather than to a package (the conformance L2 app); it is
+    used instead of looking ``req.app`` up in the packages, and ``req.app`` must be its name. Its placeholders
+    expand as the adapter package's (``@PKG@`` is the adapter's package root); ``render.json`` records its
+    package as null."""
     packages = list(packages)
     if not packages:
         raise RenderError("render: --package: no package given")
@@ -383,9 +388,15 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
     full = req.backbone == "full"
 
     a_pkg, adapter = find(packages, "adapter", req.adapter)
-    p_pkg, app = find(packages, "app", req.app)
     a_man, a_where = _manifest(a_pkg), f"provides.adapters.{adapter.name}"
-    p_man, p_where = _manifest(p_pkg), f"provides.apps.{app.name}"
+    if app_override is not None:
+        if req.app != app_override.name:
+            raise RenderError(f"{flow}: app: {req.app!r} is not the app_override's name {app_override.name!r}")
+        p_pkg, app = a_pkg, app_override
+        p_man, p_where = Path(f"<core app {app.name}>"), "app"
+    else:
+        p_pkg, app = find(packages, "app", req.app)
+        p_man, p_where = _manifest(p_pkg), f"provides.apps.{app.name}"
 
     if adapter.kind == "read" and full:
         raise RenderError(f"{a_man}: {a_where}.kind: an adapter of kind read observes only and has no mode; "
@@ -562,7 +573,8 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
         "arm": {"name": adapter.arm, "package": a_pkg.name, "description": desc},
         "adapter": {"name": adapter.name, "package": a_pkg.name, "kind": adapter.kind, "mode": adapter.mode,
                     "pinned": list(adapter.pinned)},
-        "app": {"name": app.name, "package": p_pkg.name, "uses": list(app.uses)},
+        "app": {"name": app.name, "package": None if app_override is not None else p_pkg.name,
+                "uses": list(app.uses)},
         "fragments": fragment_record,
         "set": dict(req.set),
         "planner": req.planner,

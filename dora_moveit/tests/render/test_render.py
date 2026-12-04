@@ -568,3 +568,23 @@ def test_cli_explicit_form_matches_preset(tmp_path):
     body_a = a.split("\n", 1)[1].replace(str((tmp_path / "a").resolve()), "W")
     body_b = b.split("\n", 1)[1].replace(str((tmp_path / "b").resolve()), "W")
     assert body_a == body_b
+
+
+# ------------------------------------------------------------------------------------------------ app override
+
+
+def test_app_override_renders_a_core_app(ref_pkg, tmp_path):
+    from dora_moveit.description.package import App
+
+    script = tmp_path / "core_app.py"
+    script.write_text("")
+    app = App(name="core_l2", path=script, module=None, uses=("move_group",), env={"L2_RECORD": "@FLOW_DIR@/r.jsonl"})
+    r = render_flow([ref_pkg], FlowRequest(adapter="ref_sim", app="core_l2", name="l2"), tmp_path / "ws",
+                    app_override=app)
+    node = nodes_of(r)["app"]
+    assert node["args"].startswith(str(script)) and node["outputs"][0] == "plan_request"
+    assert node["inputs"]["gate_status"] == "arm_gate/gate_status"
+    assert node["env"]["L2_RECORD"] == str((tmp_path / "ws" / "flows" / "l2" / "r.jsonl").resolve())
+    assert r.record["app"] == {"name": "core_l2", "package": None, "uses": ["move_group"]}
+    with pytest.raises(RenderError, match="app_override"):
+        render_flow([ref_pkg], FlowRequest(adapter="ref_sim", app="other"), tmp_path / "ws", app_override=app)
