@@ -40,6 +40,8 @@ package code and are trusted like the adapter.
 meaning. Check ids are A2's `A1.*`–`A8.*`; the L1 report goes verbatim under `levels.L1`, and L1 counts as PASS
 when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: one `SKIP L1` with the reason.
 
+L1's `expiry` scenario (`A4.expiry_stop`) streams a step of `v` × (0.3 s + `setpoint_expiry_s` + 0.1 s) + 0.15 rad per joint toward the middle (`v` = the joint's velocity limit; 20 % of the range where there is none), so every joint is still more than 0.1 rad from the target when the check looks, and no further than that is driven; see `arm_l1/README.md`.
+
 ## L2: MuJoCo end to end (dora, dora-mujoco)
 
 `--level 2` renders the arm's `kind: sim` adapter with the core backbone and the core's own L2 app

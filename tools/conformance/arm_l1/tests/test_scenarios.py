@@ -167,14 +167,14 @@ def test_estop_commands_keep_coming_for_1_s_after_confirmed():
         assert latched and latched[-1] - 2.5 >= 1.0 - 0.02, mode
 
 
-def test_expiry_streams_the_uncapped_step():
-    """A4.expiry_stop needs the arm still far from the streamed target 0.5 s after it starts: the step keeps the
-    plain 20 % rule (the arm is velocity-limited, so it covers only what it can in 0.4 s)."""
+def test_expiry_streams_the_velocity_aware_step():
+    """A4.expiry_stop needs the arm still far from the streamed target after the expiry: the step is the velocity
+    term alone per joint (test_expiry_step.py covers the no-velocity and clipping cases)."""
     sent, _ = play(build("expiry", ARM, HOME, "setpoint", DEFAULTS))
     sps = [pl for _, port, pl in sent if port == "joint_setpoint"]
     got = np.array(sps[-1]["chains"]["main"]["position"])
-    rng = ARM.upper - ARM.lower
     mid = (ARM.lower + ARM.upper) / 2
-    expected = np.clip(HOME + np.where(HOME <= mid, 1, -1) * 0.2 * rng, ARM.lower + 0.01, ARM.upper - 0.01)
+    step = ARM.velocity * (0.3 + DEFAULTS.setpoint_expiry_s + 0.1) + 0.1 + 0.05
+    expected = np.clip(HOME + np.where(HOME <= mid, 1, -1) * step, ARM.lower + 0.01, ARM.upper - 0.01)
     assert np.allclose(got, expected)
     assert np.max(np.abs(got - HOME)) > 0.5  # i.e. not the capped target

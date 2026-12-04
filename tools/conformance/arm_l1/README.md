@@ -55,7 +55,7 @@ gets `ROBOT_DESCRIPTION` (the `--description` file) and `ARM_TRUTH_LOG`, and the
 `arm_joint_state` and `arm_status`.
 
 **`--confirm-each` (use it on a real arm).** Before each scenario `run.py` prints which scenario runs next and what
-it will do (one line, e.g. `[l1] [3/8] expiry: Streams the ramp's target (a step) for 0.3 s, then stops sending:
+it will do (one line, e.g. `[l1] [3/8] expiry: Streams a step target for 0.3 s, then stops sending:
 the arm must stop on the expiry.`), then waits for Enter on the terminal. The pause lets the person at the arm see
 that the previous scenario's stop has finished (a node may still be damping the motors) before the next one starts
 the adapter again. `q` + Enter (or Ctrl-D, or Ctrl-C) stops the run like Ctrl-C: no further scenario, no report,
@@ -101,7 +101,7 @@ JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the prob
 | `boot` | both | Listens 3 s, sends nothing |
 | `follow` | setpoint | Streams the ramp at 50 Hz for 1.5 s (longer if the ramp needs it), then watches 1.2 s |
 | `traj` | trajectory | Sends the ramp as one trajectory, waits for its end state (at most ramp + `arrival_timeout_s` + 0.5 s), watches 0.3 s |
-| `expiry` | setpoint | Streams the plain 20 % target (a step, not capped: it must stay out of reach for A4's check) for 0.3 s, then stops sending and watches `expires_in` + `stop_confirm_timeout_s` + `still_window_s` + 0.1 s |
+| `expiry` | setpoint | Streams a step target (not capped: it must stay out of reach for A4's check) for 0.3 s: each joint moves `v` × (0.3 s + `setpoint_expiry_s` + 0.1 s) + 0.1 rad + 0.05 rad toward the middle (`v` = the description's joint velocity limit; 20 % of the range where it has none), clipped 0.01 rad inside the limits (`EXPIRY_STREAM_S`, `EXPIRY_MARGIN_S`, `EXPIRY_DISCRIMINATING_RAD`, `EXPIRY_EXTRA_RAD`). Then it stops sending and watches `expires_in` + `stop_confirm_timeout_s` + `still_window_s` + 0.1 s |
 | `stop` | both | Ramp; at its middle (peak speed) the last setpoint, then `stop {"id": "l1_stop"}`; waits for `confirmed`/`failed` (at most `stop_confirm_timeout_s` + 0.2 s), watches 1.2 s |
 | `estop` | both | Ramp; at its middle `estop {"reason": "l1_estop"}`; keeps commanding for 0.2 s (setpoint: the ramp; trajectory: a new trajectory); waits for `confirmed` (at most `stop_confirm_timeout_s` in all); then commands for 1.0 s more toward the ramp's target (setpoint: 50 Hz; trajectory: three trajectories, 0.5 s apart); `release {"id": "l1_release"}`; waits for the answer (1.0 s); 0.3 s later a command 0.1 rad from the measured position (setpoint: 0.5 s stream; trajectory: 0.5 s trajectory), watches 1.2 s |
 | `estop_bad` | both | As `estop` up to `confirmed`, with the estop sent as the bytes `not json`; ends 0.2 s after `confirmed` |
