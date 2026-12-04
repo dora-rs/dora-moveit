@@ -53,6 +53,9 @@ examples/              # Example applications
   move_group_demo/     # ROS MoveIt-style MoveGroup API example
   hunter_with_arm/     # Hunter SE mobile robot + GEN72 7-DOF arm
 dora-mujoco/           # MuJoCo simulation node
+tools/
+  render/              # render a dataflow from robot packages' manifests (render.py, compare.py)
+  conformance/         # run.py check: L0 static, L1 fake arm, L2 MuJoCo conformance of an arm package
 ```
 
 ## Usage
@@ -219,6 +222,17 @@ env:
   ROBOT_CONFIG_MODULE: "hunter_arm_demo.config.gen72"
   PYTHONPATH: "/path/to/your/site-packages"
 ```
+
+## Tools for robot packages
+
+- [`tools/render/render.py`](tools/render/README.md) renders a dataflow (`.gen.yml` plus a `render.json` record)
+  from a package's manifest 1.1: the package's adapter node and app, and the core backbone behind the safety gate.
+- [`tools/conformance/run.py check`](tools/conformance/README.md) checks that an arm package fits the core:
+  L0 static checks, L1 the adapter against the arm controller contract on fake hardware, L2 an end-to-end run in
+  MuJoCo. It prints one line per check and the level reached, and writes `report.json`.
+
+Both are explained, with commands you can run on the reference package, in
+[`docs/INTEGRATION.md`](docs/INTEGRATION.md#render-a-flow-and-check-a-package).
 
 ## Adding a New Robot
 

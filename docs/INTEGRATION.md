@@ -4,7 +4,7 @@ An arm comes to dora-moveit as a **robot package**: a directory (usually its own
 manifest, the arm's description and the hardware node that drives it. dora-moveit itself is not changed.
 
 This document grows with the hardware-decoupling work. It covers the package manifest and connecting an arm
-controller now; further conformance levels and the manipulation API are added as they land.
+controller, rendering a dataflow and checking a package now; the manipulation API is added as it lands.
 
 | Interface | Version | Defined in |
 |---|---|---|
@@ -21,7 +21,7 @@ changing them are in [`contracts/README.md`](../contracts/README.md).
 `dora_moveit_package.yaml` at the package root:
 
 ```yaml
-manifest_version: "1.0"
+manifest_version: "1.1"
 package: my-arm-dora-node
 requires:                              # interface versions this package needs
   arm_description: ">=1.0,<2"
@@ -271,14 +271,29 @@ L1 runs the adapter in a real dora dataflow next to a probe and judges what it r
 actually did. The adapter runs on the package's **own fake hardware**, never the real arm; the fake (or the
 adapter) writes the actual joint positions to the truth log named by `ARM_TRUTH_LOG`.
 
+Declare the fake as an adapter with `kind: fake` in the manifest (see "Manifest 1.1") and let the conformance
+runner do it:
+
+```bash
+python tools/conformance/run.py check --package path/to/my-arm-dora-node --arm my_arm --level 1 \
+    --workspace /tmp/my_arm_ws [--set K=V ...]
+```
+
+It runs L0 (the static checks), then L1 against the fake adapter's `module` or `path`, `args`, `env` and `mode`,
+and prints one line per check and `level: L1` (see "Check a package" below for the whole output). Without a
+`kind: fake` adapter it stops at L0 with `FAIL static.adapters`. The L1 scenarios and checks are A2's: they are
+in [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
+
+To run L1 alone, without a manifest, call A2's runner directly:
+
 ```bash
 # the adapter as a dora node path
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter my_arm_adapter.py \
+python tools/conformance/arm_l1/run.py --adapter my_arm_adapter.py \
     --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
     [--env K=V ...] [--set K=V ...] [--only <check id prefix>]
 
 # the adapter as a Python module
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
+python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
     --mode trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1
 ```
 
@@ -286,15 +301,16 @@ On a real arm, run with `--confirm-each`: it names each scenario and waits for E
 stops), so the previous scenario's stop can finish first.
 
 `--env` goes to the adapter only (use it to select the fake hardware). The run prints one line per check and
-`level: L1 PASS|FAIL` (plus `(overridden: ...)` when `--set` was used), writes `report.json` under `--work`, and exits 0 when no check failed. Scenarios, checks and
-the truth log format: [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
+`level: L1 PASS|FAIL` (plus `(overridden: ...)` when `--set` was used), writes `report.json` under `--work`, and
+exits 0 when no check failed.
 
 The checks use the contract's default tolerances unless overridden with `--set K=V` (repeatable; any field of
 `ContractDefaults`, a finite positive number). An arm that cannot meet a default (for example arrival within
 0.02 rad) runs with the wider value, e.g. `--set arrival_tolerance=0.04`, and sets the same value for the executor
-(`ARRIVAL_TOLERANCE`). The report then carries `defaults_overridden` and a level such as
-`L1 PASS (overridden: arrival_tolerance=0.04)`, so a relaxed pass is never mistaken for a default one. Record a
-passing run under `verified` in the manifest.
+(`ARRIVAL_TOLERANCE`), or declares it once as `tolerances: {arrival_tolerance: 0.04}` on its adapter, which the
+renderer writes into the executor's environment (the judge does not read it; `--set` is what the judge sees). The
+report then carries `defaults_overridden` and a level such as `L1 PASS (overridden: arrival_tolerance=0.04)`, so a
+relaxed pass is never mistaken for a default one. Record a passing run under `verified` in the manifest.
 
 ### 5. Write down the remaining risks
 
@@ -314,3 +330,186 @@ accepts, at least:
   latched (item 12; L1 checks the latch, not a restart); refusal of bad names, non-finite values and a bad
   `expires_in` (item 15: L1 checks it only in part, with an out-of-limit value, `A7.limits_refused`); link loss
   (17); motor behaviour on link loss (18). Say how the package covered each one, or that it did not.
+
+## Render a flow and check a package
+
+Two tools in the core use the manifest 1.1 declarations. Both only read the core and package checkouts and write
+under a workspace directory you choose. The examples below run on the reference package
+[`tools/conformance/ref_arm_package`](../tools/conformance/ref_arm_package/dora_moveit_package.yaml), a made-up
+arm; `PKG` stands for the package directory and `WS` for the workspace. Run them with the Python that has
+`dora_moveit` installed (and, for L2, `dora_mujoco`).
+
+### Manifest 1.1 by example
+
+The reference package's manifest, shortened:
+
+```yaml
+manifest_version: "1.1"
+package: ref-arm-package
+provides:
+  arms: {ref_arm: arms/ref_arm.arm.yaml}
+  adapters:
+    ref_fake:                       # the fake hardware L1 runs against
+      arm: ref_arm
+      kind: fake
+      mode: setpoint
+      module: dora_moveit.controller.reference_setpoint
+      inputs: {tick: dora/timer/millis/20}
+    ref_read:                       # observes only: no command input is wired (backbone none)
+      arm: ref_arm
+      kind: read
+      pinned: [REF_ENABLE]          # an enable-like variable the dataflow must always write explicitly
+      env: {REF_ENABLE: "0"}
+      module: dora_moveit.controller.reference_setpoint
+      inputs: {tick: dora/timer/millis/20}
+    ref_sim:                        # MuJoCo model built from the arm description
+      arm: ref_arm
+      kind: sim
+      mode: setpoint
+      module: dora_mujoco.main
+      model: sim/ref_arm.xml
+      env: {MODEL_NAME: "@MODEL@", SIM_INITIAL_POSE: home, MUJOCO_HEADLESS: "1"}
+      inputs: {tick: dora/timer/millis/20}
+  apps:
+    print_state: {path: apps/print_state.py}
+  flows:
+    ref_fake: {adapter: ref_fake, app: print_state}
+    ref_read: {adapter: ref_read, app: print_state, backbone: none}
+    ref_sim: {adapter: ref_sim, app: print_state}
+```
+
+An adapter is the node called `arm` in the dataflow; an app is the node called `app`; the core's backbone
+(`arm_gate`, `planning_scene`, `planner`, `ik_solver`, `trajectory_executor`) is added by the renderer and wired
+as in step 3. A flow preset names an adapter and an app, and optionally `fragments` (extra nodes), `set` (values
+for the app's `vars`), `planner` (`simple`, the default, or `ompl`) and `backbone` (`full`, or `none` for a `read`
+adapter). Placeholders in `env` values and `args`: `@PKG@`, `@WORKSPACE@`, `@FLOW_DIR@`, `@MODEL@`.
+
+### Render a flow
+
+```bash
+python tools/render/render.py --list --package PKG
+```
+```
+package ref-arm-package (PKG), manifest 1.1
+  arms:      ref_arm
+  adapters:  ref_fake (ref_arm, fake, setpoint), ref_read (ref_arm, read), ref_sim (ref_arm, sim, setpoint)
+  apps:      print_state
+  fragments: -
+  flows:     ref_fake (ref_fake + print_state), ref_read (ref_read + print_state, backbone none), ref_sim (ref_sim + print_state)
+```
+
+```bash
+python tools/render/render.py --package PKG --workspace WS --flow ref_sim
+```
+```
+render id: <16 hex digits>  wrote WS/flows/ref_sim/ref_sim.gen.yml
+```
+
+This writes `WS/flows/ref_sim/ref_sim.gen.yml` and `render.json` next to it; run the dataflow with `dora run`
+(it works from any directory: every node path is absolute). `--check` renders in memory and writes nothing:
+
+```bash
+python tools/render/render.py --package PKG --workspace WS --check --flow ref_fake
+```
+```
+render id: <16 hex digits>  flow: ref_fake  (checked, not written)
+```
+
+The same flow can be given field by field, which is the preset's own form: `--adapter ref_fake --app print_state
+[--fragment NAME ...] [--planner simple|ompl] [--name NAME]`. Several `--package` options combine packages (for
+example an arm and an application package). `--set NAME=VALUE` changes an app variable and is merged with the
+preset's `set`; an undeclared variable is refused with the manifest file and key (exit 2) and leaves the previous
+render untouched:
+
+```
+PKG/dora_moveit_package.yaml: provides.apps.print_state.vars: NOPE is not declared (has []); only declared variables can be set
+```
+
+What the generated file is like:
+
+- **Line 1 is `# render id: <16 hex digits>`**, the hash of the dataflow and its record. Same inputs, same id.
+  Quote it when you report a run. The generated files are not committed; regenerate them.
+- **Nothing comes from the shell.** The renderer writes every environment variable a core node reads, with the
+  executor's own defaults and the adapter's `tolerances` (only `arrival_tolerance`, `arrival_timeout_s`,
+  `setpoint_expiry_s`, `start_limit_tolerance`: the ones the executor reads), the app's `vars` and the adapter's
+  `env`. dora hands the shell's environment to every node; the explicit values override it. Rendering
+  `ref_read` with `REF_ENABLE=1` exported still gives `REF_ENABLE: '0'` in the `arm` env. For the same reason, a
+  shell variable with the name of an app variable no longer changes it: use `--set`, and a separate workspace
+  if you want two variants side by side.
+- **`pinned`**: a variable an adapter lists there must be in its `env`, or the render is refused. Use it for the
+  switches that make hardware move (an enable, a bus selector).
+- **Python nodes run with the interpreter that rendered**: core nodes as `-m dora_moveit.nodes.<id>`, and a
+  `.py` file of the package as `path: <python>`, `args: <file>`, so the shell's `VIRTUAL_ENV` cannot choose a
+  different Python.
+- A package with a 1.0 manifest (no `provides.adapters`) is refused with "declares no adapter nodes".
+
+A hand-written dataflow can be compared with a rendered one: `python tools/render/compare.py HAND.yml
+RENDERED.yml` prints one line per difference and exits 1 if there are any. More in
+[`tools/render/README.md`](../tools/render/README.md).
+
+### Check a package
+
+```bash
+python tools/conformance/run.py check --package PKG --arm ref_arm --level 0|1|2 --workspace WS \
+    [--work DIR] [--report FILE] [--set NAME=VALUE ...]
+```
+
+| Level | Needs | Proves |
+|---|---|---|
+| L0 | nothing running | the manifest, description, adapters, apps and every flow are valid; every flow renders; the arm's commands come only from `arm_gate`; the ports are registered; pinned variables are written |
+| L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (A2's checks `A1.*` to `A8.*`) |
+| L2 | dora, `mujoco`, `dora_mujoco` | the arm's `kind: sim` adapter, with the core backbone and MoveGroup, boots still, reaches its named poses, stops, latches estop, releases and shuts down cleanly |
+
+Each level runs only if the one before it has passed: the run stops at the first level with a FAIL or SKIP, and
+a SKIP is not a pass. Exit 0 means the requested level was reached. L0 on the reference package takes under a
+second:
+
+```bash
+python tools/conformance/run.py check --package PKG --arm ref_arm --level 0 --workspace WS
+```
+```
+PASS static.manifest ref-arm-package (manifest 1.1, requires satisfied)
+PASS static.description ref_arm 1.0, 1 chain(s); requires satisfied, named poses inside the limits
+PASS static.adapters 3 adapter(s) of ref_arm: ref_fake (fake), ref_read (read), ref_sim (sim)
+PASS static.apps 1 app(s)
+PASS static.render 3 flow(s) rendered in memory and valid: ref_fake, ref_read, ref_sim
+PASS static.safety_wiring 3 flow(s): the arm's commands come only from arm_gate
+PASS static.ports 3 flow(s): every port the core backbone connects is registered and current
+PASS static.safety_env 1 pinned variable(s) written with a value in 3 flow(s)
+PASS static.core_untouched <core checkout> unchanged (git status)
+level: L0
+```
+
+`--level 2` prints the same L0 lines, then `L1: ...` progress lines and the L1 checks, then the L2
+checks (`L2.boot_still`, `L2.reach`, `L2.stop`, `L2.estop`, `L2.release`, `L2.shutdown`), and ends with
+`level: L2`. On the reference package the whole run takes under a minute. A relaxed run says so:
+`--level 1 --set arrival_tolerance=0.04` ends `L1: L1 PASS (overridden: arrival_tolerance=0.04)`. A failing
+package prints `FAIL <id> <reason>` lines and `level: none` (or the last level it reached) and exits 1:
+
+```bash
+python tools/conformance/run.py check --package PKG --arm nope --level 0 --workspace WS
+```
+```
+PASS static.manifest ref-arm-package (manifest 1.1, requires satisfied)
+FAIL static.description arm 'nope' is not provided by any package (have: ['ref_arm'])
+FAIL static.adapters arm 'nope' declares no adapter of kind fake (L1 runs against it)
+...
+level: none
+```
+
+Things to know when reading a report:
+
+- **`static.core_untouched` covers the whole run** (L0 through L2, including what dora writes) and is printed
+  last. A run that leaves a file in the core checkout fails it.
+- **Tolerances.** An adapter's `tolerances` go to the executor's environment only. The judges of L1 and L2 use the
+  contract's defaults, and `--set NAME=VALUE`, which reaches both the executor and the judge. A package cannot
+  loosen its own bar by declaring a tolerance; whoever runs the check does it, visibly (`overridden`).
+- **No fake adapter, or no sim adapter** (or a sim in `trajectory` mode, which L2 does not drive): that level is
+  SKIP with the reason, and the level is not reached.
+- `report.json` is written to `WS/conformance/<arm>/` (`--work` changes it, `--report FILE` copies it): the
+  checks, the render ids of the flows used, the overrides, the core and package commits. Attach it to the
+  `verified` record. Its layout is in [`tools/conformance/README.md`](../tools/conformance/README.md).
+- L2 writes its flow to `WS/flows/l2_<arm>/`, driven by the core's own app so that every package is driven the
+  same way; L1 and L2 logs are under the work directory.
+- `python tools/conformance/selftest.py` shows that the checks catch bad packages and bad simulators (the
+  reference package passes; each deliberately broken copy fails its target check).

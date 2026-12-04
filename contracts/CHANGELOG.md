@@ -10,6 +10,11 @@
   - `provides.fragments`: name to YAML file.
   - `provides.flows`: named presets (`adapter`, `app`, `fragments`, `set`, `planner`, `backbone`).
   - A manifest 1.2 is rejected with the version message.
+- `port_types` (2.0), `arm_description` (1.0) and `arm_controller_contract` (1.0) are unchanged.
+- Tools (not versioned interfaces): `tools/render` renders a dataflow from the manifest's adapters, apps, fragments
+  and flows (first line of the `.gen.yml`: `# render id: <16 hex digits>`); `tools/conformance/run.py check`
+  runs L0 (static), L1 (the fake adapter, A2's checks) and L2 (the sim adapter end to end in MuJoCo) and writes
+  `report.json`. See `docs/INTEGRATION.md`, "Render a flow and check a package".
 
 ## 2026-12-02 (A2)
 
