@@ -234,6 +234,11 @@ def test_step_setpoint_within_description_limits(gen72):
     assert abs(gen72.q()[0] - step[0]) < 0.02
 
 
+def _servo_kv(rig):
+    """-biasprm[2] of the arm's position servos: the velocity gain the brake takes out and puts back."""
+    return rig.sim.model.actuator_biasprm[rig.jmap.ctrl_index["main"], 2].copy()
+
+
 def test_stop_brakes_and_holds(gen72):
     gen72.tick(2)
     q0 = gen72.q()
@@ -253,7 +258,9 @@ def test_stop_brakes_and_holds(gen72):
 
 
 def _l1_ramp_target(rig):
-    """As the L1 probe: every joint 20 % of its range toward the middle of the range."""
+    """Like the L1 ramp, but deliberately not capped at 0.5 rad: every joint 20 % of its range toward the middle.
+
+    The uncapped step is what reaches the description's full joint speed (about 2 rad/s), which the brake test needs."""
     q0 = rig.q()
     lo = np.array([j.lower for j in rig.desc.chains[0].joints])
     hi = np.array([j.upper for j in rig.desc.chains[0].joints])
@@ -295,6 +302,48 @@ def test_stop_confirmed_only_once_still_over_the_last_tick(gen72, seconds, until
     at_confirm = gen72.q()
     gen72.tick(100)
     assert np.max(np.abs(gen72.q() - at_confirm)) < 0.002
+
+
+@pytest.mark.parametrize("kind", ["stop", "estop"])
+def test_brake_of_a_light_wrist_with_a_stiff_servo(kind):
+    # LM3's wrist: velocity gain kv 250-300 on 4e-4..1e-2 kg m^2 with force limits of 20-100 N*m. Braked from the L1
+    # ramp's speed (about 2.2 rad/s), kv x velocity is far above the force limit. The servo must not take part in the
+    # brake: a clamped force is integrated explicitly and turns the wrist's velocity around every physics step, a
+    # cycle (|qvel| 3-5 rad/s, 0.005 rad) that outlasts the brake, so the stop was never confirmed.
+    lm3 = Rig(LM3_XML, LM3_DESC, LM3_MAP, pose="safe")
+    kv = _servo_kv(lm3)  # before the first tick: the boot hold brakes too
+    assert np.all(kv != 0)  # the servos have a velocity gain; without one the asserts on it prove nothing
+    lm3.tick(2)
+    q0 = lm3.q()
+    lm3.stream(q0, _l1_ramp_target(lm3), 1.6, until=0.5)
+    assert np.max(np.abs(lm3.sim.data.qvel)) > 2.0
+    getattr(lm3.core, f"on_{kind}")("s1" if kind == "stop" else "test", lm3.t)
+    lm3.tick()
+    assert np.all(_servo_kv(lm3) == 0)  # the brake takes the servos' damping out
+    for _ in range(200):
+        lm3.tick()
+        if getattr(lm3.status(), kind).state != "issued":
+            break
+    assert getattr(lm3.status(), kind).state == "confirmed"
+    at_confirm = lm3.q()
+    lm3.tick(100)
+    assert np.max(np.abs(lm3.sim.data.qvel)) < 0.01
+    assert np.max(np.abs(lm3.q() - at_confirm)) < 0.002
+    np.testing.assert_array_equal(_servo_kv(lm3), kv)  # restored once the brake is over: every hold has its kv
+
+
+def test_kv_is_restored_when_a_setpoint_interrupts_a_brake():
+    lm3 = Rig(LM3_XML, LM3_DESC, LM3_MAP, pose="safe")
+    kv = _servo_kv(lm3)
+    assert np.all(kv != 0)
+    lm3.tick(2)
+    lm3.stream(lm3.q(), _l1_ramp_target(lm3), 1.6, until=0.5)
+    lm3.core.on_stop("s1", lm3.t)
+    lm3.tick()
+    assert np.all(_servo_kv(lm3) == 0)
+    lm3.setpoint(lm3.q())  # a track command arrives before the brake ended
+    lm3.tick()
+    np.testing.assert_array_equal(_servo_kv(lm3), kv)
 
 
 def test_estop_latched_until_release(gen72):
