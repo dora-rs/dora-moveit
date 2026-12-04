@@ -297,9 +297,20 @@ def check_ports(flows: Mapping[str, Rendered]) -> Check:
     return _verdict("static.ports", problems, detail + ("; " + "; ".join(dict.fromkeys(notes)) if notes else ""))
 
 
+def core_untouched(before: CoreSnapshot, after: CoreSnapshot) -> Check:
+    """``static.core_untouched`` from two snapshots of the core checkout."""
+    changed = before.diff(after)
+    mode = "git status" if before.git is not None else "file modification times"
+    return (Check("static.core_untouched", "FAIL", "the core checkout changed during the checks: "
+                  + "; ".join(changed[:10]))
+            if changed else Check("static.core_untouched", "PASS", f"{before.root} unchanged ({mode})"))
+
+
 def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_root: Path,
-                        overrides: Optional[Mapping[str, float]] = None) -> Tuple[List[Check], Dict[str, str]]:
-    """The checks and ``{flow: render id}`` of the flows rendered."""
+                        overrides: Optional[Mapping[str, float]] = None,
+                        core_check: bool = True) -> Tuple[List[Check], Dict[str, str]]:
+    """The checks and ``{flow: render id}`` of the flows rendered. ``core_check=False``: no
+    ``static.core_untouched`` (the caller snapshots the core around a longer run, as ``run.py`` does for L1/L2)."""
     before = CoreSnapshot(core_root)
     checks: List[Check] = []
     renders: Dict[str, str] = {}
@@ -352,12 +363,8 @@ def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_r
                 env += [f"flow {n}: {p}" for p in check_safety_env(r.dataflow, pinned)]
             checks.append(_verdict("static.safety_env", env, f"{pinned_n} pinned variable(s) written with a value "
                                                               f"in {len(flows)} flow(s)"))
-    after = CoreSnapshot(core_root)
-    changed = before.diff(after)
-    mode = "git status" if before.git is not None else "file modification times"
-    checks.append(Check("static.core_untouched", "FAIL", f"the core checkout changed during the checks: "
-                                                          + "; ".join(changed[:10]))
-                  if changed else Check("static.core_untouched", "PASS", f"{core_root} unchanged ({mode})"))
+    if core_check:
+        checks.append(core_untouched(before, CoreSnapshot(core_root)))
     order = ["static.manifest", "static.description", "static.adapters", "static.apps", "static.render",
              "static.safety_wiring", "static.ports", "static.safety_env", "static.core_untouched"]
     checks.sort(key=lambda c: order.index(c.id))

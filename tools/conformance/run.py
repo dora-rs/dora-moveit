@@ -18,8 +18,13 @@ reached is the last of an unbroken run of levels with every check PASS.
 - L2: the arm's ``kind: sim`` adapter, the core backbone and the core's L2 app in one dataflow
   (``arm_l2/suite.py``), in ``<work>/L2``; six checks. No sim adapter, or a trajectory-mode one: six SKIPs.
 
-``--set`` overrides a contract default for both: L1 judges with it (A2 semantics), L2's executor gets the ones it
-reads and L2 judges with it on top of the sim adapter's ``tolerances``.
+``--set`` overrides a contract default for both: L1 judges with it (A2 semantics); L2's executor gets the ones it
+reads and L2 judges with it. Both judge with the contract defaults + ``--set`` only: an adapter's own
+``tolerances`` go into the executor's env, never into a judge.
+
+``static.core_untouched`` compares the core checkout before L0 and after the last level, so it covers the dora runs
+of L1 and L2 too. An unexpected error inside L1 or L2 makes that level FAIL with the error as detail; the report
+is still written.
 """
 
 from __future__ import annotations
@@ -37,12 +42,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from arm_check.report import Check, git_commit, level_of, write_report  # noqa: E402
-from arm_check.static_checks import run_static_detailed  # noqa: E402
+from arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
 from arm_l1.run import UsageError as L1UsageError  # noqa: E402
 from arm_l1.run import run_l1  # noqa: E402
+from arm_l2.checks import L2_IDS  # noqa: E402
 from arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
 from dora_moveit.description.package import Adapter, Package, load_package  # noqa: E402
+from dora_moveit.render.render import RenderError, _Expander  # noqa: E402
 
 CORE_ROOT = HERE.parents[1]
 
@@ -74,15 +81,14 @@ def _say(check: Check) -> None:
     print(f"{check.status} {check.id} {check.detail}".rstrip(), flush=True)
 
 
-def _expand(text: str, pkg: Package, adapter: Adapter, workspace: Path, flow_dir: Path) -> str:
-    """The renderer's placeholders in an adapter's ``args`` and ``env``, for L1 (which runs it without the renderer)."""
-    for key, val in (("@PKG@", pkg.root), ("@WORKSPACE@", workspace), ("@FLOW_DIR@", flow_dir),
-                     ("@MODEL@", adapter.model)):
-        if key in text:
-            if val is None:
-                raise UsageError(f"adapter {adapter.name}: {key} is used, but the adapter declares no model")
-            text = text.replace(key, str(val))
-    return text
+def _expand(text: str, pkg: Package, adapter: Adapter, workspace: Path, flow_dir: Path, where: str) -> str:
+    """The renderer's placeholders (``render._Expander``) in an adapter's ``args`` and ``env``, for L1, which runs
+    the adapter without the renderer."""
+    try:
+        return _Expander(workspace, flow_dir, adapter.model)(text, pkg, pkg.root / "dora_moveit_package.yaml",
+                                                             f"provides.adapters.{adapter.name}.{where}")
+    except RenderError as exc:
+        raise UsageError(f"L1: {exc}") from None
 
 
 def _fake_adapter(packages: Sequence[Path], arm: str):
@@ -105,12 +111,12 @@ def run_level1(packages: Sequence[Path], arm: str, workspace: Path, work: Path,
         return {"skipped": why, "checks": [{"id": "L1", "status": "SKIP", "detail": why}]}, [Check("L1", "SKIP", why)]
     pkg, adapter = found
     flow_dir = work / "L1"
-    args = _expand(adapter.args, pkg, adapter, workspace, flow_dir)
+    args = _expand(adapter.args, pkg, adapter, workspace, flow_dir, "args")
     if adapter.module is not None:
         command = shlex.join([sys.executable, "-m", adapter.module]) + (f" {args}" if args else "")
     else:
         command = shlex.quote(str(adapter.path)) + (f" {args}" if args else "")
-    env = {k: _expand(v, pkg, adapter, workspace, flow_dir) for k, v in adapter.env.items()}
+    env = {k: _expand(v, pkg, adapter, workspace, flow_dir, f"env.{k}") for k, v in adapter.env.items()}
     print(f"  L1: {adapter.name} ({adapter.mode}): {command}", flush=True)
     d = dataclasses.replace(DEFAULTS, **overrides)
     try:
@@ -129,13 +135,22 @@ def cmd_check(args: argparse.Namespace) -> int:
     work = Path(args.work).resolve() if args.work else workspace / "conformance" / args.arm
     packages: List[Path] = [Path(p) for p in args.package]
 
-    l0, renders = run_static_detailed(packages, args.arm, workspace, CORE_ROOT, overrides)
+    # static.core_untouched covers the whole run: L0, and the dora runs of L1 and L2 (incl. the core's L2 app)
+    core_before = CoreSnapshot(CORE_ROOT)
+    l0, renders = run_static_detailed(packages, args.arm, workspace, CORE_ROOT, overrides, core_check=False)
     for c in l0:
         _say(c)
     by_level: Dict[int, List[Check]] = {0: l0}
     l1_report = l2_report = None
     if args.level >= 1:
-        l1_report, by_level[1] = run_level1(packages, args.arm, workspace, work, overrides)
+        try:
+            l1_report, by_level[1] = run_level1(packages, args.arm, workspace, work, overrides)
+        except (UsageError, L1UsageError, KeyboardInterrupt):
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported as the level's FAIL, the report is still written
+            why = f"L1 did not complete: {type(exc).__name__}: {exc}"
+            l1_report = {"error": why, "failed": True, "checks": [{"id": "L1", "status": "FAIL", "detail": why}]}
+            by_level[1] = [Check("L1", "FAIL", why)]
         for c in l1_report["checks"]:
             _say(Check(c["id"], c["status"], c["detail"]))
         if "level" in l1_report:
@@ -145,11 +160,19 @@ def cmd_check(args: argparse.Namespace) -> int:
             l2_report = run_l2(packages, args.arm, workspace, work, overrides, log=lambda s: print(s, flush=True))
         except L1UsageError as exc:
             raise UsageError(f"L2: {exc}") from None
+        except (UsageError, KeyboardInterrupt):
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported as the level's FAIL, the report is still written
+            why = f"L2 did not complete: {type(exc).__name__}: {exc}"
+            l2_report = {"error": why, "checks": [{"id": i, "status": "FAIL", "detail": why} for i in L2_IDS]}
         by_level[2] = [Check(c["id"], c["status"], c["detail"]) for c in l2_report["checks"]]
         for c in by_level[2]:
             _say(c)
         if l2_report.get("render_id"):
             renders[f"l2_{args.arm}"] = l2_report["render_id"]
+    core_check = core_untouched(core_before, CoreSnapshot(CORE_ROOT))
+    l0.append(core_check)
+    _say(core_check)
     level = level_of(by_level)
     print(f"level: {level}", flush=True)
 

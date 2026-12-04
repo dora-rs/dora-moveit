@@ -26,7 +26,7 @@ also applied to the L0 renders.
 | `static.safety_wiring` | in every rendered flow: the arm's command inputs come only from `arm_gate`; only the gate reads the executor's setpoint/trajectory; no non-core node feeds a core node; no command port in a `backbone: none` flow (`check_safety_wiring(dataflow)`) |
 | `static.ports` | every port the core backbone connects is in `contracts/port_types.yaml` and not deprecated |
 | `static.safety_env` | each variable an adapter lists in `pinned` is written, with a value, in the rendered `arm` env (`check_safety_env`) |
-| `static.core_untouched` | the core checkout is unchanged by the run: `git status --porcelain --untracked-files=all` before and after (file mtimes when it is not a git checkout) |
+| `static.core_untouched` | the core checkout is unchanged by the whole run (L0, and the dora runs of L1 and L2): `git status --porcelain --untracked-files=all` before L0 and after the last level (file mtimes when it is not a git checkout); printed last |
 
 ## L1: the adapter against the contract, fake arm (dora)
 
@@ -50,8 +50,10 @@ when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapt
 | `L2.release` | `release()`, then the same `go()` | both returned True |
 | `L2.shutdown` | the app ends; the backbone runs on timers, so 2 s later the dataflow gets SIGINT, as Ctrl-C | `dora run` exited 0 within 10 s of the app's end, no Python traceback in `dora.log`, no app error |
 
-The executor runs with the sim adapter's `tolerances` and the `--set` values it reads; the judge uses the contract
-defaults with the same values applied. No sim adapter, or one in `trajectory` mode: all six are SKIP with the
+The executor runs with the sim adapter's `tolerances` and the `--set` values it reads; the judge (and the app's
+own wait for `stop()`, via `L2_STOP_CONFIRM_TIMEOUT_S`) uses the contract defaults with only `--set` applied, so a
+package cannot loosen its own bar. An unexpected error inside L1 or L2 makes that level FAIL with the error as
+detail; `report.json` is still written. No sim adapter, or one in `trajectory` mode: all six are SKIP with the
 reason.
 
 ## Selftest

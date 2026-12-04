@@ -2,7 +2,8 @@
 
 Runs as the ``app`` node of a rendered flow (``uses: [move_group]``) with the arm's sim adapter and the core
 backbone; every package is tested with this same app. Environment: ``ROBOT_DESCRIPTION`` (set by the renderer),
-``L2_RECORD`` (the JSON lines record, see ``checks.py``).
+``L2_RECORD`` (the JSON lines record, see ``checks.py``), ``L2_STOP_CONFIRM_TIMEOUT_S`` (the contract's
+``stop_confirm_timeout_s`` the run is judged by, ``--set`` included; default the contract default).
 
 Scenarios, in order (each judged by one check):
 
@@ -41,7 +42,7 @@ SETTLE_S = 0.3           # watched after each go() before the next request
 GO_TIMEOUT_S = 30.0
 MOVE_START_TIMEOUT_S = 15.0  # stop scenario: the arm must have covered STOP_AT of the way by then
 STOP_AT = 1.0 / 3.0
-STOP_TIMEOUT_S = DEFAULTS.stop_confirm_timeout_s + 1.0  # stop() waits this long; the judge holds it to the contract
+STOP_MARGIN_S = 1.0      # stop() waits the contract's stop_confirm_timeout_s plus this; the judge holds it to the contract
 AFTER_STOP_S = 1.0
 LATCH_WAIT_S = 2.0
 RELEASE_TIMEOUT_S = 3.0
@@ -150,9 +151,10 @@ def run(record: Record) -> None:
                  t_settled=time.time(), wait=False)
     span = float(np.abs(far - start).max())
     mg._poll_until(lambda: float(np.abs(current() - start).max()) >= STOP_AT * span, timeout=MOVE_START_TIMEOUT_S)
+    stop_timeout = float(os.environ.get("L2_STOP_CONFIRM_TIMEOUT_S") or DEFAULTS.stop_confirm_timeout_s) + STOP_MARGIN_S
     t0 = time.time()
-    ok = bool(mg.stop(wait=True, timeout=STOP_TIMEOUT_S))
-    record.write("stop", t0=t0, t1=time.time(), ok=ok, timeout=STOP_TIMEOUT_S)
+    ok = bool(mg.stop(wait=True, timeout=stop_timeout))
+    record.write("stop", t0=t0, t1=time.time(), ok=ok, timeout=stop_timeout)
     print(f"[l2 app] stop() -> {ok}", flush=True)
     idle(AFTER_STOP_S)
     if mg.is_stopped:

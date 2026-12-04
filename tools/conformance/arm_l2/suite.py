@@ -8,8 +8,9 @@ The flow is written to ``<workspace>/flows/l2_<arm>/``; the record, ``dora.log``
 recorded its end the suite gives it ``APP_EXIT_GRACE_S`` and then sends ``dora run`` one SIGINT, as Ctrl-C would;
 how and when it ended is appended to the record (``dataflow_exit``), which ``L2.shutdown`` judges.
 
-Tolerances: the executor runs with the sim adapter's ``tolerances`` and the ``--set`` overrides the executor reads;
-the judge uses the contract defaults with the same adapter tolerances and every ``--set`` override applied.
+Tolerances: the executor runs with the sim adapter's ``tolerances`` and the ``--set`` overrides the executor reads
+(the renderer writes them into its env); the judge, and the app's own waits (``L2_STOP_CONFIRM_TIMEOUT_S``), use
+the contract defaults with only the ``--set`` overrides applied, so a package cannot loosen its own L2 bar.
 
 ``sim_override`` (selftest only, not a command line option): a node file that replaces the sim adapter's
 ``path``/``module`` (its env, inputs and outputs stay), e.g. ``tests/fixtures/stand_ins/sim_frozen.py``; the
@@ -61,8 +62,9 @@ def find_sim(packages: Sequence[Package], arm: str) -> Tuple[Optional[Tuple[Pack
     return (pkg, adapter), f"sim adapter {adapter.name}{note}"
 
 
-def judge_defaults(adapter: Adapter, overrides: Mapping[str, float]) -> ContractDefaults:
-    return dataclasses.replace(DEFAULTS, **{**adapter.tolerances, **dict(overrides)})
+def judge_defaults(overrides: Mapping[str, float] = None) -> ContractDefaults:
+    """The contract defaults with the ``--set`` overrides: the bar L2 is judged by (not the adapter's tolerances)."""
+    return dataclasses.replace(DEFAULTS, **dict(overrides or {}))
 
 
 def render_l2(packages: Sequence[Union[Path, Package]], arm: str, workspace: Path, work: Path,
@@ -79,8 +81,10 @@ def render_l2(packages: Sequence[Union[Path, Package]], arm: str, workspace: Pat
         packages = [dataclasses.replace(p, adapters={**p.adapters, adapter.name: stand_in}) if p is pkg else p
                     for p in packages]
     record = (Path(work) / "L2" / "record.jsonl").resolve()
+    d = judge_defaults(overrides)
     app = App(name=APP_NAME, path=APP, module=None, uses=("move_group",),
-              env={"L2_RECORD": str(record), "ROBOT_CONFIG_MODULE": ""})
+              env={"L2_RECORD": str(record), "ROBOT_CONFIG_MODULE": "",
+                   "L2_STOP_CONFIRM_TIMEOUT_S": repr(float(d.stop_confirm_timeout_s))})
     req = FlowRequest(adapter=adapter.name, app=APP_NAME, name=f"l2_{arm}")
     extra = {k: float(v) for k, v in (overrides or {}).items() if k in TOLERANCE_ENV}
     return render_flow(packages, req, Path(workspace), python, extra, app_override=app)
@@ -154,7 +158,7 @@ def run_l2(packages: Sequence[Union[Path, Package]], arm: str, workspace: Path, 
     if found is None:
         return {"skipped": why, "checks": [c.as_dict() for c in skip_all(why)]}
     pkg, adapter = found
-    d = judge_defaults(adapter, overrides)
+    d = judge_defaults(overrides)
     out = {"adapter": adapter.name, "package": pkg.name, "sim_override": str(sim_override) if sim_override else None,
            "defaults_overridden": {f.name: getattr(d, f.name) for f in dataclasses.fields(d)
                                    if getattr(d, f.name) != getattr(DEFAULTS, f.name)}}

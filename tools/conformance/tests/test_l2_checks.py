@@ -63,14 +63,11 @@ def good_record(**faults):
     for label, target in (("pose:home", HOME), ("pose:ready", READY), ("offset", [0.5, 0.3, -0.2, 0.8])):
         g0 = r.t
         r.move(target, 1.0)
-        reached = r.q.copy()
         if faults.get("miss") and label == "pose:ready":
             r.q = r.q + np.array([0.0, 0.3, 0.0, 0.0])
-            reached = r.q.copy()
         g1 = r.t
         r.still(0.3)
         r.add(event="go", phase="reach", label=label, target=list(target), t0=g0, t1=g1, ok=True, t_settled=r.t)
-        del reached
     # stop: moving toward far, stop sent mid-way, confirmed 0.3 s later, then still
     g0 = r.t
     r.add(event="go", phase="stop", label="far", target=[1.0, 1.0, 0.5, 1.5], t0=g0, t1=g0, ok=True,
@@ -174,9 +171,7 @@ def _boot_record(drift):
 def test_boot_still_uses_still_eps_plus_noise():
     eps = DEFAULTS.still_position_eps
     inside = by_id(judge_l2(_boot_record(eps + 0.5 * NOISE_MARGIN), DESC, DEFAULTS))["L2.boot_still"]
-    assert inside.status == "PASS", inside.detail
-    over_eps_only = eps + 0.5 * NOISE_MARGIN > eps
-    assert over_eps_only  # the margin is what lets it pass
+    assert inside.status == "PASS", inside.detail  # moved more than still_position_eps: the margin lets it pass
     outside = by_id(judge_l2(_boot_record(eps + 1.5 * NOISE_MARGIN), DESC, DEFAULTS))["L2.boot_still"]
     assert outside.status == "FAIL" and "j2" in outside.detail
     assert f"{eps + NOISE_MARGIN:.4f}" in outside.detail
@@ -204,7 +199,8 @@ def test_shutdown():
     rec = good_record()
     assert by_id(judge_l2(rec, DESC, DEFAULTS))["L2.shutdown"].status == "PASS"
     late = [dict(e, t=e["t"] + 60) if e["event"] == "dataflow_exit" else e for e in rec]
-    assert "s after the app ended" in by_id(judge_l2(late, DESC, DEFAULTS))["L2.shutdown"].detail
+    got = by_id(judge_l2(late, DESC, DEFAULTS))["L2.shutdown"]
+    assert got.status == "FAIL" and "61.5 s after the app ended (limit 10.0 s)" in got.detail
     crashed = [dict(e, exit_code=1) if e["event"] == "dataflow_exit" else e for e in rec]
     assert by_id(judge_l2(crashed, DESC, DEFAULTS))["L2.shutdown"].status == "FAIL"
     traceback = [dict(e, tracebacks=2) if e["event"] == "dataflow_exit" else e for e in rec]
@@ -272,3 +268,46 @@ def test_selftest_l0_cases(tmp_path):
     assert selftest.main(["--level", "0", "--work", str(tmp_path)]) == 0
     rep = json.loads((tmp_path / "selftest_report.json").read_text())
     assert len(rep["cases"]) == 9 and all(r["ok"] for r in rep["cases"])
+
+
+# ------------------------------------------------------------------------------------------------ tolerances
+
+
+def _sim_tolerances(data):
+    data["provides"]["adapters"]["ref_sim"]["tolerances"] = {"arrival_tolerance": 0.5}
+
+
+def test_adapter_tolerances_do_not_loosen_the_judge(tmp_path, monkeypatch):
+    """The sim adapter's own tolerances reach the executor only; the judge uses the contract defaults + --set."""
+    pkg = _copy_ref(tmp_path, _sim_tolerances)
+    seen = {}
+
+    def fake_run(dora, yml, record, log_path, denv, say=None):
+        flow = yaml.safe_load(yml.read_text())
+        seen["executor"] = next(n for n in flow["nodes"] if n["id"] == "trajectory_executor")["env"]
+        record.write_text("".join(json.dumps(e) + "\n" for e in good_record(miss=True)))
+        log_path.write_text("")
+        return {"t": 1e10, "exit_code": 0, "stopped": "interrupt", "tracebacks": 0, "wall_s": 1.0}
+
+    monkeypatch.setattr(suite, "find_dora", lambda env: "dora")
+    monkeypatch.setattr(suite, "run_dataflow", fake_run)
+    out = suite.run_l2([pkg], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
+    assert seen["executor"]["ARRIVAL_TOLERANCE"] == "0.5"
+    assert out["defaults_overridden"] == {}
+    reach = next(c for c in out["checks"] if c["id"] == "L2.reach")
+    assert reach["status"] == "FAIL" and "limit 0.02" in reach["detail"]
+    out = suite.run_l2([pkg], "ref_arm", tmp_path / "ws", tmp_path / "work", {"arrival_tolerance": 0.35})
+    assert out["defaults_overridden"] == {"arrival_tolerance": 0.35}
+    assert seen["executor"]["ARRIVAL_TOLERANCE"] == "0.35"
+    assert next(c for c in out["checks"] if c["id"] == "L2.reach")["status"] == "PASS"
+
+
+def test_set_stop_timeout_reaches_the_app(tmp_path):
+    from dora_moveit.description.package import load_package
+
+    def app_env(overrides):
+        r = suite.render_l2([load_package(REF)], "ref_arm", tmp_path / "ws", tmp_path / "work", overrides)
+        return next(n for n in r.dataflow["nodes"] if n["id"] == "app")["env"]
+
+    assert float(app_env({})["L2_STOP_CONFIRM_TIMEOUT_S"]) == DEFAULTS.stop_confirm_timeout_s
+    assert float(app_env({"stop_confirm_timeout_s": 4.0})["L2_STOP_CONFIRM_TIMEOUT_S"]) == 4.0

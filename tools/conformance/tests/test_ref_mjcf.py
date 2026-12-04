@@ -56,7 +56,7 @@ except ImportError:  # pragma: no cover
 
 @pytest.mark.skipif(not (HAVE_MUJOCO and HAVE_DORA_MUJOCO), reason="mujoco and dora_mujoco needed")
 @pytest.mark.parametrize("seed", range(4))
-def test_dora_mujoco_confirms_a_stop_in_motion(seed, capsys):
+def test_dora_mujoco_confirms_a_stop_in_motion(seed):
     """Regression: with kv 40 on every joint, a braked light joint (j4) chattered at +-1.6 rad/s in place, so
     dora-mujoco never confirmed a stop (L2.stop). A joint's kv is now at most effort / velocity."""
     import numpy as np
