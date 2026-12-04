@@ -44,13 +44,13 @@ def play(actions, statuses=(), until=10.0, dt=0.01):
     return out, None
 
 
-def test_offset_target_is_20_percent_toward_the_middle_and_inside_the_limits():
+def test_offset_target_is_20_percent_capped_at_half_a_radian_toward_the_middle_and_inside_the_limits():
     tgt = offset_target(ARM, HOME)
     rng = ARM.upper - ARM.lower
     assert np.all(tgt >= ARM.lower) and np.all(tgt <= ARM.upper)
     mid = (ARM.lower + ARM.upper) / 2
     assert np.all(np.sign(tgt - HOME) == np.where(HOME <= mid, 1, -1))
-    assert np.allclose(np.abs(tgt - HOME), 0.2 * rng)
+    assert np.allclose(np.abs(tgt - HOME), np.minimum(0.2 * rng, 0.5))  # the ref arm's 20 % moves are 0.7-1.1 rad
     edge = ARM.upper - 0.001
     assert np.all(offset_target(ARM, edge) < ARM.upper)
 
@@ -165,3 +165,16 @@ def test_estop_commands_keep_coming_for_1_s_after_confirmed():
         t_r = next(t for t, p, _ in sent if p == "release")
         latched = [t for t, p, _ in sent if p in ("joint_setpoint", "joint_trajectory") and 2.5 < t < t_r]
         assert latched and latched[-1] - 2.5 >= 1.0 - 0.02, mode
+
+
+def test_expiry_streams_the_uncapped_step():
+    """A4.expiry_stop needs the arm still far from the streamed target 0.5 s after it starts: the step keeps the
+    plain 20 % rule (the arm is velocity-limited, so it covers only what it can in 0.4 s)."""
+    sent, _ = play(build("expiry", ARM, HOME, "setpoint", DEFAULTS))
+    sps = [pl for _, port, pl in sent if port == "joint_setpoint"]
+    got = np.array(sps[-1]["chains"]["main"]["position"])
+    rng = ARM.upper - ARM.lower
+    mid = (ARM.lower + ARM.upper) / 2
+    expected = np.clip(HOME + np.where(HOME <= mid, 1, -1) * 0.2 * rng, ARM.lower + 0.01, ARM.upper - 0.01)
+    assert np.allclose(got, expected)
+    assert np.max(np.abs(got - HOME)) > 0.5  # i.e. not the capped target

@@ -85,7 +85,7 @@ power switch) is the operator's means when the node does not stop the arm; the r
 
 The probe starts its script at the first `arm_joint_state` it receives and builds the motion from that measured
 position, first moved 0.01 rad inside the limits if it reads past one (an arm resting on a hard stop), so that no
-command but the `limits` scenario's leaves the limits: each joint moves 20 % of its range toward the middle of the range (clipped 0.01 rad inside the limits),
+command but the `limits` scenario's leaves the limits: each joint moves 20 % of its range toward the middle of the range, but at most 0.5 rad (`OFFSET_CAP_RAD`) from where it starts (clipped 0.01 rad inside the limits; a joint whose 20 % is under 0.5 rad moves exactly 20 %),
 along a minimum-jerk ramp of at least 1.2 s whose peak speed is at most 0.8 of the description's joint velocity.
 Setpoints are streamed at 50 Hz with `expires_in` = `setpoint_expiry_s`; trajectories are sampled from the same
 ramp (21 points, `timing: exact`, `goal_tolerance` = `arrival_tolerance`, `goal_time_tolerance` =
@@ -101,7 +101,7 @@ JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the prob
 | `boot` | both | Listens 3 s, sends nothing |
 | `follow` | setpoint | Streams the ramp at 50 Hz for 1.5 s (longer if the ramp needs it), then watches 1.2 s |
 | `traj` | trajectory | Sends the ramp as one trajectory, waits for its end state (at most ramp + `arrival_timeout_s` + 0.5 s), watches 0.3 s |
-| `expiry` | setpoint | Streams the ramp's target (a step) for 0.3 s, then stops sending and watches `expires_in` + `stop_confirm_timeout_s` + `still_window_s` + 0.1 s |
+| `expiry` | setpoint | Streams the plain 20 % target (a step, not capped: it must stay out of reach for A4's check) for 0.3 s, then stops sending and watches `expires_in` + `stop_confirm_timeout_s` + `still_window_s` + 0.1 s |
 | `stop` | both | Ramp; at its middle (peak speed) the last setpoint, then `stop {"id": "l1_stop"}`; waits for `confirmed`/`failed` (at most `stop_confirm_timeout_s` + 0.2 s), watches 1.2 s |
 | `estop` | both | Ramp; at its middle `estop {"reason": "l1_estop"}`; keeps commanding for 0.2 s (setpoint: the ramp; trajectory: a new trajectory); waits for `confirmed` (at most `stop_confirm_timeout_s` in all); then commands for 1.0 s more toward the ramp's target (setpoint: 50 Hz; trajectory: three trajectories, 0.5 s apart); `release {"id": "l1_release"}`; waits for the answer (1.0 s); 0.3 s later a command 0.1 rad from the measured position (setpoint: 0.5 s stream; trajectory: 0.5 s trajectory), watches 1.2 s |
 | `estop_bad` | both | As `estop` up to `confirmed`, with the estop sent as the bytes `not json`; ends 0.2 s after `confirmed` |

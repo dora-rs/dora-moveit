@@ -49,9 +49,9 @@ when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapt
 | id | scenario | PASS when |
 |---|---|---|
 | `L2.boot_still` | 3 s after MoveGroup connects, no request | no joint moved `still_position_eps` + 0.002 rad (sim noise margin) or more |
-| `L2.reach` | `go()` to every named pose, then each joint 20 % of its range toward the middle (L1's rule) | every `go()` returned True and the measured error after it is below `arrival_tolerance` |
-| `L2.stop` | `go(wait=False)` toward a far point, `stop()` a third of the way | the arm was moving, `stop()` returned True within `stop_confirm_timeout_s`, no motion in the 0.5 s after |
-| `L2.estop` | `estop()`, then `go()` | `go()` returned False and the arm did not move |
+| `L2.reach` | `go()` to every named pose, then each joint 20 % of its range toward the middle, at most 0.5 rad from where it is (`OFFSET_CAP_RAD`; L1's rule, one shared function) | every `go()` returned True and the measured error after it is below `arrival_tolerance` |
+| `L2.stop` | `go(wait=False)` toward a far point (the 25 % / 75 % point of each range, whichever is farther, at most 1.0 rad from the start: `FAR_CAP_RAD`), `stop()` a third of the way | the arm was moving, `stop()` returned True within `stop_confirm_timeout_s`, no motion in the 0.5 s after |
+| `L2.estop` | `estop()`, then `go()` (the same capped 20 % target) | `go()` returned False and the arm did not move |
 | `L2.release` | `release()`, then the same `go()` | both returned True |
 | `L2.shutdown` | the app ends; the backbone runs on timers, so 2 s later the dataflow gets SIGINT, as Ctrl-C | `dora run` exited 0 within 10 s of the app's end, no Python traceback in `dora.log`, no app error |
 

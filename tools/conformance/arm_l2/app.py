@@ -9,10 +9,12 @@ Scenarios, in order (each judged by one check):
 
 1. boot: 3 s with no request (``L2.boot_still``);
 2. reach: ``go()`` to every named pose of the chain, in the description's order, then to the point that moves
-   each joint 20 % of its range toward the middle of its range (the L1 rule, ``arm_l1.scenarios``) (``L2.reach``);
-3. stop: ``go(wait=False)`` toward a far point (each joint to 25 % or 75 % of its range, whichever is farther),
+   each joint 20 % of its range toward the middle of its range, at most ``OFFSET_CAP_RAD`` (0.5 rad) from where it
+   is (the L1 rule, ``arm_l1.scenarios.toward_middle``) (``L2.reach``);
+3. stop: ``go(wait=False)`` toward a far point (each joint toward 25 % or 75 % of its range, whichever is farther, at most ``FAR_CAP_RAD`` (1.0 rad)
+   from where it is: ``arm_l1.scenarios.far_point``),
    ``stop()`` once the arm has covered a third of the way, then watch 1 s (``L2.stop``);
-4. estop: ``estop()``, then ``go()`` 20 % toward the middle, which must fail without motion (``L2.estop``);
+4. estop: ``estop()``, then ``go()`` the same capped 20 % toward the middle, which must fail without motion (``L2.estop``);
 5. release: ``release()``, then the same ``go()``, which must succeed (``L2.release``);
 6. end: the app records ``end`` and exits; the suite stops the dataflow and records how it ended (``L2.shutdown``).
 
@@ -33,7 +35,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from arm_l1.scenarios import LIMIT_MARGIN, OFFSET_FRACTION  # noqa: E402
+from arm_l1.scenarios import FAR_CAP_RAD, OFFSET_CAP_RAD, far_point, toward_middle  # noqa: E402,F401
 from dora_moveit.controller.messages import DEFAULTS  # noqa: E402
 from dora_moveit.controller.state_input import StateInput, require_description  # noqa: E402
 
@@ -46,7 +48,6 @@ STOP_MARGIN_S = 1.0      # stop() waits the contract's stop_confirm_timeout_s pl
 AFTER_STOP_S = 1.0
 LATCH_WAIT_S = 2.0
 RELEASE_TIMEOUT_S = 3.0
-FAR_FRACTION = 0.25
 
 
 class Record:
@@ -86,16 +87,6 @@ class RecordingNode:
 
     def __getattr__(self, name):
         return getattr(self._node, name)
-
-
-def toward_middle(q, lower, upper, fraction=OFFSET_FRACTION):
-    direction = np.where(q <= (lower + upper) / 2, 1.0, -1.0)
-    return np.clip(q + direction * fraction * (upper - lower), lower + LIMIT_MARGIN, upper - LIMIT_MARGIN)
-
-
-def far_point(q, lower, upper):
-    rng = upper - lower
-    return np.where(q <= (lower + upper) / 2, lower + (1 - FAR_FRACTION) * rng, lower + FAR_FRACTION * rng)
 
 
 def run(record: Record) -> None:

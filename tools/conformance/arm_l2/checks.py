@@ -32,7 +32,7 @@ L2_IDS = ("L2.boot_still", "L2.reach", "L2.stop", "L2.estop", "L2.release", "L2.
 # a model's own gains). Measured on the reference arm through dora-mujoco (2026-12): 0 rad over the 3 s boot,
 # under 1e-5 rad in the 0.5 s after a confirmed stop, 0 rad during the go() refused under estop. The margin is the
 # size of still_position_eps itself (0.002 rad): room for a package's heavier or contact-rich model, and still 100x
-# below the smallest L2 move (a 20 % offset of a joint range).
+# below the smallest L2 move (a 20 % offset of a joint range, at most 0.5 rad: 0.2 rad of a 1 rad joint).
 NOISE_MARGIN = 0.002
 BOOT_S = 3.0            # the app idles this long after connecting
 BOOT_MIN_S = 2.9        # the record must cover at least this much of it

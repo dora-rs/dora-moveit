@@ -11,7 +11,8 @@ they are), or a function of the ``Ctx`` (the latest measured position) giving ei
 
 Motion starts from the measured position, moved ``LIMIT_MARGIN`` inside the limits when it reads past one (an arm
 resting on a hard stop), so no command but the ``limits`` scenario's is outside the limits. ``offset_target``
-moves each joint 20 % of its range toward the middle of the range, clipped into the limits; a smooth
+moves each joint 20 % of its range toward the middle of the range, but at most ``OFFSET_CAP_RAD`` (0.5 rad) from
+where it starts, clipped into the limits (``toward_middle``; L2 uses the same rule and ``far_point``); a smooth
 (minimum-jerk) ramp takes it there no faster than ``RAMP_SPEED_FRACTION`` of the description's joint velocity,
 and in at least ``RAMP_MIN_S``.
 """
@@ -28,6 +29,9 @@ from dora_moveit.controller.messages import ContractDefaults
 START = 0.1                 # s from the first state to the first command
 SP_DT = 0.02                # setpoint stream period (50 Hz)
 OFFSET_FRACTION = 0.2       # of the joint range
+OFFSET_CAP_RAD = 0.5        # but no joint moves more than this from its start (a +-2 pi joint would move 2.5 rad)
+FAR_FRACTION = 0.25         # L2.stop's far point: the 25 % / 75 % point of the range, whichever is farther
+FAR_CAP_RAD = 1.0           # but no joint moves more than this from its start toward it
 LIMIT_MARGIN = 0.01         # targets stay this far inside the limits (rad)
 RAMP_MIN_S = 1.2
 RAMP_SPEED_FRACTION = 0.8   # peak ramp speed / description velocity
@@ -151,10 +155,26 @@ def status_pred(field_name: str, states: Tuple[str, ...], id: Optional[str] = No
 
 # ---------------------------------------------------------------- motion
 
-def offset_target(arm: Arm, q0: np.ndarray) -> np.ndarray:
-    rng = arm.upper - arm.lower
-    direction = np.where(q0 <= (arm.lower + arm.upper) / 2, 1.0, -1.0)
-    return np.clip(q0 + direction * OFFSET_FRACTION * rng, arm.lower + LIMIT_MARGIN, arm.upper - LIMIT_MARGIN)
+def toward_middle(q, lower, upper, fraction: float = OFFSET_FRACTION, cap: float = OFFSET_CAP_RAD) -> np.ndarray:
+    """The shared target rule (L1 ramps, L2 reach / estop / release): each joint moves ``fraction`` of its range
+    toward the middle of the range, by at most ``cap`` rad, then is clipped LIMIT_MARGIN inside the limits."""
+    q, lower, upper = (np.asarray(x, dtype=float) for x in (q, lower, upper))
+    direction = np.where(q <= (lower + upper) / 2, 1.0, -1.0)
+    delta = np.clip(direction * fraction * (upper - lower), -cap, cap)
+    return np.clip(q + delta, lower + LIMIT_MARGIN, upper - LIMIT_MARGIN)
+
+
+def far_point(q, lower, upper, fraction: float = FAR_FRACTION, cap: float = FAR_CAP_RAD) -> np.ndarray:
+    """L2.stop's target: toward the 25 % or 75 % point of the range (whichever is farther from ``q``), each joint
+    moving by at most ``cap`` rad from ``q``; inside the limits."""
+    q, lower, upper = (np.asarray(x, dtype=float) for x in (q, lower, upper))
+    rng = upper - lower
+    full = np.where(q <= (lower + upper) / 2, lower + (1 - fraction) * rng, lower + fraction * rng)
+    return np.clip(q + np.clip(full - q, -cap, cap), lower + LIMIT_MARGIN, upper - LIMIT_MARGIN)
+
+
+def offset_target(arm: Arm, q0: np.ndarray, cap: float = OFFSET_CAP_RAD) -> np.ndarray:
+    return toward_middle(q0, arm.lower, arm.upper, cap=cap)
 
 
 def ramp_time(arm: Arm, q0: np.ndarray, q1: np.ndarray) -> float:
@@ -232,8 +252,12 @@ def traj(arm, q0, mode, d) -> List[Action]:
 
 
 def expiry(arm, q0, mode, d) -> List[Action]:
-    """Streams the ramp's target (a step) for 0.3 s, then stops sending: the arm must stop on the expiry."""
-    target = offset_target(arm, q0)
+    """Streams the ramp's target (a step) for 0.3 s, then stops sending: the arm must stop on the expiry.
+
+    The one motion scenario left uncapped: A4.expiry_stop needs the arm still more than 0.1 rad from the target
+    0.5 s after the stream starts, and a 0.5 rad step is reached by then. The arm is velocity-limited, so it moves
+    only what it can in about 0.4 s."""
+    target = offset_target(arm, q0, cap=np.inf)
     acts = stream(arm, START, START + EXPIRY_STREAM_S, lambda t: target, d.setpoint_expiry_s)
     return acts + [End(acts[-1].t + d.setpoint_expiry_s + d.stop_confirm_timeout_s + d.still_window_s + 0.1)]
 
