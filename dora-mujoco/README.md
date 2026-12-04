@@ -268,7 +268,7 @@ Complete working examples are available in:
 
 ## License
 
-This project is released under the MIT License. See the LICENSE file for details.
+This project is released under the Apache License 2.0. See the LICENSE file in the repository root for details.
 
 ## Contributing
 

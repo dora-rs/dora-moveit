@@ -3,7 +3,7 @@ name = "dora-mujoco"
 version = "0.1.0"
 authors = [{ name = "Your Name", email = "email@email.com" }]
 description = "MuJoCo simulation node for Dora"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 readme = "README.md"
 requires-python = ">=3.8"
 

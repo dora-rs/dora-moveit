@@ -240,4 +240,5 @@ See the [examples README](examples/README.md) for a step-by-step guide to creati
 
 ## License
 
-MIT
+Apache License 2.0 (see [LICENSE](LICENSE)). Versions up to and including commit `4490768` were released under
+the MIT License.

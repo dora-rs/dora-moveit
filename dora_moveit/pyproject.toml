@@ -2,7 +2,7 @@
 name = "dora-moveit"
 version = "0.1.0"
 description = "Robot motion planning library for the dora-rs dataflow framework"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 
 dependencies = [
