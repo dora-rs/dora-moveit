@@ -1,3 +1,4 @@
+# Not usable from A2: the real-arm driver is to be rewritten to arm controller contract v1 in A4.
 # GEN72 Real Robot Multi-View Capture
 # ====================================
 # Uses physical GEN72 robot instead of MuJoCo simulation

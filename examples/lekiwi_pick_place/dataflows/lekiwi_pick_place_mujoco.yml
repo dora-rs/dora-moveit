@@ -1,3 +1,4 @@
+# Not usable from A2: LeKiwi has no arm description (the core addresses joints by name).
 # LeKiwi Pick-and-Place — SO_ARM100 6-DOF Arm in MuJoCo
 # =====================================================
 # MoveGroup API demo with LeKiwi mobile robot.

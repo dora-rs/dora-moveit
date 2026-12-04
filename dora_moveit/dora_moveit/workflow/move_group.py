@@ -8,13 +8,19 @@ MoveGroupCommander, running on top of the dora dataflow.
 All dora Node operations (next/send_output) happen on a single thread
 to avoid "Already borrowed" errors from dora-rs.
 
+The arm's state comes from the adapter's ``arm_joint_state`` (docs/ARM_CONTROLLER_CONTRACT.md), read by
+joint name against the arm description: ROBOT_DESCRIPTION is required. ``stop()``, ``estop()`` and
+``release()`` go through the safety gate (``stop_request``, ``estop_request``, ``release_request``; answers
+on ``gate_status``).
+
 Usage:
     from dora_moveit.workflow.move_group import MoveGroup
 
-    group = MoveGroup("gen72")
+    group = MoveGroup("arm")
     group.set_named_target("home")
     group.go(wait=True)
     group.go([1.57, -0.5, 0.0, 0.0, 0.0, 0.5, 0.0], wait=True)
+    group.stop()          # True once the adapter confirms the arm is still
     group.shutdown()
 """
 
@@ -24,6 +30,10 @@ import numpy as np
 import pyarrow as pa
 from dora import Node
 from dora_moveit.config import load_config
+from dora_moveit.controller.state_input import StateInput, require_description
+from dora_moveit.workflow.gate_requests import GateRequests
+
+CONNECT_TIMEOUT_S = 30.0  # wait for the first valid arm_joint_state
 
 
 # --------------- Helpers --------------- #
@@ -45,20 +55,9 @@ def _decode_json(value) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
-def _extract_arm_joints(joints: np.ndarray, num_joints: int = 6,
-                        arm_qpos_start: int = 0) -> np.ndarray:
-    """Extract arm joint positions from full qpos array."""
-    if arm_qpos_start > 0:
-        return joints[arm_qpos_start:arm_qpos_start + num_joints].copy()
-    if len(joints) >= 20:
-        # Legacy: Hunter model — arm at qpos[13:13+n]
-        return joints[13:13 + num_joints].copy()
-    return joints[:num_joints].copy()
-
-
 # --------------- MoveGroup --------------- #
 
-class MoveGroup:
+class MoveGroup(GateRequests):
     """High-level motion planning interface for dora-moveit.
 
     Wraps a dora Node and provides synchronous, blocking methods
@@ -68,11 +67,16 @@ class MoveGroup:
     inside each blocking method.
     """
 
-    def __init__(self, group_name: str = "gen72", node=None):
+    def __init__(self, group_name: str = "arm", node=None):
+        """``group_name``: the description chain this group moves when it names one; otherwise the
+        description's first chain (the one the config's limits and named poses describe)."""
         self._group_name = group_name
+        description = require_description("MoveGroup")
         self._config = load_config()
         self._num_joints = self._config.NUM_JOINTS
-        self._arm_qpos_start = getattr(self._config, "ARM_QPOS_START", 0)
+        self._state_input = StateInput.from_description(description, "MoveGroup")
+        chains = list(self._state_input.spec)
+        self._chain = group_name if group_name in chains else chains[0]
 
         # Planner settings
         self._planner_id = "rrt_connect"
@@ -99,12 +103,13 @@ class MoveGroup:
 
         # Wait for first joint state
         print("[MoveGroup] Waiting for robot connection...")
-        deadline = time.time() + 30.0
-        while self._current_joints is None and time.time() < deadline:
+        deadline = time.time() + CONNECT_TIMEOUT_S
+        while self._current_joints is None and time.time() < deadline and not self._stopped:
             self._poll_events(timeout=0.5)
 
         if self._current_joints is None:
-            raise RuntimeError("Timed out waiting for joint_positions from robot/sim")
+            why = f" (last message refused: {self._state_input.last_error})" if self._state_input.last_error else ""
+            raise RuntimeError(f"Timed out waiting for arm_joint_state from the arm adapter{why}")
         print(f"[MoveGroup] Connected. Joints: {np.round(self._current_joints, 2)}")
 
     # ==================== Internal event polling ==================== #
@@ -140,8 +145,10 @@ class MoveGroup:
 
         event_id = event["id"]
         try:
-            if event_id == "joint_positions":
-                self._handle_joint_positions(event)
+            if event_id == "arm_joint_state":
+                self._handle_arm_joint_state(event)
+            elif event_id == "gate_status":
+                self._handle_gate_status(event)
             elif event_id == "plan_status":
                 self._handle_plan_status(event)
             elif event_id == "trajectory":
@@ -169,9 +176,10 @@ class MoveGroup:
 
     # ---- Event handlers (update internal state) ---- #
 
-    def _handle_joint_positions(self, event):
-        joints = event["value"].to_numpy()
-        self._current_joints = _extract_arm_joints(joints, self._num_joints, self._arm_qpos_start)
+    def _handle_arm_joint_state(self, event):
+        positions = self._state_input.read(event["value"])
+        if positions is not None:  # a refused message keeps the last good state
+            self._current_joints = positions[self._chain]
 
     # Plan/trajectory/execution state for current operation
     _plan_done = False
@@ -222,7 +230,8 @@ class MoveGroup:
         is_executing = status.get("is_executing", True)
 
         if exec_count >= self._expected_exec_count and not is_executing:
-            self._exec_success = status.get("success", True)
+            # success only when the executor says so and the execution ended as succeeded (measured arrival)
+            self._exec_success = status.get("success") is True and status.get("state", "succeeded") == "succeeded"
             self._exec_done = True
 
     def _handle_ik_solution(self, event):
@@ -423,16 +432,9 @@ class MoveGroup:
             values = self.get_current_joint_values()
         self._custom_poses[name] = np.asarray(values, dtype=float).copy()
 
-    def stop(self):
-        """Stop current motion by holding current position."""
-        current = self.get_current_joint_values()
-        request = {
-            "start": current,
-            "goal": current,
-            "planner": self._planner_id,
-            "max_time": 1.0,
-        }
-        self._node.send_output("plan_request", _encode_json(request))
+    # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
+    # stop() does not cancel a motion that is still in the planner (go(wait=False)): if its trajectory reaches the
+    # executor after the stop was answered, it runs. Request ids that cancel it come in a later work package.
 
     # ==================== Pose-space motion ==================== #
 

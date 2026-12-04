@@ -3,30 +3,24 @@ re-entering node.next(); completion is observed via the plan/exec flags."""
 import json
 
 import numpy as np
+import pytest
 
+from dora_moveit.description.arm import load_arm_description
+from dora_moveit.controller.messages import chain_spec
 from dora_moveit.workflow.move_group import MoveGroup
 
+from .conftest import UR5E_DESCRIPTION, FakeArrow as _FakeArrow, arm_state_event, zero_state
 
-class _FakeArrow:
-    def __init__(self, arr):
-        self._arr = arr
-
-    def to_numpy(self):
-        return self._arr
-
-    def to_pylist(self):
-        return list(self._arr)
+pytestmark = pytest.mark.usefixtures("ur5e_description_env")
 
 
 class RecordingNode:
-    """Feeds one initial joint_positions, then records every send_output."""
+    """Feeds one initial arm_joint_state, then records every send_output."""
 
-    def __init__(self, num_qpos=16):
+    def __init__(self):
         self.sent = []  # list of (output_id, value)
-        self._events = [
-            {"type": "INPUT", "id": "joint_positions",
-             "value": _FakeArrow(np.zeros(num_qpos, dtype=float))}
-        ]
+        spec = chain_spec(load_arm_description(UR5E_DESCRIPTION))
+        self._events = [arm_state_event(zero_state(spec))]
 
     def next(self, timeout=0.1):
         return self._events.pop(0) if self._events else None
@@ -44,7 +38,7 @@ def _mg():
 
 def test_begin_motion_async_joint_sends_plan_request_and_returns():
     mg = _mg()
-    mg._node.sent.clear()  # drop the initial joint_positions handshake
+    mg._node.sent.clear()  # nothing should have been sent while connecting
     mg.begin_motion_async([0.0, -1.0, 0.0, -1.0, 0.0, 0.0])
     # Fired a plan_request, did NOT send an ik_request, and did not block.
     assert "plan_request" in mg._node.sent_ids()
@@ -101,7 +95,7 @@ def test_begin_motion_async_pose_ik_failure_marks_plan_failed():
 def test_terminal_execution_status_preserves_failure():
     mg = _mg()
     mg.begin_motion_async([0.0, -1.0, 0.0, -1.0, 0.0, 0.0])
-    status = {"execution_count": 1, "is_executing": False, "success": False}
+    status = {"execution_count": 1, "is_executing": False, "state": "failed", "success": False}
     value = _FakeArrow(np.frombuffer(json.dumps(status).encode("utf-8"), dtype=np.uint8))
     mg.handle_event({"type": "INPUT", "id": "execution_status", "value": value})
 

@@ -1,0 +1,19 @@
+# dora-mujoco ARM_JOINT_MAP for models/dual_gen72.xml: arm description joint -> MuJoCo joint.
+# The description (dual_gen72.arm.yaml) has chains left_arm and right_arm, each joint1..joint7; the MuJoCo model
+# names them left_joint1.. and right_joint1..
+left_arm:
+  joint1: left_joint1
+  joint2: left_joint2
+  joint3: left_joint3
+  joint4: left_joint4
+  joint5: left_joint5
+  joint6: left_joint6
+  joint7: left_joint7
+right_arm:
+  joint1: right_joint1
+  joint2: right_joint2
+  joint3: right_joint3
+  joint4: right_joint4
+  joint5: right_joint5
+  joint6: right_joint6
+  joint7: right_joint7

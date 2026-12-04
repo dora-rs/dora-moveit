@@ -1,5 +1,31 @@
 # Interface changes
 
+## 2026-12-02 (A2)
+
+The core talks to an arm only through the arm controller contract, behind the safety gate `arm_gate`.
+
+- **`arm_controller_contract` 1.0** (new): `docs/ARM_CONTROLLER_CONTRACT.md`. Adapter node ports, messages, stop /
+  estop / release, defaults, the checklist and the L1 checks (`tools/conformance/arm_l1`). The end effector is not
+  part of 1.0; an optional `end_effector` port can follow as 1.1.
+- **`port_types` 2.0** (was 1.0). Major, because two existing ports change encoding.
+  - New ports. Adapter: `arm_joint_state`, `arm_status` (out); `joint_setpoint`, `joint_trajectory`, `stop`,
+    `estop`, `release` (in). Executor: `setpoint_out`, `trajectory_out`. Gate: `setpoint_in`, `trajectory_in` (its
+    input names for `setpoint_out`, `trajectory_out`), `stop_request`, `estop_request`, `release_request` (in);
+    `halt`, `gate_status` (out).
+  - Encoding changed: `joint_state` (IK seed, `ik_solver.ik_op`) and `robot_state` (planning scene) go from
+    `float32[]` qpos to `uint8[] json` in the `arm_joint_state` format, read by chain and joint name against the
+    arm description. They keep their names and are **not** deprecated: the core still reads them, and dataflows
+    wire the adapter's `arm_joint_state` to them.
+  - Deprecated (new optional key `deprecated` on an entry): `joint_commands`, which the executor no longer produces
+    (it sends `setpoint_out` or `trajectory_out`); `joint_positions`, which the core no longer reads (MoveGroup,
+    DualMoveGroup and MotionCommander read `arm_joint_state`; the simulator still sends it for example apps that
+    read its qpos).
+  - A package manifest that requires `port_types: ">=1.0,<2"` is rejected from now on, with a version error.
+- Executor environment: `EXEC_INTERP_SPEED` is void (a warning is printed and it is ignored). Trajectories are
+  timed from the arm description's velocity and acceleration limits, scaled by `EXEC_VELOCITY_SCALE` and
+  `EXEC_ACCEL_SCALE` (default 0.5 each). The core no longer reads `ARM_QPOS_START`, `ARM_QPOS_START_PER_CHAIN`,
+  `NUM_ACTUATORS` or `ARM_ACTUATOR_START`.
+
 ## 2026-12-02
 
 - `arm_description` 1.0, `package_manifest` 1.0, `port_types` 1.0: first versions.

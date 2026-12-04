@@ -11,11 +11,15 @@ This is a pluggable IK solver - can be swapped with any IK implementation:
 - External IK service
 
 Input: target_pose (6D: x, y, z, roll, pitch, yaw) or (7D: x, y, z, qw, qx, qy, qz)
-Output: joint_positions (7D for GEN72 robot)
+Output: joint positions of the arm (one value per joint of the description's first chain)
 
 Dora Integration:
 - Receives: ik_request (pose), joint_state (current joints for seeding)
 - Sends: ik_solution (joint positions), ik_status (success/failure)
+
+joint_state carries the adapter's arm_joint_state (docs/ARM_CONTROLLER_CONTRACT.md, wired from the adapter
+since A2). It is read by joint name against the arm description (ROBOT_DESCRIPTION); without a description the
+operator still solves requests, but refuses joint_state and seeds from its default.
 """
 
 import json
@@ -27,6 +31,7 @@ from typing import Optional, Tuple, List
 from dora import Node
 from dora_moveit.config import load_config
 from dora_moveit.config import is_dual_arm, get_arm_config
+from dora_moveit.controller.state_input import StateInput, description_from_env
 from dora_moveit.ik_solver.advanced_ik_solver import TracIKSolver, DifferentialEvolutionIKSolver, IKRequest, IKResult
 
 
@@ -285,6 +290,10 @@ class IKOperator:
     def process_joint_state(self, joint_positions: np.ndarray):
         """Update current joint state for seeding"""
         self.current_joints = joint_positions.copy()
+
+    def process_chain_positions(self, positions: dict, chain: str):
+        """Seed from one chain of a joint state read by name (the chain the solver's config describes)."""
+        self.process_joint_state(np.asarray(positions[chain], dtype=float))
         
     def process_ik_request(self, pose_data: np.ndarray) -> Tuple[Optional[np.ndarray], dict]:
         """
@@ -359,6 +368,11 @@ def main():
     # "de" / "simple" use the pure-numpy NumericalIKSolver — no tracikpy needed.
     solver_type = os.environ.get("IK_SOLVER_TYPE", "tracik")
     ik_op = IKOperator(num_joints=config.NUM_JOINTS, solver_type=solver_type)
+    description = description_from_env()
+    state_input = StateInput.from_description(description, "IK")
+    seed_chain = description.chains[0].name if description is not None else None
+    if description is None:
+        print("[IK] no ROBOT_DESCRIPTION: joint_state (arm_joint_state) cannot be read by name and is refused")
 
     print("IK operator started, waiting for requests...")
     
@@ -369,9 +383,10 @@ def main():
             input_id = event["id"]
             
             if input_id == "joint_state":
-                # Update current joint state for seeding
-                joints = event["value"].to_numpy()
-                ik_op.process_joint_state(joints)
+                # Update current joint state for seeding (arm_joint_state, by joint name)
+                positions = state_input.read(event["value"])  # None: refused, reason printed
+                if positions is not None:
+                    ik_op.process_chain_positions(positions, seed_chain)
                 
             elif input_id == "ik_request":
                 try:

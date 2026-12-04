@@ -2,6 +2,9 @@
 # ====================================================================
 # No hot reload: after every edit, Ctrl+C, `dora stop`, then relaunch.
 #
+# The arm is driven through the arm controller contract (docs/ARM_CONTROLLER_CONTRACT.md):
+# trajectory_executor -> arm_gate -> mujoco_sim (joint_setpoint), state back on arm_joint_state.
+#
 # Usage:
 #   cd examples/move_group_demo
 #   dora up
@@ -12,26 +15,53 @@ nodes:
     path: ../../../dora-mujoco/dora_mujoco/main.py
     inputs:
       tick: dora/timer/millis/10
-      control_input: trajectory_executor/joint_commands
+      joint_setpoint: arm_gate/joint_setpoint
+      stop: arm_gate/stop
+      estop: arm_gate/estop
+      release: arm_gate/release
     outputs:
       - joint_positions
       - joint_velocities
       - sensor_data
+      - arm_joint_state
+      - arm_status
     env:
       MODEL_NAME: "../models/GEN72_base.xml"
       MUJOCO_GL: "glfw"
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
+      SIM_INITIAL_POSE: "safe"
+
+  - id: arm_gate
+    path: ../../../dora_moveit/dora_moveit/safety/arm_gate.py
+    inputs:
+      setpoint_in: trajectory_executor/setpoint_out
+      stop_request: user_node/stop_request
+      estop_request: user_node/estop_request
+      release_request: user_node/release_request
+      arm_status: mujoco_sim/arm_status
+      tick: dora/timer/millis/50
+    outputs:
+      - joint_setpoint
+      - stop
+      - estop
+      - release
+      - halt
+      - gate_status
+    env:
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
+      ARM_GATE_MODE: "local"
 
   - id: planning_scene
     path: ../move_group_demo/nodes/planning_scene.py
     inputs:
-      robot_state: mujoco_sim/joint_positions
+      robot_state: mujoco_sim/arm_joint_state
       scene_command: user_node/scene_command
       tick: dora/timer/millis/5000
     outputs:
       - scene_update
       - command_result
     env:
-      ROBOT_CONFIG_MODULE: "move_group_demo.config.gen72"
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
 
   - id: planner
     path: ../move_group_demo/nodes/planner.py
@@ -42,7 +72,7 @@ nodes:
       - trajectory
       - plan_status
     env:
-      ROBOT_CONFIG_MODULE: "move_group_demo.config.gen72"
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
 
   - id: ik_solver
     path: ../move_group_demo/nodes/ik_solver.py
@@ -52,27 +82,30 @@ nodes:
       - ik_solution
       - ik_status
     env:
-      ROBOT_CONFIG_MODULE: "move_group_demo.config.gen72"
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
 
   - id: trajectory_executor
     path: ../move_group_demo/nodes/trajectory_executor.py
     inputs:
       trajectory: planner/trajectory
       cartesian_trajectory: user_node/cartesian_trajectory
-      joint_positions: mujoco_sim/joint_positions
+      arm_joint_state: mujoco_sim/arm_joint_state
+      arm_status: mujoco_sim/arm_status
+      halt: arm_gate/halt
       tick: dora/timer/millis/50
     outputs:
-      - joint_commands
+      - setpoint_out
       - execution_status
     env:
-      ROBOT_CONFIG_MODULE: "move_group_demo.config.gen72"
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
 
   - id: user_node
     path: ../move_group_demo/nodes/my_custom_demo.py
     env:
-      ROBOT_CONFIG_MODULE: "move_group_demo.config.gen72"
+      ROBOT_DESCRIPTION: "../move_group_demo/config/gen72.arm.yaml"
     inputs:
-      joint_positions: mujoco_sim/joint_positions
+      arm_joint_state: mujoco_sim/arm_joint_state
+      gate_status: arm_gate/gate_status
       plan_status: planner/plan_status
       trajectory: planner/trajectory
       execution_status: trajectory_executor/execution_status
@@ -84,3 +117,6 @@ nodes:
       - ik_request
       - scene_command
       - cartesian_trajectory
+      - stop_request
+      - estop_request
+      - release_request

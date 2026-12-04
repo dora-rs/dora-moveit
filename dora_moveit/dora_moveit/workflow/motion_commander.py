@@ -5,6 +5,9 @@ Motion Commander for Dora-MoveIt + MuJoCo Test
 
 Interactive test interface that sends motion commands to the planner.
 Demonstrates pick-and-place style movements.
+
+The arm's state is the adapter's ``arm_joint_state``, read by joint name against the arm description
+(ROBOT_DESCRIPTION is required); the commander follows the description's first chain.
 """
 
 import json
@@ -13,6 +16,8 @@ import numpy as np
 import pyarrow as pa
 from typing import Optional
 from dora import Node
+
+from dora_moveit.controller.state_input import StateInput, require_description
 
 
 class MotionCommander:
@@ -25,11 +30,7 @@ class MotionCommander:
         self.waiting_for_plan = False
         self.waiting_for_execution = False
         
-        # Define target configurations for GEN72 robot
-        # Joint limits from URDF:
-        # joint1: [-3.0014, 3.0014], joint2: [-1.8323, 1.8323], joint3: [-3.0014, 3.0014]
-        # joint4: [-2.8792, 0.9597], joint5: [-3.0014, 3.0014], joint6: [-1.707, 1.783]
-        # joint7: [-3.0014, 3.0014]
+        # Target configurations for a 7-joint arm (small movements, inside the usual joint limits)
 
         # Home position - safe starting pose
         self.home_config = np.array([0.0, -0.5, 0.0, 0.0, 0.0, 0.5, 0.0])
@@ -59,9 +60,8 @@ class MotionCommander:
         print("Will execute pick-and-place demo sequence")
         
     def update_joints(self, joints: np.ndarray):
-        """Update current joint state (only first 7 arm joints, ignore gripper)"""
-        # MuJoCo sends 9 values (7 arm + 2 gripper), we only need the 7 arm joints
-        self.current_joints = joints[:7].copy()
+        """Update current joint state: the chain's joints in the description's order"""
+        self.current_joints = np.asarray(joints, dtype=float).copy()
         
     def get_next_command(self, node: Node) -> bool:
         """
@@ -143,6 +143,9 @@ def main():
     print("    Dora-MoveIt + MuJoCo Integration Test")
     print("="*60 + "\n")
     
+    description = require_description("MotionCommander")
+    state_input = StateInput.from_description(description, "MotionCommander")
+    chain = description.chains[0].name
     node = Node()
     commander = MotionCommander()
     
@@ -152,12 +155,10 @@ def main():
         if event_type == "INPUT":
             input_id = event["id"]
             
-            if input_id == "joint_positions":
-                try:
-                    joints = event["value"].to_numpy()
-                    commander.update_joints(joints)
-                except:
-                    pass
+            if input_id == "arm_joint_state":
+                positions = state_input.read(event["value"])  # None: refused, reason printed
+                if positions is not None:
+                    commander.update_joints(positions[chain])
                     
             elif input_id == "tick":
                 commander.get_next_command(node)

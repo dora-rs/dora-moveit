@@ -1,6 +1,10 @@
 """MuJoCo simulation node for Dora with robot descriptions support.
 
 Extended for Phase 6: LiDAR raycasting, IMU sensor, ground truth pose output.
+
+With ROBOT_DESCRIPTION set, the node is also a setpoint-mode adapter of the arm controller contract 1.0
+(arm_adapter.py): inputs joint_setpoint, stop, estop, release; outputs arm_joint_state, arm_status. Without it the
+node behaves as before.
 """
 
 import numpy as np
@@ -498,6 +502,20 @@ class MuJoCoSimulator:
         return struct.pack('<fff', x, y, theta_deg)
 
 
+def _apply_wheel_control(simulator: "MuJoCoSimulator", wheel_cmd: np.ndarray) -> None:
+    if simulator.model.nu >= 11:
+        if len(wheel_cmd) >= 4:
+            simulator.data.ctrl[7] = wheel_cmd[0]
+            simulator.data.ctrl[8] = wheel_cmd[1]
+            simulator.data.ctrl[9] = wheel_cmd[2]
+            simulator.data.ctrl[10] = wheel_cmd[3]
+        elif len(wheel_cmd) >= 2:
+            simulator.data.ctrl[7] = 0.0
+            simulator.data.ctrl[8] = 0.0
+            simulator.data.ctrl[9] = wheel_cmd[0]
+            simulator.data.ctrl[10] = wheel_cmd[1]
+
+
 def main():
     """Run the main Dora node function."""
     node = Node()
@@ -511,6 +529,13 @@ def main():
         return
 
     print("MuJoCo simulation node started")
+
+    # Arm controller contract (only with ROBOT_DESCRIPTION); built after the last load_model, which made new data
+    contract = None
+    if os.getenv("ROBOT_DESCRIPTION"):
+        from dora_mujoco.arm_adapter import contract_node_from_env
+
+        contract = contract_node_from_env(simulator, os.environ, node.send_output)
 
     # Initialize sensors (only when NAV_MODE is enabled)
     nav_mode = os.getenv("NAV_MODE", "0") == "1"
@@ -526,11 +551,12 @@ def main():
     imu_rate = float(os.getenv("IMU_RATE", "20"))
     pointcloud_period = 1.0 / pointcloud_rate if pointcloud_rate > 0 else 999
     imu_period = 1.0 / imu_rate if imu_rate > 0 else 999
-    last_pointcloud_time = 0.0
-    last_imu_time = 0.0
+    sensors = _Sensors(nav_mode, lidar_sensor, imu_sensor, pointcloud_period, imu_period)
 
-    # Physics steps per event
+    # Physics steps per event (legacy mode; the contract mode steps in real time on each tick)
     steps_per_tick = int(os.getenv("PHYSICS_STEPS", "5"))
+    if contract is not None and os.getenv("PHYSICS_STEPS"):
+        print("PHYSICS_STEPS is ignored with ROBOT_DESCRIPTION: the simulation follows the wall clock on each tick")
 
     # Launch viewer (with headless fallback for macOS)
     headless = os.getenv("MUJOCO_HEADLESS", "").lower() in ("1", "true", "yes")
@@ -547,87 +573,110 @@ def main():
                 raise
 
     # Main Dora event loop
-    for event in node:
-        if event["type"] == "INPUT":
-            if event["id"] == "control_input":
-                control_array = event["value"].to_numpy()
-                simulator.apply_control(control_array)
-            elif event["id"] == "wheel_control":
-                wheel_cmd = event["value"].to_numpy()
-                if simulator.model.nu >= 11:
-                    if len(wheel_cmd) >= 4:
-                        simulator.data.ctrl[7] = wheel_cmd[0]
-                        simulator.data.ctrl[8] = wheel_cmd[1]
-                        simulator.data.ctrl[9] = wheel_cmd[2]
-                        simulator.data.ctrl[10] = wheel_cmd[3]
-                    elif len(wheel_cmd) >= 2:
-                        simulator.data.ctrl[7] = 0.0
-                        simulator.data.ctrl[8] = 0.0
-                        simulator.data.ctrl[9] = wheel_cmd[0]
-                        simulator.data.ctrl[10] = wheel_cmd[1]
+    try:
+        for event in node:
+            if contract is not None:
+                # contract mode: the arm follows the contract's ports; the physics advances on each tick only
+                is_tick = event["type"] == "INPUT" and event["id"] == "tick"
+                if event["type"] == "INPUT" and event["id"] == "wheel_control":
+                    _apply_wheel_control(simulator, event["value"].to_numpy())
+                if not contract.handle(event):
+                    break
+                if not is_tick:
+                    continue
+                if viewer is not None:
+                    viewer.sync()
+            else:
+                if event["type"] == "INPUT":
+                    if event["id"] == "control_input":
+                        control_array = event["value"].to_numpy()
+                        simulator.apply_control(control_array)
+                    elif event["id"] == "wheel_control":
+                        _apply_wheel_control(simulator, event["value"].to_numpy())
 
-        # Step simulation
-        for _ in range(steps_per_tick):
-            simulator.step_simulation()
-        if viewer is not None:
-            viewer.sync()
+                # Step simulation
+                for _ in range(steps_per_tick):
+                    simulator.step_simulation()
+                if viewer is not None:
+                    viewer.sync()
 
-        # Send outputs after stepping
-        if event["type"] == "INPUT":
-            state = simulator.get_state()
-            sim_time = state.get("time", 0.0)
+            # Send outputs after stepping
+            if event["type"] == "INPUT":
+                _send_sim_outputs(node, simulator, sensors)
+    finally:
+        if contract is not None:
+            contract.close()
 
+
+class _Sensors:
+    """NAV_MODE sensors and their output timing."""
+
+    def __init__(self, nav_mode, lidar_sensor, imu_sensor, pointcloud_period, imu_period):
+        self.nav_mode = nav_mode
+        self.lidar_sensor = lidar_sensor
+        self.imu_sensor = imu_sensor
+        self.pointcloud_period = pointcloud_period
+        self.imu_period = imu_period
+        self.last_pointcloud_time = 0.0
+        self.last_imu_time = 0.0
+
+
+def _send_sim_outputs(node, simulator: "MuJoCoSimulator", sensors: _Sensors) -> None:
+    """joint_positions, joint_velocities, actuator_controls, sensor_data and the NAV_MODE outputs."""
+    state = simulator.get_state()
+    sim_time = state.get("time", 0.0)
+
+    node.send_output(
+        "joint_positions",
+        pa.array(state["qpos"]),
+        {"timestamp": sim_time, "encoding": "jointstate"}
+    )
+
+    node.send_output(
+        "joint_velocities",
+        pa.array(state["qvel"]),
+        {"timestamp": sim_time}
+    )
+
+    node.send_output(
+        "actuator_controls",
+        pa.array(state["ctrl"]),
+        {"timestamp": sim_time}
+    )
+
+    if len(state["sensordata"]) > 0:
+        node.send_output(
+            "sensor_data",
+            pa.array(state["sensordata"]),
+            {"timestamp": sim_time}
+        )
+
+    # --- NAV_MODE sensor outputs ---
+    if sensors.nav_mode:
+        pose_bytes = simulator.get_ground_truth_pose()
+        node.send_output(
+            "ground_truth_pose",
+            pa.array(list(pose_bytes), type=pa.uint8()),
+            {"timestamp": sim_time}
+        )
+
+        if sensors.lidar_sensor and (sim_time - sensors.last_pointcloud_time) >= sensors.pointcloud_period:
+            pc_bytes = sensors.lidar_sensor.generate_pointcloud()
             node.send_output(
-                "joint_positions",
-                pa.array(state["qpos"]),
-                {"timestamp": sim_time, "encoding": "jointstate"}
-            )
-
-            node.send_output(
-                "joint_velocities",
-                pa.array(state["qvel"]),
+                "pointcloud",
+                pa.array(list(pc_bytes), type=pa.uint8()),
                 {"timestamp": sim_time}
             )
+            sensors.last_pointcloud_time = sim_time
 
+        if sensors.imu_sensor and (sim_time - sensors.last_imu_time) >= sensors.imu_period:
+            imu_bytes = sensors.imu_sensor.generate_imu()
             node.send_output(
-                "actuator_controls",
-                pa.array(state["ctrl"]),
+                "imu_msg",
+                pa.array(list(imu_bytes), type=pa.uint8()),
                 {"timestamp": sim_time}
             )
-
-            if len(state["sensordata"]) > 0:
-                node.send_output(
-                    "sensor_data",
-                    pa.array(state["sensordata"]),
-                    {"timestamp": sim_time}
-                )
-
-            # --- NAV_MODE sensor outputs ---
-            if nav_mode:
-                pose_bytes = simulator.get_ground_truth_pose()
-                node.send_output(
-                    "ground_truth_pose",
-                    pa.array(list(pose_bytes), type=pa.uint8()),
-                    {"timestamp": sim_time}
-                )
-
-                if lidar_sensor and (sim_time - last_pointcloud_time) >= pointcloud_period:
-                    pc_bytes = lidar_sensor.generate_pointcloud()
-                    node.send_output(
-                        "pointcloud",
-                        pa.array(list(pc_bytes), type=pa.uint8()),
-                        {"timestamp": sim_time}
-                    )
-                    last_pointcloud_time = sim_time
-
-                if imu_sensor and (sim_time - last_imu_time) >= imu_period:
-                    imu_bytes = imu_sensor.generate_imu()
-                    node.send_output(
-                        "imu_msg",
-                        pa.array(list(imu_bytes), type=pa.uint8()),
-                        {"timestamp": sim_time}
-                    )
-                    last_imu_time = sim_time
+            sensors.last_imu_time = sim_time
 
 
 if __name__ == "__main__":

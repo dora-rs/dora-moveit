@@ -5,6 +5,9 @@ DualMoveGroup: High-level dual-arm motion planning API for dora-moveit
 Provides a synchronous, blocking API for coordinating two robot arms,
 building on top of the single-arm MoveGroup pattern.
 
+The arms' state comes from the adapter's ``arm_joint_state``, read by chain and joint name against the arm
+description (ROBOT_DESCRIPTION is required); ``stop()``, ``estop()`` and ``release()`` work as in MoveGroup.
+
 Usage:
     from dora_moveit.workflow.dual_move_group import DualMoveGroup
 
@@ -20,6 +23,10 @@ import numpy as np
 import pyarrow as pa
 from dora import Node
 from dora_moveit.config import load_config, is_dual_arm
+from dora_moveit.controller.state_input import StateInput, require_description
+from dora_moveit.workflow.gate_requests import GateRequests
+
+CONNECT_TIMEOUT_S = 30.0  # wait for the first valid arm_joint_state
 
 
 def _encode_json(data: dict) -> pa.Array:
@@ -37,16 +44,19 @@ def _decode_json(value) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
-class DualMoveGroup:
+class DualMoveGroup(GateRequests):
     """High-level dual-arm motion planning interface.
 
     Manages two arm chains through a single dora Node, sending 14D
     plan requests (7D left + 7D right) to the planner.
     """
 
-    def __init__(self, left_name: str = "left_arm", right_name: str = "right_arm"):
+    def __init__(self, left_name: str = "left_arm", right_name: str = "right_arm", node=None):
+        """``left_name`` and ``right_name`` are chain names of the arm description. ``node``: an existing dora
+        node to share (default: a new one)."""
         self._left_name = left_name
         self._right_name = right_name
+        description = require_description("DualMoveGroup")
         self._config = load_config()
         self._num_joints = self._config.NUM_JOINTS  # per arm
         self._total_joints = self._num_joints * 2
@@ -56,11 +66,16 @@ class DualMoveGroup:
                 "DualMoveGroup requires a dual-arm config with ARM_CHAINS defined"
             )
 
-        # Per-arm state
-        self._chain_starts = getattr(self._config, "ARM_QPOS_START_PER_CHAIN", {
-            left_name: 0,
-            right_name: self._num_joints,
-        })
+        self._state_input = StateInput.from_description(description, "DualMoveGroup")
+        missing = [c for c in (left_name, right_name) if c not in self._state_input.spec]
+        if missing:
+            raise RuntimeError(f"[DualMoveGroup] chains {missing} are not in the arm description "
+                               f"(chains: {list(self._state_input.spec)})")
+        # The plan's joint vector is (left, right) concatenated; the executor splits it in the description's chain
+        # order. Any other order would drive each arm to the other arm's targets.
+        if [left_name, right_name] != list(self._state_input.spec):
+            raise RuntimeError(f"[DualMoveGroup] (left_name, right_name) = ({left_name!r}, {right_name!r}) must "
+                               f"be the arm description's chains in its order: {list(self._state_input.spec)}")
 
         # Planner settings
         self._planner_id = "rrt_connect"
@@ -79,7 +94,7 @@ class DualMoveGroup:
         self._expected_exec_count = 0
 
         # Dora node
-        self._node = Node()
+        self._node = node if node is not None else Node()
         self._stopped = False
 
         # Operation state
@@ -94,12 +109,13 @@ class DualMoveGroup:
 
         # Wait for first joint state
         print("[DualMoveGroup] Waiting for robot connection...")
-        deadline = time.time() + 30.0
-        while self._current_joints is None and time.time() < deadline:
+        deadline = time.time() + CONNECT_TIMEOUT_S
+        while self._current_joints is None and time.time() < deadline and not self._stopped:
             self._poll_events(timeout=0.5)
 
         if self._current_joints is None:
-            raise RuntimeError("Timed out waiting for joint_positions")
+            why = f" (last message refused: {self._state_input.last_error})" if self._state_input.last_error else ""
+            raise RuntimeError(f"Timed out waiting for arm_joint_state from the arm adapter{why}")
         print(f"[DualMoveGroup] Connected. Left: {np.round(self._left_joints, 2)}, "
               f"Right: {np.round(self._right_joints, 2)}")
 
@@ -118,8 +134,10 @@ class DualMoveGroup:
 
         event_id = event["id"]
         try:
-            if event_id == "joint_positions":
-                self._handle_joint_positions(event)
+            if event_id == "arm_joint_state":
+                self._handle_arm_joint_state(event)
+            elif event_id == "gate_status":
+                self._handle_gate_status(event)
             elif event_id == "plan_status":
                 self._handle_plan_status(event)
             elif event_id == "trajectory":
@@ -140,13 +158,12 @@ class DualMoveGroup:
                 return True
         return condition_fn()
 
-    def _handle_joint_positions(self, event):
-        joints = event["value"].to_numpy()
-        chain_starts = self._chain_starts
-        left_start = chain_starts.get(self._left_name, 0)
-        right_start = chain_starts.get(self._right_name, self._num_joints)
-        self._left_joints = joints[left_start:left_start + self._num_joints].copy()
-        self._right_joints = joints[right_start:right_start + self._num_joints].copy()
+    def _handle_arm_joint_state(self, event):
+        positions = self._state_input.read(event["value"])
+        if positions is None:  # a refused message keeps the last good state
+            return
+        self._left_joints = positions[self._left_name]
+        self._right_joints = positions[self._right_name]
         self._current_joints = np.concatenate([self._left_joints, self._right_joints])
 
     def _handle_plan_status(self, event):
@@ -175,7 +192,8 @@ class DualMoveGroup:
         exec_count = status.get("execution_count", 0)
         is_executing = status.get("is_executing", True)
         if exec_count >= self._expected_exec_count and not is_executing:
-            self._exec_success = True
+            # success only when the executor says so and the execution ended as succeeded (measured arrival)
+            self._exec_success = status.get("success") is True and status.get("state", "succeeded") == "succeeded"
             self._exec_done = True
 
     def _handle_command_result(self, event):

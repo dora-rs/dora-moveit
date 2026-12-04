@@ -46,7 +46,7 @@ def ports_used_by_core():
 
 def test_scan_finds_known_ports():
     used = ports_used_by_core()
-    assert {"joint_commands", "trajectory", "plan_request", "tick"} <= used
+    assert {"setpoint_out", "trajectory", "plan_request", "tick"} <= used
 
 
 def test_core_operators_only_use_registered_ports():
@@ -56,8 +56,24 @@ def test_core_operators_only_use_registered_ports():
 
 
 def test_every_registered_port_is_used():
-    registered = {t.name.split("/")[0] for t in load_port_types()}
-    assert registered <= ports_used_by_core(), sorted(registered - ports_used_by_core())
+    # a deprecated port is one the core no longer reads or sends: it may have no core user
+    registered = {t.name.split("/")[0] for t in load_port_types() if not t.deprecated}
+    unused = registered - ports_used_by_core()
+    assert not unused, sorted(unused)
+
+
+def test_deprecated_ports_carry_a_reason():
+    deprecated = {t.name: t.deprecated for t in load_port_types() if t.deprecated}
+    # joint_state and robot_state stay: since A2 they carry arm_joint_state JSON (IK seed, planning scene)
+    assert set(deprecated) == {"joint_commands/v1", "joint_positions/v1"}
+    assert all(deprecated.values())
+
+
+def test_contract_ports_registered():
+    registered = {t.name for t in load_port_types()}
+    assert {"arm_joint_state/v1", "arm_status/v1", "joint_setpoint/v1", "joint_trajectory/v1", "stop/v1",
+            "estop/v1", "release/v1", "halt/v1", "gate_status/v1", "setpoint_out/v1", "trajectory_out/v1",
+            "stop_request/v1", "estop_request/v1", "release_request/v1"} <= registered
 
 
 def test_port_type_entries_are_complete():
