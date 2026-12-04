@@ -83,3 +83,15 @@ Every Python node runs with the rendering interpreter: core nodes and `module:` 
 depends on the shell, for example on `VIRTUAL_ENV`. Other executables stay as they are.
 
 Tests: `dora_moveit/tests/render/` (the reference arm package `tools/conformance/ref_arm_package` is the fixture).
+
+## compare.py: is a hand-written flow the same as the rendered one?
+
+```bash
+python tools/render/compare.py HAND.yml RENDERED.yml [--no-ignore-pinned-defaults]
+```
+
+Nodes are matched by id; paths are resolved against each file's directory; a thin wrapper of a core node equals
+`-m dora_moveit.nodes.<node>`; `path: X.py` equals `path: <python>, args: X.py`; inputs, outputs and env are
+compared (`ROBOT_DESCRIPTION` by parsed content); order and comments are ignored. Each difference is one line,
+`<node>: <field>: <hand value> != <rendered value>`. Variables only the renderer pins, at the value the core node
+uses anyway, are listed as `pinned default:` and do not count. Exit 0 = no differences, 1 = differences, 2 = error.
