@@ -49,12 +49,20 @@ on stderr; 1 the files could not be written.
 - **`backbone: none`** (only with a `kind: read` adapter; the field-by-field form picks it for a read adapter):
   only `arm` and `app`, and no command input on `arm`.
 - **Env, written out in full**: the adapter's `env`, the app's `env` and every `vars` entry (default or set value),
-  the core variables above, `ROBOT_DESCRIPTION` (the arm description, absolute) on every core node, `arm` and
-  `app`, and the adapter's `tolerances` as executor variables (`arrival_tolerance` → `ARRIVAL_TOLERANCE`,
-  `arrival_timeout_s` → `ARRIVAL_TIMEOUT_S`, `setpoint_expiry_s` → `SETPOINT_EXPIRY_S`, `start_limit_tolerance`
-  → `START_LIMIT_TOLERANCE`; any other tolerance is refused, the executor does not read it). Nothing comes from
-  the environment of the shell that renders; since dora hands that environment to every node, the values in
-  the file are what override it (a read-only adapter's `ENABLE: "0"`, say).
+  and every variable a core node reads. `ROBOT_DESCRIPTION` (the arm description, absolute) goes on every core
+  node, `arm` and `app`. Each core node also gets `DORA_MOVEIT_CONTRACTS` (the absolute contracts directory
+  this core renders with). The nodes that call `load_config()` (planning scene, planner, IK, executor) get
+  `ROBOT_CONFIG_MODULE: ""`, which counts as unset. The rest: `ARM_GATE_MODE: local`, `PLANNER_TYPE`,
+  `IK_SOLVER_TYPE` (its default, `tracik`), and on the executor `ARM_CONTROLLER_MODE`, `ARM_CONTROLLER_TIMING`,
+  `EXEC_VELOCITY_SCALE`, `EXEC_ACCEL_SCALE` and all four tolerance variables. These take the executor's own
+  defaults (`ExecutorConfig.from_env`; contract `DEFAULTS` for the tolerances) with the adapter's `tolerances`
+  applied (`arrival_tolerance` → `ARRIVAL_TOLERANCE`, `arrival_timeout_s` → `ARRIVAL_TIMEOUT_S`,
+  `setpoint_expiry_s` → `SETPOINT_EXPIRY_S`, `start_limit_tolerance` → `START_LIMIT_TOLERANCE`). Any other
+  tolerance is refused, because the executor does not read it. Nothing comes from the environment of the shell
+  that renders. Dora hands that environment to every node, so the values written in the file are what override
+  it (a read-only adapter's `ENABLE: "0"`, say). A variable an adapter lists in `pinned` must be in its `env`.
+- **Known hand-off (A4):** `ARM_CONTROLLER_TIMING` is always written as `exact`. The manifest has no key in A3 for
+  a trajectory-mode adapter whose controller does its own timing (`controller`). Such packages wait for A4.
 - **Placeholders** in env values and args: `@PKG@` (root of the package the text comes from), `@WORKSPACE@`,
   `@FLOW_DIR@` (`WS/flows/<name>`), `@MODEL@` (the adapter's `model`), all expanded to absolute paths.
 - **Fragments** (`provides.fragments`, a YAML file with only `nodes:`) are merged by node id. Node paths are
@@ -69,8 +77,9 @@ setting `ROBOT_DESCRIPTION`, an adapter `inputs` entry on a contract command por
 the core's wiring, a read adapter with the backbone or a non-read adapter without it, a MoveGroup app without
 the backbone.
 
-Package nodes given as a `path` to a `.py` file are started by dora with its own choice of Python (with an
-activated virtual environment, `VIRTUAL_ENV`, that environment's); adapters and apps given as `module` run with
-the rendering interpreter, like the core nodes.
+Every Python node runs with the rendering interpreter: core nodes and `module:` adapters and apps as
+`<python> -m <module>`; an adapter, app or fragment node whose path is a `.py` file as `path: <python>`,
+`args: <absolute file> [args]`. Dora would otherwise choose the Python for a `.py` path itself, and its choice
+depends on the shell, for example on `VIRTUAL_ENV`. Other executables stay as they are.
 
 Tests: `dora_moveit/tests/render/` (the reference arm package `tools/conformance/ref_arm_package` is the fixture).

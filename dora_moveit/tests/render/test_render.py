@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.package import MANIFEST_FILE, load_package
+from dora_moveit.description.versions import contracts_dir
 from dora_moveit.render.merge import CONTRACT_COMMAND_PORTS
 from dora_moveit.render.render import (
     FlowRequest,
@@ -118,7 +120,7 @@ def test_setpoint_flow_with_move_group_matches_reference_wiring(tmp_path):
         "-m dora_moveit.controller.reference_setpoint"
     for nid in ("arm_gate", "planning_scene", "planner", "ik_solver", "trajectory_executor"):
         assert nodes[nid]["path"] == r.record["python"] and nodes[nid]["args"] == f"-m dora_moveit.nodes.{nid}"
-    assert nodes["app"]["path"] == str(pkg.root / "apps" / "moves.py")
+    assert nodes["app"]["path"] == r.record["python"] and nodes["app"]["args"] == str(pkg.root / "apps" / "moves.py")
 
 
 def test_trajectory_mode_wiring(tmp_path):
@@ -161,6 +163,70 @@ def test_tolerances_become_executor_env(tmp_path):
                                extra_tolerances={"arrival_tolerance": 0.05, "setpoint_expiry_s": 0.2}))[
         "trajectory_executor"]["env"]
     assert env["ARRIVAL_TOLERANCE"] == "0.05" and env["SETPOINT_EXPIRY_S"] == "0.2"
+
+
+SHELL_NOISE = {  # what a shell running dora might export; none of it may reach a core node
+    "ARRIVAL_TOLERANCE": "9", "ARRIVAL_TIMEOUT_S": "99", "SETPOINT_EXPIRY_S": "0.9", "START_LIMIT_TOLERANCE": "3",
+    "EXEC_VELOCITY_SCALE": "0.01", "EXEC_ACCEL_SCALE": "0.01", "ARM_CONTROLLER_TIMING": "controller",
+    "ARM_CONTROLLER_MODE": "trajectory", "IK_SOLVER_TYPE": "de", "ROBOT_CONFIG_MODULE": "some.robot.config",
+    "PLANNER_TYPE": "ompl", "ARM_GATE_MODE": "external", "ROBOT_DESCRIPTION": "/elsewhere.arm.yaml",
+}
+
+
+def test_core_env_is_pinned_against_the_shell(monkeypatch, tmp_path):
+    for k, v in SHELL_NOISE.items():
+        monkeypatch.setenv(k, v)
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"].update(
+        tolerances={"arrival_tolerance": 0.04}))
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws"))
+    base = {"ROBOT_DESCRIPTION": str(pkg.provides_arms["ref_arm"]),
+            "DORA_MOVEIT_CONTRACTS": str(contracts_dir().resolve())}
+    assert nodes["arm_gate"]["env"] == {**base, "ARM_GATE_MODE": "local"}
+    assert nodes["planning_scene"]["env"] == {**base, "ROBOT_CONFIG_MODULE": ""}
+    assert nodes["planner"]["env"] == {**base, "PLANNER_TYPE": "simple", "ROBOT_CONFIG_MODULE": ""}
+    assert nodes["ik_solver"]["env"] == {**base, "IK_SOLVER_TYPE": "tracik", "ROBOT_CONFIG_MODULE": ""}
+    assert nodes["trajectory_executor"]["env"] == {
+        **base, "ROBOT_CONFIG_MODULE": "", "ARM_CONTROLLER_MODE": "setpoint", "ARM_CONTROLLER_TIMING": "exact",
+        "EXEC_VELOCITY_SCALE": "0.5", "EXEC_ACCEL_SCALE": "0.5",
+        "ARRIVAL_TOLERANCE": "0.04",                                        # the adapter's override
+        "ARRIVAL_TIMEOUT_S": repr(DEFAULTS.arrival_timeout_s),              # contract defaults
+        "SETPOINT_EXPIRY_S": repr(DEFAULTS.setpoint_expiry_s),
+        "START_LIMIT_TOLERANCE": repr(DEFAULTS.start_limit_tolerance)}
+    assert nodes["arm"]["env"] == {"ROBOT_DESCRIPTION": base["ROBOT_DESCRIPTION"]}
+
+
+def test_tolerance_the_executor_would_refuse_is_a_render_error(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"].update(
+        tolerances={"setpoint_expiry_s": 2.0}))
+    with pytest.raises(RenderError, match=r"provides\.adapters\.ref_fake.*SETPOINT_EXPIRY_S"):
+        render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws")
+
+
+def test_pinned_variable_missing_from_env_is_refused(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"].update(
+        env={"REF_BUS": "fake"}, pinned=["REF_ENABLE"]))
+    with pytest.raises(RenderError, match=r"dora_moveit_package\.yaml: provides\.adapters\.ref_fake\.pinned: "
+                                          r"REF_ENABLE not in env$"):
+        render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws")
+
+
+def test_py_path_nodes_run_with_the_rendering_python(ref_pkg, tmp_path):
+    py = "/opt/some/venv/bin/python"
+    app = nodes_of(render_flow([ref_pkg], request_from_preset([ref_pkg], "ref_read"), tmp_path, python=py))["app"]
+    assert app["path"] == py
+    assert app["args"].startswith(str(ref_pkg.root / "apps" / "print_state.py"))
+    assert Path(app["args"].split()[0]).is_absolute()
+
+
+def test_py_path_keeps_args_and_other_executables_stay(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["print_state"].update(args="--once"),
+                   files=(("bin/tool", ""),))
+    app = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws"))["app"]
+    assert app["args"] == f"{pkg.root / 'apps' / 'print_state.py'} --once"
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["print_state"].update(path="bin/tool"),
+                   files=(("bin/tool", ""),), name="pkg2")
+    app = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws"))["app"]
+    assert app["path"] == str(pkg.root / "bin" / "tool") and "args" not in app
 
 
 def test_tolerance_the_executor_does_not_read_is_refused(tmp_path):
@@ -406,7 +472,8 @@ def test_fragment_merged_and_app_reads_it(tmp_path):
     r = render_flow([pkg], request_from_preset([pkg], "ref_cam"), tmp_path / "ws")
     nodes = nodes_of(r)
     assert list(nodes)[-1] == "cam"
-    assert nodes["cam"]["path"] == str(pkg.root / "fragments" / "cam.py")
+    assert nodes["cam"]["path"] == r.record["python"]
+    assert nodes["cam"]["args"] == str(pkg.root / "fragments" / "cam.py")
     assert nodes["cam"]["inputs"]["state"] == "arm/arm_joint_state"
     assert nodes["cam"]["env"]["CAM_OUT"] == str((tmp_path / "ws").resolve() / "flows" / "ref_cam" / "cam")
     assert nodes["app"]["inputs"]["img"] == "cam/img"

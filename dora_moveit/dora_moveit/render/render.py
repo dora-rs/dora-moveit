@@ -34,8 +34,11 @@ import yaml
 import dora_moveit
 from dora_moveit.description.arm import DescriptionError
 from dora_moveit.description.package import MANIFEST_FILE, Package, PackageError
+from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contracts_dir
+from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
 from dora_moveit.nodes import NODE_MODULES
 from dora_moveit.render.merge import BACKBONE_IDS, CONTRACT_COMMAND_PORTS, MergeError, check_fragment, merge_nodes
+from dora_moveit.trajectory_execution.trajectory_executor import ExecutorConfig
 
 # Contract defaults (ContractDefaults field) -> the trajectory executor's variable: the ones the executor reads
 # (ExecutorConfig.from_env). Any other tolerance cannot reach the executor, so it is refused.
@@ -53,6 +56,10 @@ TOLERANCE_ENV: Dict[str, str] = {
 GATE_TICK = "dora/timer/millis/50"
 SCENE_TICK = "dora/timer/millis/1000"
 EXECUTOR_TICK = "dora/timer/millis/20"
+
+# Read by load_config() (planning scene, planner, IK, executor); empty counts as unset, and must be, since
+# ROBOT_DESCRIPTION is set (both set is an error).
+CONFIG_MODULE_ENV = "ROBOT_CONFIG_MODULE"
 
 PLANNERS = ("simple", "ompl")
 BACKBONES = ("full", "none")
@@ -184,17 +191,45 @@ class _Expander:
                 .replace("@FLOW_DIR@", str(self.flow_dir)))
 
 
+def _executable(path: str, args: str, python: str) -> Dict[str, str]:
+    """``path``/``args`` of a node run from a file: a ``.py`` file runs with the rendering interpreter (dora would
+    otherwise pick one itself, which depends on the shell, e.g. ``VIRTUAL_ENV``); anything else as it is."""
+    if path.endswith(".py"):
+        return {"path": python, "args": shlex.quote(path) + (f" {args}" if args else "")}
+    return {"path": path, **({"args": args} if args else {})}
+
+
 def _run_target(path: Optional[Path], module: Optional[str], args: str, python: str) -> Dict[str, str]:
     if module is not None:
         return {"path": python, "args": f"-m {module}" + (f" {args}" if args else "")}
-    node = {"path": str(path)}
-    if args:
-        node["args"] = args
-    return node
+    return _executable(str(path), args, python)
 
 
 def _fmt(value: float) -> str:
     return repr(float(value))
+
+
+def _executor_env(mode: str, tolerances: Mapping[str, float], where: str) -> Dict[str, str]:
+    """Every variable ``ExecutorConfig.from_env`` reads, from its own defaults (contract DEFAULTS for the
+    tolerances) with the adapter's mode and tolerances applied. ``EXEC_INTERP_SPEED`` is obsolete and only warned
+    about when present, so it is left out. ``ARM_CONTROLLER_TIMING`` stays at its default ("exact"): the manifest
+    has no key for it in A3."""
+    given = {"ARM_CONTROLLER_MODE": mode, **{TOLERANCE_ENV[k]: _fmt(v) for k, v in tolerances.items()}}
+    try:
+        cfg = ExecutorConfig.from_env(given)
+    except ValueError as exc:
+        raise RenderError(f"{where}: {exc}") from None
+    return {
+        CONFIG_MODULE_ENV: "",
+        "ARM_CONTROLLER_MODE": cfg.mode,
+        "ARM_CONTROLLER_TIMING": cfg.timing,
+        "EXEC_VELOCITY_SCALE": _fmt(cfg.velocity_scale),
+        "EXEC_ACCEL_SCALE": _fmt(cfg.accel_scale),
+        "ARRIVAL_TOLERANCE": _fmt(cfg.arrival_tolerance),
+        "ARRIVAL_TIMEOUT_S": _fmt(cfg.arrival_timeout_s),
+        "SETPOINT_EXPIRY_S": _fmt(cfg.setpoint_expiry_s),
+        "START_LIMIT_TOLERANCE": _fmt(cfg.start_limit_tolerance),
+    }
 
 
 def _git_commit(directory: Path) -> Tuple[Optional[str], Optional[Path]]:
@@ -248,7 +283,7 @@ def _command(packages: Sequence[Package], workspace: Path, req: FlowRequest, nam
 # ------------------------------------------------------------------------------------------------ fragments
 
 
-def _load_fragment(pkg: Package, fname: str, file: Path, expand: _Expander) -> List[dict]:
+def _load_fragment(pkg: Package, fname: str, file: Path, expand: _Expander, python: str) -> List[dict]:
     source = f"fragment:{fname}"
     try:
         data = yaml.safe_load(file.read_text(encoding="utf-8"))
@@ -260,12 +295,14 @@ def _load_fragment(pkg: Package, fname: str, file: Path, expand: _Expander) -> L
     for i, raw in enumerate(data["nodes"]):
         if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not raw["id"]:
             raise RenderError(f"{file}: nodes[{i}]: {source}: every node needs a string id")
-        node = dict(raw)
-        nid = node["id"]
-        if "path" in node:
-            node["path"] = _fragment_path(pkg, file, nid, str(node["path"]), expand)
-        if "args" in node:
-            node["args"] = expand(str(node["args"]), pkg, file, f"nodes.{nid}.args")
+        nid = raw["id"]
+        args = expand(str(raw["args"]), pkg, file, f"nodes.{nid}.args") if "args" in raw else ""
+        node: Dict[str, Any] = {"id": nid}
+        if "path" in raw:
+            node.update(_executable(_fragment_path(pkg, file, nid, str(raw["path"]), expand), args, python))
+        elif args:
+            node["args"] = args
+        node.update({k: v for k, v in raw.items() if k not in ("id", "path", "args")})
         if "env" in node:
             if not isinstance(node["env"], dict):
                 raise RenderError(f"{file}: nodes.{nid}.env: expected a mapping")
@@ -398,6 +435,9 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
         if "ROBOT_DESCRIPTION" in env:
             raise RenderError(f"{man}: {where}.ROBOT_DESCRIPTION: set by the renderer to the arm's description; "
                               f"a package may not set it")
+    for var in adapter.pinned:
+        if var not in adapter.env:
+            raise RenderError(f"{a_man}: {a_where}.pinned: {var} not in env")
 
     expand = _Expander(workspace, flow_dir, adapter.model)
 
@@ -421,13 +461,19 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
     if full:
         setpoint = adapter.mode == "setpoint"
 
+        # Every variable a core node reads is written, so the shell that runs dora cannot change it: the
+        # description and the contracts directory this core renders with (all), then per node below.
+        try:
+            contracts = str(contracts_dir().resolve())
+        except VersionError as exc:
+            raise RenderError(f"{flow}: {CONTRACTS_ENV}: {exc}") from None
+
         def core_node(nid: str, inputs: Dict[str, str], outputs: List[str], env: Dict[str, str]) -> dict:
             return {"id": nid, "path": python, "args": f"-m {NODE_MODULES[nid]}", "inputs": inputs,
-                    "outputs": outputs, "env": {"ROBOT_DESCRIPTION": desc, **env}}
+                    "outputs": outputs, "env": {"ROBOT_DESCRIPTION": desc, CONTRACTS_ENV: contracts, **env}}
 
         requests = {r: f"app/{r}" for r in ("stop_request", "estop_request", "release_request")} if mg else {}
-        executor_env = {"ARM_CONTROLLER_MODE": adapter.mode}
-        executor_env.update({TOLERANCE_ENV[k]: _fmt(tolerances[k]) for k in TOLERANCE_ENV if k in tolerances})
+        executor_env = _executor_env(adapter.mode, tolerances, f"{a_man}: {a_where}")
         core = [
             core_node("arm_gate",
                       {("setpoint_in" if setpoint else "trajectory_in"):
@@ -439,14 +485,15 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
             core_node("planning_scene",
                       {"robot_state": "arm/arm_joint_state",
                        **({"scene_command": "app/scene_command"} if mg else {}), "tick": SCENE_TICK},
-                      ["scene_update", "command_result"], {}),
+                      ["scene_update", "command_result"], {CONFIG_MODULE_ENV: ""}),
             core_node("planner",
                       {**({"plan_request": "app/plan_request"} if mg else {}),
                        "scene_update": "planning_scene/scene_update"},
-                      ["trajectory", "plan_status"], {"PLANNER_TYPE": req.planner}),
+                      ["trajectory", "plan_status"], {"PLANNER_TYPE": req.planner, CONFIG_MODULE_ENV: ""}),
             core_node("ik_solver",
                       {"joint_state": "arm/arm_joint_state", **({"ik_request": "app/ik_request"} if mg else {})},
-                      ["ik_solution", "ik_status"], {}),
+                      ["ik_solution", "ik_status"],
+                      {"IK_SOLVER_TYPE": DEFAULT_SOLVER_TYPE, CONFIG_MODULE_ENV: ""}),
             core_node("trajectory_executor",
                       {"trajectory": "planner/trajectory", "arm_joint_state": "arm/arm_joint_state",
                        "arm_status": "arm/arm_status", "halt": "arm_gate/halt", "tick": EXECUTOR_TICK},
@@ -478,7 +525,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
     fragment_record = []
     for fname in req.fragments:
         f_pkg, f_file = find(packages, "fragment", fname)
-        fnodes = _load_fragment(f_pkg, fname, f_file, expand)
+        fnodes = _load_fragment(f_pkg, fname, f_file, expand, python)
         for n in fnodes:
             fragment_nodes.setdefault(n["id"], (f"fragment:{fname}", f_file))
         parts.append((f"fragment:{fname}", fnodes))
