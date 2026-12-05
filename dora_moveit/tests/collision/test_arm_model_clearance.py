@@ -46,6 +46,21 @@ def test_box_outside(model, q):
     assert d <= 0.10 + 1e-9
 
 
+def _box_signed(p, centre, size):
+    lo, hi = centre - size / 2, centre + size / 2
+    if np.all(p >= lo) and np.all(p <= hi):
+        return -min(np.min(p - lo), np.min(hi - p))
+    return float(np.linalg.norm(p - np.clip(p, lo, hi)))
+
+
+def _cyl_signed(p, base, radius, height):
+    radial = float(np.hypot(p[0] - base[0], p[1] - base[1]))
+    axial = float(p[2] - base[2])
+    if radial <= radius and 0.0 <= axial <= height:
+        return -min(radius - radial, axial, height - axial)
+    return float(np.hypot(max(radial - radius, 0.0), max(-axial, axial - height, 0.0)))
+
+
 def test_box_penetrating(model, q):
     c = model.sphere_centers(q)
     i = 0
@@ -53,10 +68,9 @@ def test_box_penetrating(model, q):
     pos = c[i] + np.array([0.1, 0.0, 0.0])
     box = create_box("blob", pos, size)
     d, lab, name = model.env_clearance(q, [box])
-    lo, hi = pos - size / 2, pos + size / 2
-    depth = min(np.min(c[i] - lo), np.min(hi - c[i]))
+    expected = min(_box_signed(c[k], pos, size) - model.radii[k] for k in range(len(c)))
     assert d < 0
-    assert d <= -(model.radii[i] + depth) + 1e-9
+    assert abs(d - expected) < 1e-9
     assert name == "blob"
     assert lab in {label(model, k) for k in range(len(model.radii))}
 
@@ -125,7 +139,10 @@ def test_cylinder_penetrating(model, q):
     # centre of sphere i is inside, 0.02 above the base, so the nearest surface is the base
     cyl = create_cylinder("cyl", np.array([c[i, 0], c[i, 1], c[i, 2] - 0.02]), radius, height)
     d, lab, name = model.env_clearance(q, [cyl])
-    assert d <= -(model.radii[i] + 0.02) + 1e-9
+    base = np.array([c[i, 0], c[i, 1], c[i, 2] - 0.02])
+    expected = min(_cyl_signed(c[k], base, radius, height) - model.radii[k] for k in range(len(c)))
+    assert d < 0
+    assert abs(d - expected) < 1e-9
     assert name == "cyl"
 
 

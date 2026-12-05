@@ -230,6 +230,6 @@ def test_no_vendor_imports():
         else:
             continue
         assert set(roots) <= allowed, roots
-    assert "192.168" not in source
+    assert re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", source) is None
     # a vendor SDK call starts with rm_; arm_model (the collision model module) does not count
     assert not re.search(r"\brm_", source)

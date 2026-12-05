@@ -4,7 +4,7 @@
 Usage: python tools/description/from_config.py <config module> <arm name> <out.arm.yaml>
 Example: python tools/description/from_config.py my_robot.config.my_arm my_arm my_arm.arm.yaml
 
-The module must be importable (pip install -e the example). The result is checked by loading it back;
+The module must be importable (a config module or package of your own, installed or on PYTHONPATH). The result is checked by loading it back;
 simulation layout fields (ARM_QPOS_START, NUM_ACTUATORS, ...) are not part of a description and are dropped.
 """
 

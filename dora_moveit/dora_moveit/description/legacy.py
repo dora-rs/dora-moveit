@@ -2,7 +2,7 @@
 
 ``to_robot_config`` turns a description into a class the current operators accept (RobotConfig, or
 DualArmConfig for several chains). ``from_config_class`` turns an existing config class into description data;
-it is how the in-tree examples' descriptions were written. Simulation layout fields (ARM_QPOS_START,
+it is how a description is written from a user's own config module or package. Simulation layout fields (ARM_QPOS_START,
 NUM_ACTUATORS, ARM_ACTUATOR_START, ARM_QPOS_START_PER_CHAIN) are not part of a description and are dropped.
 """
 

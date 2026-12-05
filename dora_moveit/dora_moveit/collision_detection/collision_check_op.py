@@ -11,9 +11,11 @@ Inputs:
         the scene; a version not newer than the last one applied is ignored) or a single command
         ``{"action": "add", "object": {...}}`` / ``{"action": "remove", "name": str}`` / ``{"action": "clear"}``.
         An object is ``{"name", "type": "sphere" | "box" | "cylinder", "position": [x, y, z], "dimensions"}``
-        with dimensions ``[r]``, ``[x, y, z]`` or ``[r, h]`` (other types are read as a cylinder). An update that
+        with dimensions ``[r]``, ``[x, y, z]`` or ``[r, h]`` (other types are read as a cylinder); positions are in
+        the description's world frame (where the chains are mounted). An update that
         cannot be read leaves the scene unchanged.
-    pointcloud (float32[], m): N x 3 points, row-major, in the arm's base frame; replaces the previous cloud. A
+    pointcloud (float32[], m): N x 3 points, row-major, in the description's world frame (where the
+        chains are mounted); replaces the previous cloud. A
         frame whose length is not a multiple of 3 is dropped and the previous cloud is kept.
 
 Outputs:
