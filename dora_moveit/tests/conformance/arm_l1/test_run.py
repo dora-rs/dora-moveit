@@ -16,6 +16,8 @@ from dora_moveit.conformance.arm_l1.run import UsageError, parse_overrides
 from dora_moveit.conformance import REF_ARM_PACKAGE
 from dora_moveit.controller.messages import DEFAULTS
 
+from ..signal_stub import signals as _signals, stub_cmd as _stub_cmd
+
 REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 
 
@@ -88,34 +90,6 @@ def test_main_exit_code_follows_failed_with_and_without_override(tmp_path, monke
 
 # ---------------------------------------------------------------- Ctrl-C: the adapter gets its graceful stop
 
-STUB_CHILD = r'''
-import signal, sys, time
-from pathlib import Path
-log = Path(sys.argv[1])
-mode = sys.argv[2]          # "graceful": exit 0.3 s after SIGINT; "stubborn": ignore SIGINT and SIGTERM
-def note(what):
-    with log.open("a") as f:
-        f.write(what + "\n")
-def on_int(signum, frame):
-    note("INT")
-    if mode == "graceful":
-        time.sleep(0.3)
-        note("exit")
-        sys.exit(0)
-signal.signal(signal.SIGINT, on_int)
-signal.signal(signal.SIGTERM, lambda s, f: note("TERM"))
-note("ready")
-while True:
-    time.sleep(0.05)
-'''
-
-
-def _stub_cmd(tmp_path, mode):
-    script = tmp_path / "child.py"
-    script.write_text(STUB_CHILD)
-    return [sys.executable, str(script), str(tmp_path / "signals.txt"), mode]
-
-
 def _ctrl_c_after_ready(tmp_path, times=1, gap=0.2, sig=signal.SIGINT):
     """What a terminal Ctrl-C does to this process: SIGINT (or ``sig``), once the stub child has its handlers."""
     def fire():
@@ -130,11 +104,6 @@ def _ctrl_c_after_ready(tmp_path, times=1, gap=0.2, sig=signal.SIGINT):
     th = threading.Thread(target=fire, daemon=True)
     th.start()
     return th
-
-
-def _signals(tmp_path):
-    p = tmp_path / "signals.txt"
-    return p.read_text().split() if p.exists() else []
 
 
 def test_interrupt_forwards_one_sigint_and_waits_for_a_graceful_exit(tmp_path):
@@ -237,6 +206,48 @@ from dora_moveit.conformance.arm_l1 import run
 with open(sys.argv[2], "w") as log:
     run.run_dora(sys.argv[3:], os.getcwd(), dict(os.environ), log)
 '''
+
+THREADED_WRAPPER = WRAPPER.replace(
+    "import os, sys\n",
+    "import os, sys, threading, time\n"
+    "for _ in range(4):\n"
+    "    threading.Thread(target=time.sleep, args=(60,), daemon=True).start()\n", 1)
+assert "threading.Thread" in THREADED_WRAPPER
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+def test_run_dora_runs_the_command_under_the_guard(tmp_path):
+    code = ("import os; p = os.getppid(); print(p); "
+            "print(open(f'/proc/{p}/cmdline', 'rb').read().replace(b'\\0', b' ').decode())")
+    log_path = tmp_path / "dora.log"
+    with log_path.open("w") as log:
+        rc = run.run_dora([sys.executable, "-c", code], tmp_path, dict(os.environ), log)
+    assert rc == 0
+    lines = log_path.read_text().splitlines()
+    assert int(lines[0]) != os.getpid()
+    assert "_dora_guard.py" in lines[1]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
+def test_dora_run_gets_sigint_when_a_threaded_runner_is_killed(tmp_path):
+    # Regression guard: it also passes without the guard on machines where the kernel race (a pdeath signal per
+    # reparenting through a dying sibling thread) does not trigger.
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(THREADED_WRAPPER)
+    parent = subprocess.Popen([sys.executable, str(wrapper), str(Path(run.__file__).resolve().parents[3]),
+                              str(tmp_path / "dora.log")]
+                              + _stub_cmd(tmp_path, "graceful"), cwd=tmp_path)
+    deadline = time.monotonic() + 10
+    while "ready" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "ready" in _signals(tmp_path)
+    parent.kill()
+    parent.wait()
+    deadline = time.monotonic() + 5
+    while "exit" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.3)                                              # room for a second SIGINT to show up
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")

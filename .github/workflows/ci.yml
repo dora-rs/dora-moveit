@@ -61,6 +61,7 @@ jobs:
               "dora_moveit/conformance/arm_check/__init__.py",
               "dora_moveit/conformance/arm_l1/__init__.py",
               "dora_moveit/conformance/arm_l2/__init__.py",
+              "dora_moveit/conformance/_dora_guard.py",
           ]
           missing = [n for n in required if n not in names]
           junk = [n for n in names if "__pycache__" in n or n.endswith(".pyc")]

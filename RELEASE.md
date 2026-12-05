@@ -1,5 +1,9 @@
 # Release Notes
 
+## 2026-12-05 — dora run gets exactly one SIGINT when the conformance runner is killed
+
+When the level 1 or level 2 runner was killed with SIGKILL, `dora run` could receive two SIGINTs: the kernel sends the parent-death signal on every reparenting and the runner is multi-threaded. dora-rs 1.1 exits at once on the second one, so an adapter node of a real arm could miss its graceful stop. Both runners now start `dora run` under a small single-threaded guard process that forwards exactly one SIGINT.
+
 ## 2026-12-05 — dora-moveit 0.2.0: installable without a source checkout
 
 - **Python 3.11 or newer.** dora-rs 1.1 does not install on older Pythons. Both packages now declare `requires-python >=3.11`.
