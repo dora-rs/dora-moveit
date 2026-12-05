@@ -238,6 +238,7 @@ class ArmCollisionModel:
         limits = []
         per_geo: Dict = getattr(config, "COLLISION_GEOMETRY_PER_CHAIN", {})
         mounts: Dict = getattr(config, "ARM_BASE_TRANSFORMS", {})
+        # Without per-chain limits, every chain takes the config-wide limits when their size fits its joint count.
         for i, name in enumerate(selected):
             mount = mounts.get(name)
             n_joints = len(per_tf.get(name, config.LINK_TRANSFORMS))

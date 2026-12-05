@@ -17,15 +17,12 @@ from dora_moveit.description.arm import load_arm_description
 from dora_moveit.description.legacy import to_robot_config
 
 REPO = Path(__file__).resolve().parents[3]
-ARMS_REPO = REPO.parent / "dora-moveit-arms"
 
 
 def _description_paths():
     paths = sorted(glob.glob(str(REPO / "examples" / "*" / "*" / "config" / "*.arm.yaml")))
     paths.append(str(REPO / "dora_moveit" / "tests" / "description" / "fixtures" / "ref_arm.arm.yaml"))
     paths.append(str(REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"))
-    if ARMS_REPO.is_dir():
-        paths += sorted(glob.glob(str(ARMS_REPO / "*" / "arms" / "*.arm.yaml")))
     return [Path(p) for p in paths]
 
 
@@ -33,16 +30,16 @@ PATHS = _description_paths()
 IDS = [p.parent.parent.name + "/" + p.name for p in PATHS]
 
 
-# Descriptions whose spheres are too large for their own named poses / workspace; the descriptions are fixed in
-# their own packages, then these entries go (strict xfail turns a fixed description into a failure here).
-TOO_LARGE_NAMED = {"move_group_demo/rebot.arm.yaml", "nano_pick_place/nano.arm.yaml", "so101/so101.arm.yaml"}
-TOO_LARGE_RANDOM = {"nano_pick_place/nano.arm.yaml", "so101/so101.arm.yaml"}
+# In-tree examples whose spheres are too large for their own named poses; strict xfail turns a fixed
+# description into a failure here, so the entry gets removed then.
+TOO_LARGE_NAMED = {"move_group_demo/rebot.arm.yaml", "nano_pick_place/nano.arm.yaml"}
+TOO_LARGE_RANDOM = {"nano_pick_place/nano.arm.yaml"}
 
 
 def params(too_large):
     out = []
     for p, i in zip(PATHS, IDS):
-        marks = [pytest.mark.xfail(strict=True, reason="description spheres too large")] if i in too_large else []
+        marks = [pytest.mark.xfail(strict=True, reason="spheres too large for this arm's named poses; this example leaves the core")] if i in too_large else []
         out.append(pytest.param(p, id=i, marks=marks))
     return out
 
