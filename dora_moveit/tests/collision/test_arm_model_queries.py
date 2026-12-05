@@ -1,6 +1,5 @@
 """Arm collision model queries: scene objects, self-collision, always-overlapping pairs."""
 
-import glob
 from pathlib import Path
 
 import numpy as np
@@ -15,33 +14,16 @@ from dora_moveit.collision_detection.collision_lib import (
 )
 from dora_moveit.description.arm import load_arm_description
 from dora_moveit.description.legacy import to_robot_config
+from ..conftest import DUAL_DESCRIPTION, REF_ARM_DESCRIPTION
 
 REPO = Path(__file__).resolve().parents[3]
 
-
-def _description_paths():
-    paths = sorted(glob.glob(str(REPO / "examples" / "*" / "*" / "config" / "*.arm.yaml")))
-    paths.append(str(REPO / "dora_moveit" / "tests" / "description" / "fixtures" / "ref_arm.arm.yaml"))
-    paths.append(str(REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"))
-    return [Path(p) for p in paths]
-
-
-PATHS = _description_paths()
+PATHS = [
+    REPO / "dora_moveit" / "tests" / "description" / "fixtures" / "ref_arm.arm.yaml",
+    REF_ARM_DESCRIPTION,
+    DUAL_DESCRIPTION,
+]
 IDS = [p.parent.parent.name + "/" + p.name for p in PATHS]
-
-
-# In-tree examples whose spheres are too large for their own named poses; strict xfail turns a fixed
-# description into a failure here, so the entry gets removed then.
-TOO_LARGE_NAMED = {"move_group_demo/rebot.arm.yaml", "nano_pick_place/nano.arm.yaml"}
-TOO_LARGE_RANDOM = {"nano_pick_place/nano.arm.yaml"}
-
-
-def params(too_large):
-    out = []
-    for p, i in zip(PATHS, IDS):
-        marks = [pytest.mark.xfail(strict=True, reason="spheres too large for this arm's named poses; this example leaves the core")] if i in too_large else []
-        out.append(pytest.param(p, id=i, marks=marks))
-    return out
 
 
 def config_of(path):
@@ -165,7 +147,7 @@ def test_env_random_spheres_one_by_one():
         assert got == checker.check_collision(create_sphere("a", pos, r), obj).in_collision
 
 
-@pytest.mark.parametrize("path", params(TOO_LARGE_NAMED))
+@pytest.mark.parametrize("path", PATHS, ids=IDS)
 def test_named_poses_free(path):
     cfg = config_of(path)
     model = ArmCollisionModel.from_config(cfg)
@@ -174,13 +156,15 @@ def test_named_poses_free(path):
         assert hit is None, f"{path.name} pose {name!r} collides: {hit}"
 
 
-@pytest.mark.parametrize("path", params(TOO_LARGE_RANDOM))
+@pytest.mark.parametrize("path", PATHS, ids=IDS)
 def test_random_poses_not_all_colliding(path):
     cfg = config_of(path)
     model = ArmCollisionModel.from_config(cfg)
     qs = random_poses(model, cfg, 200, 11)
     free = sum(model.first_collision(q, []) is None for q in qs) / len(qs)
-    assert free > 0.2, f"{path.name}: only {free:.2f} of random poses are free"
+    # every chain draws its own random pose, so the free shares of the chains multiply: compare per chain
+    per_chain = free ** (1.0 / len(getattr(cfg, "ARM_CHAINS", None) or [None]))
+    assert per_chain > 0.2, f"{path.name}: only {free:.2f} of random poses are free"
 
 
 @pytest.mark.parametrize("path", PATHS, ids=IDS)
@@ -221,33 +205,33 @@ def test_exempt_pair_for_overlapping_far_segments():
 
 
 def test_dual_home_free():
-    path = REPO / "examples" / "dual_gen72" / "dual_gen72_demo" / "config" / "dual_gen72.arm.yaml"
-    cfg = config_of(path)
+    cfg = config_of(DUAL_DESCRIPTION)
     model = ArmCollisionModel.from_config(cfg)
     q = np.concatenate([np.asarray(cfg.HOME_CONFIG_PER_CHAIN[c], dtype=float) for c in cfg.ARM_CHAINS])
     assert model.self_collisions(q) == []
 
 
-def folded_gen72():
-    path = REPO / "examples" / "move_group_demo" / "move_group_demo" / "config" / "gen72.arm.yaml"
-    model = ArmCollisionModel.from_config(config_of(path))
+def folded_arm():
+    """The reference arm in a pose whose only collisions are between its own links (link2 folded onto the base)."""
+    model = ArmCollisionModel.from_config(config_of(REF_ARM_DESCRIPTION))
     rng = np.random.default_rng(5)
     for q in rng.uniform(model._lower, model._upper, size=(4000, model.num_joints)):
         pairs = model.self_collisions(q)
         labels = {model.spheres[i].label for p in pairs for i in p}
-        if pairs and labels <= {f"link{k}" for k in range(1, 8)} and "link6" in labels:
+        if len(pairs) >= 2 and "link2" in labels:
             return model, q, pairs
     raise AssertionError("no folded pose found")
 
 
 def test_folded_arm_self_collision():
-    model, q, pairs = folded_gen72()
+    model, q, pairs = folded_arm()
     hit = model.first_collision(q, [])
-    assert hit is not None and all(h.startswith("link") for h in hit)
+    # both names are arm sphere labels: the arm hits itself, no scene object is involved
+    assert hit is not None and set(hit) <= {s.label for s in model.spheres}
 
 
 def test_ignore_skips_pairs():
-    model, q, pairs = folded_gen72()
+    model, q, pairs = folded_arm()
     assert model.first_collision(q, [], ignore=frozenset(pairs)) is None
     rest = model.first_collision(q, [], ignore=frozenset(pairs[:1]))
     if len(pairs) == 1:

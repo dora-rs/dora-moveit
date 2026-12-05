@@ -18,7 +18,6 @@ REPO = Path(__file__).resolve().parents[2]
 REF_ARM_DESCRIPTION = REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
 DUAL_DESCRIPTION = Path(__file__).resolve().parent / "fixtures" / "dual_ref_arm.arm.yaml"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-UR5E_DESCRIPTION = REPO / "examples" / "move_group_demo" / "move_group_demo" / "config" / "ur5e.arm.yaml"  # kept until the collision tests move
 if str(FIXTURES) not in sys.path:
     sys.path.insert(0, str(FIXTURES))  # my_arm_config for ROBOT_CONFIG_MODULE tests
 
