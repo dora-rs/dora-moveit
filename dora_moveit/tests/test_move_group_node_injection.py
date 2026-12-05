@@ -14,9 +14,9 @@ class FakeNode:
         return self._events.pop(0) if self._events else None
 
 
-def test_movegroup_accepts_injected_node_and_does_not_create_its_own(ur5e_description_env):
-    fake = FakeNode([arm_state_event(zero_state(ur5e_description_env))])
-    mg = MoveGroup("ur5e", node=fake)
+def test_movegroup_accepts_injected_node_and_does_not_create_its_own(ref_arm_description_env):
+    fake = FakeNode([arm_state_event(zero_state(ref_arm_description_env))])
+    mg = MoveGroup("arm", node=fake)
     assert mg._node is fake  # used our node, not a freshly-created dora Node
     assert mg._current_joints is not None  # consumed the injected arm_joint_state
     assert len(mg._current_joints) == mg._num_joints

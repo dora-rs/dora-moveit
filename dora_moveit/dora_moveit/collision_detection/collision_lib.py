@@ -683,32 +683,22 @@ if __name__ == "__main__":
     
     print(f"Added {len(checker.environment_objects)} environment objects")
     
-    # Create robot links (GEN72 robot - example)
+    # Create robot links (a generic two-joint arm - example)
     links = [
-        create_robot_link("link0", CollisionObjectType.CYLINDER, np.array([0.040, 0.218]), 0),
-        create_robot_link("link1", CollisionObjectType.CYLINDER, np.array([0.032, 0.10]), 1),
-        create_robot_link("link2", CollisionObjectType.CYLINDER, np.array([0.030, 0.28]), 2),
-        create_robot_link("link3", CollisionObjectType.CYLINDER, np.array([0.028, 0.15]), 3),
-        create_robot_link("link4", CollisionObjectType.CYLINDER, np.array([0.025, 0.2525]), 4),
-        create_robot_link("link5", CollisionObjectType.CYLINDER, np.array([0.022, 0.12]), 5),
-        create_robot_link("link6", CollisionObjectType.CYLINDER, np.array([0.020, 0.08]), 6),
-        create_robot_link("link7", CollisionObjectType.SPHERE, np.array([0.025]), 7),
+        create_robot_link("link0", CollisionObjectType.CYLINDER, np.array([0.040, 0.20]), 0),
+        create_robot_link("link1", CollisionObjectType.CYLINDER, np.array([0.030, 0.25]), 1),
+        create_robot_link("link2", CollisionObjectType.SPHERE, np.array([0.025]), 2),
     ]
     checker.set_robot_links(links)
     
     print(f"Robot has {len(checker.robot_links)} links")
     print(f"Self-collision pairs: {len(checker.self_collision_pairs)}")
     
-    # Test collision checking with sample transforms (GEN72 safe config)
+    # Test collision checking with sample transforms (arm stretched forward)
     link_transforms = {
         "link0": np.array([0.0, 0.0, 0.0]),
-        "link1": np.array([0.0, 0.0, 0.218]),
-        "link2": np.array([0.0, 0.0, 0.218]),
-        "link3": np.array([0.0, -0.28, 0.218]),
-        "link4": np.array([0.04, -0.28, 0.218]),
-        "link5": np.array([0.021, -0.0275, 0.218]),
-        "link6": np.array([0.021, -0.0275, 0.218]),
-        "link7": np.array([0.1115, 0.0395, 0.218]),
+        "link1": np.array([0.0, 0.0, 0.20]),
+        "link2": np.array([0.0, -0.25, 0.20]),
     }
     
     # Check if state is valid

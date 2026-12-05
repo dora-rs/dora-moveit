@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -30,14 +31,62 @@ from dora_mujoco.arm_adapter import (
 from dora_mujoco.main import MuJoCoSimulator
 
 REPO = Path(__file__).resolve().parents[2]
-GEN72_XML = REPO / "examples/move_group_demo/models/GEN72_base.xml"
-GEN72_DESC = REPO / "examples/move_group_demo/move_group_demo/config/gen72.arm.yaml"
-LM3_XML = REPO / "examples/lebai_lm3/models/lm3.xml"
-LM3_DESC = REPO / "examples/lebai_lm3/lebai_demo/config/lm3.arm.yaml"
-LM3_MAP = Path(__file__).parent / "lm3.sim_joints.yaml"
+REF_PACKAGE = REPO / "tools" / "conformance" / "ref_arm_package"
+REF_XML = REF_PACKAGE / "sim" / "ref_arm.xml"
+REF_DESC = REF_PACKAGE / "arms" / "ref_arm.arm.yaml"
+RENAMED_MAP = Path(__file__).parent / "renamed.sim_joints.yaml"
 
-GEN72_NAMES = tuple(f"joint{i}" for i in range(1, 8))
+REF_NAMES = ("j1", "j2", "j3", "j4")
+RENAMED_NAMES = ("axis_a", "axis_b", "axis_c", "axis_d")  # the renamed copy's joints for j1..j4
 DT = 0.01  # the contract dataflows' tick
+
+
+def write_renamed_xml(directory: Path) -> Path:
+    """The reference model with its joints j1..j4 renamed to axis_a..axis_d (the actuators' ``joint=`` too)."""
+    names = dict(zip(REF_NAMES, RENAMED_NAMES))
+    text = re.sub(r'\b(name|joint)="(j[1-4])"', lambda m: f'{m.group(1)}="{names[m.group(2)]}"',
+                  REF_XML.read_text(encoding="utf-8"))
+    assert all(f'joint="{n}"' in text for n in RENAMED_NAMES)
+    path = Path(directory) / "renamed.xml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+# A light wrist on a stiff position servo, invented for the brake tests: one hinge, inertia 1e-3 kg m^2 about it,
+# servo kp 4000 and kv 200 with a force limit of 5 N*m. timestep * kv (0.4) is far above the inertia, and kv times
+# the ramp's speed (about 2.2 rad/s) is far above the force limit.
+LIGHT_WRIST_XML = """<mujoco model="light_wrist">
+  <compiler angle="radian"/>
+  <option timestep="0.002" integrator="implicitfast"/>
+  <worldbody>
+    <body name="wrist_link" pos="0 0 0.1">
+      <joint name="wrist" type="hinge" axis="0 0 1" limited="true" range="-6 6"/>
+      <inertial pos="0 0 0" mass="0.2" diaginertia="0.002 0.002 0.001"/>
+      <geom type="cylinder" size="0.03 0.02" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="wrist_act" joint="wrist" kp="4000" kv="200" ctrllimited="true" ctrlrange="-6 6"
+              forcelimited="true" forcerange="-5 5"/>
+  </actuator>
+</mujoco>
+"""
+LIGHT_WRIST_DESC = {
+    "format": "arm_description", "version": "1.0", "name": "light_wrist", "collision_margin": 0.0,
+    "chains": {"main": {
+        "mount": {"parent": "world", "xyz": [0, 0, 0], "rpy": [0, 0, 0]},
+        "joints": [{"name": "wrist", "type": "revolute", "lower": -6.0, "upper": 6.0, "velocity": 3.0,
+                    "effort": 5.0, "acceleration": 10.0, "origin": {"xyz": [0, 0, 0.1], "rpy": [0, 0, 0]}}],
+        "collision": [{"link": link, "shape": "sphere", "size": [0.03]} for link in ("base", "link1")],
+        "named_poses": {"home": [-1.0]}}}}
+
+
+def write_light_wrist(directory: Path) -> tuple:
+    """(MJCF, arm description) of the light wrist."""
+    xml, desc = Path(directory) / "light_wrist.xml", Path(directory) / "light_wrist.arm.yaml"
+    xml.write_text(LIGHT_WRIST_XML, encoding="utf-8")
+    desc.write_text(json.dumps(LIGHT_WRIST_DESC), encoding="utf-8")  # JSON is YAML
+    return xml, desc
 
 
 class Rig:
@@ -92,60 +141,60 @@ def _no_model_env(monkeypatch):
 
 
 @pytest.fixture
-def gen72():
-    return Rig(GEN72_XML, GEN72_DESC)
+def ref():
+    return Rig(REF_XML, REF_DESC)
 
 
 @pytest.fixture
-def lm3():
-    return Rig(LM3_XML, LM3_DESC, LM3_MAP)
+def renamed(tmp_path):
+    return Rig(write_renamed_xml(tmp_path), REF_DESC, RENAMED_MAP)
 
 
 # ---------------------------------------------------------------- joint map
 
-def test_joint_map_same_names(gen72):
-    m = gen72.sim.model
+def test_joint_map_same_names(ref):
+    m = ref.sim.model
     import mujoco
 
-    for i, name in enumerate(GEN72_NAMES):
+    for i, name in enumerate(REF_NAMES):
         jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, name)
-        assert gen72.jmap.qpos_index["main"][i] == m.jnt_qposadr[jid]
-        assert gen72.jmap.qvel_index["main"][i] == m.jnt_dofadr[jid]
-        assert m.actuator_trnid[gen72.jmap.ctrl_index["main"][i], 0] == jid
-    assert list(gen72.jmap.ctrl_index["main"]) == list(range(7))
+        assert ref.jmap.qpos_index["main"][i] == m.jnt_qposadr[jid]
+        assert ref.jmap.qvel_index["main"][i] == m.jnt_dofadr[jid]
+        assert m.actuator_trnid[ref.jmap.ctrl_index["main"][i], 0] == jid
+    assert list(ref.jmap.ctrl_index["main"]) == list(range(4))
 
 
-def test_joint_map_file_for_renamed_joints(lm3):
+def test_joint_map_file_for_renamed_joints(renamed):
     import mujoco
 
-    m = lm3.sim.model
-    for i in range(6):
-        jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"joint_{i + 1}")
-        assert lm3.jmap.qpos_index["main"][i] == m.jnt_qposadr[jid]
-        assert m.actuator_trnid[lm3.jmap.ctrl_index["main"][i], 0] == jid
+    m = renamed.sim.model
+    for i, name in enumerate(RENAMED_NAMES):
+        jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, name)
+        assert renamed.jmap.qpos_index["main"][i] == m.jnt_qposadr[jid]
+        assert m.actuator_trnid[renamed.jmap.ctrl_index["main"][i], 0] == jid
     # without the map file the description's names are not in the model
-    with pytest.raises(ValueError, match="joint_1"):
-        JointMap.load(m, lm3.desc, None)
+    with pytest.raises(ValueError, match="axis_a"):
+        JointMap.load(m, renamed.desc, None)
 
 
-def test_unknown_joint_lists_model_joints(gen72, tmp_path):
+def test_unknown_joint_lists_model_joints(ref, tmp_path):
     bad = tmp_path / "map.yaml"
-    bad.write_text("main:\n  joint3: no_such_joint\n", encoding="utf-8")
+    bad.write_text("main:\n  j3: no_such_joint\n", encoding="utf-8")
     with pytest.raises(ValueError) as exc:
-        JointMap.load(gen72.sim.model, gen72.desc, bad)
+        JointMap.load(ref.sim.model, ref.desc, bad)
     text = str(exc.value)
-    assert "no_such_joint" in text and "joint3" in text
-    assert all(n in text for n in GEN72_NAMES)  # the model's joints are listed
+    assert "no_such_joint" in text and "'j3'" in text
+    assert all(f"'{n}'" in text for n in REF_NAMES)  # the model's joints are listed
 
 
-def test_map_file_names_unknown_chain_or_joint(gen72, tmp_path):
+def test_map_file_names_unknown_chain_or_joint(ref, tmp_path):
     bad = tmp_path / "map.yaml"
-    bad.write_text("left:\n  joint1: joint1\n", encoding="utf-8")
+    bad.write_text("left:\n  j1: j1\n", encoding="utf-8")
     with pytest.raises(ValueError, match="left"):
-        JointMap.load(gen72.sim.model, gen72.desc, bad)
-    bad.write_text("main:\n  joint9: joint1\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="joint9"):
-        JointMap.load(gen72.sim.model, gen72.desc, bad)
+        JointMap.load(ref.sim.model, ref.desc, bad)
+    bad.write_text("main:\n  j9: j1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="j9"):
+        JointMap.load(ref.sim.model, ref.desc, bad)
 
 
 def test_joint_without_position_actuator(tmp_path):
@@ -174,64 +223,66 @@ def test_joint_without_position_actuator(tmp_path):
 
 # ---------------------------------------------------------------- start
 
-def test_holds_initial_pose_without_setpoint(gen72):
-    q0 = gen72.q()
-    np.testing.assert_allclose(gen72.sim.data.ctrl[gen72.jmap.ctrl_index["main"]], q0)
-    gen72.tick(21)  # the first tick has no elapsed time: 20 ticks of 10 steps
-    assert gen72.sim.data.time == pytest.approx(0.2, abs=1e-6)
-    assert np.max(np.abs(gen72.q() - q0)) < 1e-3
-    gen72.tick(100)
-    assert np.max(np.abs(gen72.q() - q0)) < 1e-3
+def test_holds_initial_pose_without_setpoint(ref):
+    q0 = ref.q()
+    np.testing.assert_allclose(ref.sim.data.ctrl[ref.jmap.ctrl_index["main"]], q0)
+    ref.tick(21)  # the first tick has no elapsed time: 20 ticks of 10 steps
+    assert ref.sim.data.time == pytest.approx(0.2, abs=1e-6)
+    assert np.max(np.abs(ref.q() - q0)) < 1e-3
+    ref.tick(100)
+    assert np.max(np.abs(ref.q() - q0)) < 1e-3
 
 
-def test_initial_pose_from_named_pose(gen72):
-    home = np.array(gen72.desc.chains[0].named_poses["home"])
-    set_initial_pose(gen72.sim.model, gen72.sim.data, gen72.jmap, gen72.desc, "home")
-    np.testing.assert_allclose(gen72.q(), home)
-    np.testing.assert_allclose(gen72.sim.data.ctrl[gen72.jmap.ctrl_index["main"]], home)
+def test_initial_pose_from_named_pose(ref):
+    # "ready", not "home": the model's keyframe is already home
+    ready = np.array(ref.desc.chains[0].named_poses["ready"])
+    assert np.max(np.abs(ref.q() - ready)) > 0.1
+    set_initial_pose(ref.sim.model, ref.sim.data, ref.jmap, ref.desc, "ready")
+    np.testing.assert_allclose(ref.q(), ready)
+    np.testing.assert_allclose(ref.sim.data.ctrl[ref.jmap.ctrl_index["main"]], ready)
     with pytest.raises(ValueError, match="nope"):
-        set_initial_pose(gen72.sim.model, gen72.sim.data, gen72.jmap, gen72.desc, "nope")
+        set_initial_pose(ref.sim.model, ref.sim.data, ref.jmap, ref.desc, "nope")
 
 
 # ---------------------------------------------------------------- motion
 
-def test_setpoint_tracked_and_expiry_holds(gen72):
-    gen72.tick(2)
-    q0 = gen72.q()
-    target = q0 + np.array([0.3, 0.2, 0.3, -0.3, 0.3, 0.3, 0.3])
-    gen72.stream(q0, target, 1.0, then_hold=1.0)
-    assert np.max(np.abs(gen72.q() - target)) < 0.02
-    assert gen72.status().fault is None
+def test_setpoint_tracked_and_expiry_holds(ref):
+    ref.tick(2)
+    q0 = ref.q()
+    target = q0 + np.array([0.3, 0.2, 0.3, -0.3])
+    ref.stream(q0, target, 1.0, then_hold=1.0)
+    assert np.max(np.abs(ref.q() - target)) < 0.02
+    assert ref.status().fault is None
 
     far = target.copy()
     far[0] += 1.0
     for _ in range(10):  # a step streamed for 0.1 s, then nothing
-        gen72.setpoint(far)
-        gen72.tick()
-    gen72.tick(50)  # expired after 0.1 s; the arm brakes and holds
-    rest = gen72.q()
-    gen72.tick(100)
-    assert np.max(np.abs(gen72.q() - rest)) < 0.002
-    assert abs(gen72.q()[0] - far[0]) > 0.3
+        ref.setpoint(far)
+        ref.tick()
+    ref.tick(50)  # expired after 0.1 s; the arm brakes and holds
+    rest = ref.q()
+    ref.tick(100)
+    assert np.max(np.abs(ref.q() - rest)) < 0.002
+    assert abs(ref.q()[0] - far[0]) > 0.3
 
 
-def test_step_setpoint_within_description_limits(gen72):
+def test_step_setpoint_within_description_limits(ref):
     # a step: the simulated drive moves at most at the description's velocity and acceleration
-    gen72.tick(2)
-    q0 = gen72.q()
-    j = gen72.desc.chains[0].joints[0]
+    ref.tick(2)
+    q0 = ref.q()
+    j = ref.desc.chains[0].joints[0]
     step = q0.copy()
     step[0] += 1.2
     peak_v, moved_at = 0.0, {}
     for k in range(150):
-        gen72.setpoint(step)
-        gen72.tick()
-        peak_v = max(peak_v, abs(gen72.sim.data.qvel[gen72.jmap.qvel_index["main"][0]]))
-        moved_at[k + 1] = gen72.q()[0] - q0[0]
+        ref.setpoint(step)
+        ref.tick()
+        peak_v = max(peak_v, abs(ref.sim.data.qvel[ref.jmap.qvel_index["main"][0]]))
+        moved_at[k + 1] = ref.q()[0] - q0[0]
     assert peak_v <= 1.05 * j.velocity
     t = 0.3  # 30 ticks: at most a t^2 / 2 from rest
     assert moved_at[30] <= 0.5 * j.acceleration * t * t + 0.01
-    assert abs(gen72.q()[0] - step[0]) < 0.02
+    assert abs(ref.q()[0] - step[0]) < 0.02
 
 
 def _servo_kv(rig):
@@ -239,28 +290,29 @@ def _servo_kv(rig):
     return rig.sim.model.actuator_biasprm[rig.jmap.ctrl_index["main"], 2].copy()
 
 
-def test_stop_brakes_and_holds(gen72):
-    gen72.tick(2)
-    q0 = gen72.q()
-    target = q0 + np.array([1.0, 0.5, 0.0, -0.5, 0.0, 0.0, 0.0])
-    gen72.stream(q0, gen72.q() + (target - q0) * 0.5, 0.4)  # moving fast at the stop
-    assert np.max(np.abs(gen72.sim.data.qvel)) > 0.5
-    gen72.core.on_stop("s1", gen72.t)
-    assert gen72.status().stop.state == "issued"
+def test_stop_brakes_and_holds(ref):
+    ref.tick(2)
+    q0 = ref.q()
+    target = q0 + np.array([1.0, 0.5, 0.0, -0.5])
+    ref.stream(q0, ref.q() + (target - q0) * 0.5, 0.4)  # moving fast at the stop
+    assert np.max(np.abs(ref.sim.data.qvel)) > 0.5
+    ref.core.on_stop("s1", ref.t)
+    assert ref.status().stop.state == "issued"
     for _ in range(200):
-        gen72.tick()
-        if gen72.status().stop.state != "issued":
+        ref.tick()
+        if ref.status().stop.state != "issued":
             break
-    assert gen72.status().stop.state == "confirmed"
-    at_confirm = gen72.q()
-    gen72.tick(100)
-    assert np.max(np.abs(gen72.q() - at_confirm)) < 0.002
+    assert ref.status().stop.state == "confirmed"
+    at_confirm = ref.q()
+    ref.tick(100)
+    assert np.max(np.abs(ref.q() - at_confirm)) < 0.002
 
 
 def _l1_ramp_target(rig):
     """Like the L1 ramp, but deliberately not capped at 0.5 rad: every joint 20 % of its range toward the middle.
 
-    The uncapped step is what reaches the description's full joint speed (about 2 rad/s), which the brake test needs."""
+    The uncapped step is what reaches the description's full joint speed (the first joint's 2 rad/s on the shortest
+    ramp), which the brake tests need."""
     q0 = rig.q()
     lo = np.array([j.lower for j in rig.desc.chains[0].joints])
     hi = np.array([j.upper for j in rig.desc.chains[0].joints])
@@ -269,134 +321,134 @@ def _l1_ramp_target(rig):
     return q0 + np.where(mid >= q0, 1.0, -1.0) * step
 
 
-def test_follows_a_ramp_at_most_of_the_description_velocity(gen72):
+def test_follows_a_ramp_at_most_of_the_description_velocity(ref):
     # peak speed of a smoothstep over T is 1.5 * distance / T; 0.8 of the description's velocity at most
-    gen72.tick(2)
-    q0 = gen72.q()
-    target = _l1_ramp_target(gen72)
-    vmax = np.array([j.velocity for j in gen72.desc.chains[0].joints])
+    ref.tick(2)
+    q0 = ref.q()
+    target = _l1_ramp_target(ref)
+    vmax = np.array([j.velocity for j in ref.desc.chains[0].joints])
     seconds = max(1.2, float(np.max(1.5 * np.abs(target - q0) / (0.8 * vmax))))
-    gen72.stream(q0, target, seconds, then_hold=0.3)
-    gen72.tick(100)  # 1.0 s after the last setpoint (expired long ago)
-    assert np.max(np.abs(gen72.q() - target)) < 0.02
+    ref.stream(q0, target, seconds, then_hold=0.3)
+    ref.tick(100)  # 1.0 s after the last setpoint (expired long ago)
+    assert np.max(np.abs(ref.q() - target)) < 0.02
 
 
 @pytest.mark.parametrize("seconds,until", [(0.8, 0.5), (1.2, 0.4), (1.2, 0.5), (1.6, 0.6)])
-def test_stop_confirmed_only_once_still_over_the_last_tick(gen72, seconds, until):
-    gen72.tick(2)
-    q0 = gen72.q()
-    target = _l1_ramp_target(gen72)
-    gen72.stream(q0, target, seconds, until=until)  # near the ramp's peak speed
-    assert np.max(np.abs(gen72.sim.data.qvel)) > 0.5
-    gen72.core.on_stop("s1", gen72.t)
-    prev = gen72.q()
+def test_stop_confirmed_only_once_still_over_the_last_tick(ref, seconds, until):
+    ref.tick(2)
+    q0 = ref.q()
+    target = _l1_ramp_target(ref)
+    ref.stream(q0, target, seconds, until=until)  # near the ramp's peak speed
+    assert np.max(np.abs(ref.sim.data.qvel)) > 0.5
+    ref.core.on_stop("s1", ref.t)
+    prev = ref.q()
     for _ in range(200):
-        gen72.tick()
-        q = gen72.q()
-        if gen72.status().stop.state == "confirmed":
+        ref.tick()
+        q = ref.q()
+        if ref.status().stop.state == "confirmed":
             # what the L1 check measures: the truth's speed over the last control period
-            assert np.max(np.abs(q - prev)) / DT < gen72.core.defaults.stop_velocity
+            assert np.max(np.abs(q - prev)) / DT < ref.core.defaults.stop_velocity
             break
         prev = q
-    assert gen72.status().stop.state == "confirmed"
-    at_confirm = gen72.q()
-    gen72.tick(100)
-    assert np.max(np.abs(gen72.q() - at_confirm)) < 0.002
+    assert ref.status().stop.state == "confirmed"
+    at_confirm = ref.q()
+    ref.tick(100)
+    assert np.max(np.abs(ref.q() - at_confirm)) < 0.002
 
 
 @pytest.mark.parametrize("kind", ["stop", "estop"])
-def test_brake_of_a_light_wrist_with_a_stiff_servo(kind):
-    # LM3's wrist: velocity gain kv 250-300 on 4e-4..1e-2 kg m^2 with force limits of 20-100 N*m. Braked from the L1
-    # ramp's speed (about 2.2 rad/s), kv x velocity is far above the force limit. The servo must not take part in the
-    # brake: a clamped force is integrated explicitly and turns the wrist's velocity around every physics step, a
-    # cycle (|qvel| 3-5 rad/s, 0.005 rad) that outlasts the brake, so the stop was never confirmed.
-    lm3 = Rig(LM3_XML, LM3_DESC, LM3_MAP, pose="safe")
-    kv = _servo_kv(lm3)  # before the first tick: the boot hold brakes too
+def test_brake_of_a_light_wrist_with_a_stiff_servo(kind, tmp_path):
+    # The light wrist (LIGHT_WRIST_XML): velocity gain kv 200 on 1e-3 kg m^2 with a force limit of 5 N*m. Braked from
+    # the L1 ramp's speed (about 2.2 rad/s), kv x velocity is far above the force limit. The servo must not take part
+    # in the brake: a clamped force is integrated explicitly and turns the wrist's velocity around every physics
+    # step, a cycle that outlasts the brake, so the stop would never be confirmed.
+    wrist = Rig(*write_light_wrist(tmp_path), pose="home")
+    kv = _servo_kv(wrist)  # before the first tick: the boot hold brakes too
     assert np.all(kv != 0)  # the servos have a velocity gain; without one the asserts on it prove nothing
-    lm3.tick(2)
-    q0 = lm3.q()
-    lm3.stream(q0, _l1_ramp_target(lm3), 1.6, until=0.5)
-    assert np.max(np.abs(lm3.sim.data.qvel)) > 2.0
-    getattr(lm3.core, f"on_{kind}")("s1" if kind == "stop" else "test", lm3.t)
-    lm3.tick()
-    assert np.all(_servo_kv(lm3) == 0)  # the brake takes the servos' damping out
+    wrist.tick(2)
+    q0 = wrist.q()
+    wrist.stream(q0, _l1_ramp_target(wrist), 1.6, until=0.5)
+    assert np.max(np.abs(wrist.sim.data.qvel)) > 2.0
+    getattr(wrist.core, f"on_{kind}")("s1" if kind == "stop" else "test", wrist.t)
+    wrist.tick()
+    assert np.all(_servo_kv(wrist) == 0)  # the brake takes the servos' damping out
     for _ in range(200):
-        lm3.tick()
-        if getattr(lm3.status(), kind).state != "issued":
+        wrist.tick()
+        if getattr(wrist.status(), kind).state != "issued":
             break
-    assert getattr(lm3.status(), kind).state == "confirmed"
-    at_confirm = lm3.q()
-    lm3.tick(100)
-    assert np.max(np.abs(lm3.sim.data.qvel)) < 0.01
-    assert np.max(np.abs(lm3.q() - at_confirm)) < 0.002
-    np.testing.assert_array_equal(_servo_kv(lm3), kv)  # restored once the brake is over: every hold has its kv
+    assert getattr(wrist.status(), kind).state == "confirmed"
+    at_confirm = wrist.q()
+    wrist.tick(100)
+    assert np.max(np.abs(wrist.sim.data.qvel)) < 0.01
+    assert np.max(np.abs(wrist.q() - at_confirm)) < 0.002
+    np.testing.assert_array_equal(_servo_kv(wrist), kv)  # restored once the brake is over: every hold has its kv
 
 
-def test_kv_is_restored_when_a_setpoint_interrupts_a_brake():
-    lm3 = Rig(LM3_XML, LM3_DESC, LM3_MAP, pose="safe")
-    kv = _servo_kv(lm3)
+def test_kv_is_restored_when_a_setpoint_interrupts_a_brake(tmp_path):
+    wrist = Rig(*write_light_wrist(tmp_path), pose="home")
+    kv = _servo_kv(wrist)
     assert np.all(kv != 0)
-    lm3.tick(2)
-    lm3.stream(lm3.q(), _l1_ramp_target(lm3), 1.6, until=0.5)
-    lm3.core.on_stop("s1", lm3.t)
-    lm3.tick()
-    assert np.all(_servo_kv(lm3) == 0)
-    lm3.setpoint(lm3.q())  # a track command arrives before the brake ended
-    lm3.tick()
-    np.testing.assert_array_equal(_servo_kv(lm3), kv)
+    wrist.tick(2)
+    wrist.stream(wrist.q(), _l1_ramp_target(wrist), 1.6, until=0.5)
+    wrist.core.on_stop("s1", wrist.t)
+    wrist.tick()
+    assert np.all(_servo_kv(wrist) == 0)
+    wrist.setpoint(wrist.q())  # a track command arrives before the brake ended
+    wrist.tick()
+    np.testing.assert_array_equal(_servo_kv(wrist), kv)
 
 
-def test_estop_latched_until_release(gen72):
-    gen72.tick(2)
-    q0 = gen72.q()
-    target = q0 + np.array([0.8, 0.4, 0.0, -0.4, 0.0, 0.0, 0.0])
-    gen72.stream(q0, (q0 + target) / 2, 0.3)
-    gen72.core.on_estop("test", gen72.t)
+def test_estop_latched_until_release(ref):
+    ref.tick(2)
+    q0 = ref.q()
+    target = q0 + np.array([0.8, 0.4, 0.0, -0.4])
+    ref.stream(q0, (q0 + target) / 2, 0.3)
+    ref.core.on_estop("test", ref.t)
     for _ in range(200):
-        gen72.tick()
-        if gen72.status().estop.state == "confirmed":
+        ref.tick()
+        if ref.status().estop.state == "confirmed":
             break
-    assert gen72.status().estop.state == "confirmed"
-    latched_at = gen72.q()
+    assert ref.status().estop.state == "confirmed"
+    latched_at = ref.q()
     for _ in range(100):  # setpoints keep coming: dropped while latched
-        gen72.setpoint(target)
-        gen72.tick()
-    assert np.max(np.abs(gen72.q() - latched_at)) < 0.002
-    assert gen72.status().estop is not None
+        ref.setpoint(target)
+        ref.tick()
+    assert np.max(np.abs(ref.q() - latched_at)) < 0.002
+    assert ref.status().estop is not None
 
-    gen72.core.on_release("r1", gen72.t)
-    s = gen72.status()
+    ref.core.on_release("r1", ref.t)
+    s = ref.status()
     assert s.estop is None and s.release.id == "r1" and s.release.state == "done"
-    gen72.tick(50)
-    assert np.max(np.abs(gen72.q() - latched_at)) < 0.002
-    goal = latched_at + np.array([0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    gen72.stream(latched_at, goal, 0.5, then_hold=1.0)
-    assert np.max(np.abs(gen72.q() - goal)) < 0.02
+    ref.tick(50)
+    assert np.max(np.abs(ref.q() - latched_at)) < 0.002
+    goal = latched_at + np.array([0.1, 0.0, 0.0, 0.0])
+    ref.stream(latched_at, goal, 0.5, then_hold=1.0)
+    assert np.max(np.abs(ref.q() - goal)) < 0.02
 
 
-def test_setpoint_outside_limits_refused(gen72):
-    gen72.tick(2)
-    q0 = gen72.q()
+def test_setpoint_outside_limits_refused(ref):
+    ref.tick(2)
+    q0 = ref.q()
     bad = q0.copy()
-    bad[1] = gen72.desc.chains[0].joints[1].upper + 0.1
+    bad[1] = ref.desc.chains[0].joints[1].upper + 0.1
     for _ in range(50):
-        gen72.setpoint(bad)
-        gen72.tick()
-    assert gen72.status().fault == "setpoint_refused:limits"
-    assert np.max(np.abs(gen72.q() - q0)) < 1e-3
+        ref.setpoint(bad)
+        ref.tick()
+    assert ref.status().fault == "setpoint_refused:limits"
+    assert np.max(np.abs(ref.q() - q0)) < 1e-3
 
 
-def test_state_velocity_is_measured(gen72):
-    gen72.tick(2)
-    q0 = gen72.q()
-    gen72.stream(q0, q0 + np.array([0.6, 0.0, 0.0, -0.4, 0.0, 0.0, 0.0]), 0.25)
-    js = gen72.tick()
+def test_state_velocity_is_measured(ref):
+    ref.tick(2)
+    q0 = ref.q()
+    ref.stream(q0, q0 + np.array([0.6, 0.0, 0.0, -0.4]), 0.25)
+    js = ref.tick()
     c = js.chains["main"]
-    assert c.names == GEN72_NAMES
-    np.testing.assert_allclose(c.position, gen72.q())
-    np.testing.assert_allclose(c.velocity, gen72.sim.data.qvel[gen72.jmap.qvel_index["main"]])
+    assert c.names == REF_NAMES
+    np.testing.assert_allclose(c.position, ref.q())
+    np.testing.assert_allclose(c.velocity, ref.sim.data.qvel[ref.jmap.qvel_index["main"]])
     assert max(abs(v) for v in c.velocity) > 0.1
-    assert js.stamp == pytest.approx(gen72.t + 1e6)
+    assert js.stamp == pytest.approx(ref.t + 1e6)
 
 
 # ---------------------------------------------------------------- node ports
@@ -417,8 +469,8 @@ class Clock:
 def node(tmp_path):
     clock = Clock()
     sent = []
-    sim = MuJoCoSimulator(str(GEN72_XML))
-    env = {"ROBOT_DESCRIPTION": str(GEN72_DESC), "SIM_INITIAL_POSE": "home",
+    sim = MuJoCoSimulator(str(REF_XML))
+    env = {"ROBOT_DESCRIPTION": str(REF_DESC), "SIM_INITIAL_POSE": "ready",
            "ARM_TRUTH_LOG": str(tmp_path / "truth.jsonl")}
     n = contract_node_from_env(sim, env, out=lambda port, value: sent.append((port, value)),
                                clock=clock, wall=lambda: clock.t + 1e6)
@@ -443,52 +495,51 @@ def _last(sent, port):
 
 
 def test_contract_node_from_env_without_description_is_none():
-    sim = MuJoCoSimulator(str(GEN72_XML))
+    sim = MuJoCoSimulator(str(REF_XML))
     assert contract_node_from_env(sim, {}, out=lambda p, v: None) is None
 
 
-def test_contract_node_needs_the_map_for_renamed_joints():
-    sim = MuJoCoSimulator(str(LM3_XML))
-    with pytest.raises(ValueError, match="joint_1"):
-        contract_node_from_env(sim, {"ROBOT_DESCRIPTION": str(LM3_DESC)}, out=lambda p, v: None)
+def test_contract_node_needs_the_map_for_renamed_joints(tmp_path):
+    sim = MuJoCoSimulator(str(write_renamed_xml(tmp_path)))
+    with pytest.raises(ValueError, match="axis_a"):
+        contract_node_from_env(sim, {"ROBOT_DESCRIPTION": str(REF_DESC)}, out=lambda p, v: None)
 
 
-def test_contract_node_from_env_with_map_and_pose():
-    # LM3: renamed joints, start pose from the description (not the model's keyframe). No motion here: under
-    # MuJoCo's default Euler integrator lm3.xml's actuator damping (kv) is unstable once the arm moves.
+def test_contract_node_from_env_with_map_and_pose(tmp_path):
+    # the renamed copy: renamed joints, start pose from the description (not the model's keyframe, which is home)
     clock, sent = Clock(), []
-    sim = MuJoCoSimulator(str(LM3_XML))
+    sim = MuJoCoSimulator(str(write_renamed_xml(tmp_path)))
     sim.data.qpos[:] = 0.0  # not the keyframe: SIM_INITIAL_POSE must win
-    env = {"ROBOT_DESCRIPTION": str(LM3_DESC), "ARM_JOINT_MAP": str(LM3_MAP), "SIM_INITIAL_POSE": "safe"}
+    env = {"ROBOT_DESCRIPTION": str(REF_DESC), "ARM_JOINT_MAP": str(RENAMED_MAP), "SIM_INITIAL_POSE": "ready"}
     n = contract_node_from_env(sim, env, out=lambda port, value: sent.append((port, value)), clock=clock)
     for _ in range(3):
         clock.t += DT
         n.handle(_input("tick", pa.array([], type=pa.uint8())))
     js = decode_state(_last(sent, "arm_joint_state"))
-    assert js.chains["main"].names == tuple(f"joint{i}" for i in range(1, 7))
-    safe = load_arm_description(LM3_DESC).chains[0].named_poses["safe"]
-    np.testing.assert_allclose(js.chains["main"].position, safe, atol=1e-6)
+    assert js.chains["main"].names == REF_NAMES
+    ready = load_arm_description(REF_DESC).chains[0].named_poses["ready"]
+    np.testing.assert_allclose(js.chains["main"].position, ready, atol=1e-6)
     n.close()
 
 
 def test_contract_node_ports(node):
-    home = np.array(load_arm_description(GEN72_DESC).chains[0].named_poses["home"])
-    names = GEN72_NAMES
+    ready = np.array(load_arm_description(REF_DESC).chains[0].named_poses["ready"])
+    names = REF_NAMES
     node.tick(3)
     js = decode_state(_last(node.sent, "arm_joint_state"))
     assert js.chains["main"].names == names
-    np.testing.assert_allclose(js.chains["main"].position, home, atol=1e-3)
+    np.testing.assert_allclose(js.chains["main"].position, ready, atol=1e-3)
     st = decode_status(_last(node.sent, "arm_status"))
     assert st.contract == "1.0" and st.mode == "setpoint" and st.enabled and st.fault is None
 
     # the legacy control port is ignored, with one warning
     ctrl_before = node.sim.data.ctrl.copy()
-    node.feed(_input("control_input", pa.array(np.zeros(7))))
-    node.feed(_input("control_input", pa.array(np.zeros(7))))
+    node.feed(_input("control_input", pa.array(np.zeros(4))))
+    node.feed(_input("control_input", pa.array(np.zeros(4))))
     np.testing.assert_allclose(node.sim.data.ctrl, ctrl_before)
     assert node.control_input_warnings == 1
 
-    goal = home + np.array([0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    goal = ready + np.array([0.1, 0.0, 0.0, 0.0])
     for seq in range(100):
         node.feed(_input("joint_setpoint", encode(Setpoint(seq, 0.1, {"main": ChainTarget(names, tuple(goal))}))))
         node.tick()
@@ -515,7 +566,7 @@ def test_contract_node_ports(node):
     assert decode_status(_last(node.sent, "arm_status")).stop.id == "upstream_lost:joint_setpoint"
 
     rows = [json.loads(line) for line in node.truth_path.read_text().splitlines()]
-    assert len(rows) >= 100 and set(rows[-1]["chains"]) == {"main"} and len(rows[-1]["chains"]["main"]) == 7
+    assert len(rows) >= 100 and set(rows[-1]["chains"]) == {"main"} and len(rows[-1]["chains"]["main"]) == 4
     assert node.feed({"type": "STOP"}) is False
 
 
@@ -532,11 +583,10 @@ def test_contract_node_status_cadence(node):
 
 def test_contract_node_repeated_stop_and_estop_are_one(node):
     # the gate re-sends stop (same id) and estop until the adapter reports them; a copy changes nothing
-    home = np.array(load_arm_description(GEN72_DESC).chains[0].named_poses["home"])
-    goal = home + np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    ready = np.array(load_arm_description(REF_DESC).chains[0].named_poses["ready"])
+    goal = ready + np.array([0.4, 0.0, 0.0, 0.0])
     for seq in range(30):
-        node.feed(_input("joint_setpoint", encode(Setpoint(seq, 0.1, {"main": ChainTarget(GEN72_NAMES,
-                                                                                            tuple(goal))}))))
+        node.feed(_input("joint_setpoint", encode(Setpoint(seq, 0.1, {"main": ChainTarget(REF_NAMES, tuple(goal))}))))
         node.tick()
     n0 = len(node.sent)
     node.feed(_input("stop", encode_request("s1")))
@@ -562,9 +612,9 @@ def test_contract_node_repeated_stop_and_estop_are_one(node):
 
 def test_contract_node_huge_integer_is_refused_not_a_crash(node):
     node.tick(2)
-    raw = b'{"seq":1,"expires_in":0.1,"chains":{"main":{"names":["joint1"],"position":[1' + b"0" * 400 + b']}}}'
+    raw = b'{"seq":1,"expires_in":0.1,"chains":{"main":{"names":["j1"],"position":[1' + b"0" * 400 + b']}}}'
     assert node.feed(_input("joint_setpoint", pa.array(list(raw), type=pa.uint8()))) is True
     assert decode_status(_last(node.sent, "arm_status")).fault == "setpoint_refused:not_finite"
-    big_expiry = Setpoint(2, 100.0, {"main": ChainTarget(GEN72_NAMES, tuple([0.0] * 7))})
+    big_expiry = Setpoint(2, 100.0, {"main": ChainTarget(REF_NAMES, tuple([0.0] * 4))})
     assert node.feed(_input("joint_setpoint", encode(big_expiry))) is True
     assert decode_status(_last(node.sent, "arm_status")).fault == "setpoint_refused:format"

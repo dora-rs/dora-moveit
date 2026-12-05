@@ -1,15 +1,6 @@
-"""Make the in-tree example packages importable for the description tests (only in tests)."""
-
-import sys
-from pathlib import Path
+"""Fixtures for the description tests."""
 
 import pytest
-
-REPO = Path(__file__).resolve().parents[3]
-
-for example in sorted((REPO / "examples").iterdir()):
-    if (example / "pyproject.toml").is_file() and str(example) not in sys.path:
-        sys.path.append(str(example))
 
 
 @pytest.fixture

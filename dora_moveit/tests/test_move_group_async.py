@@ -9,9 +9,9 @@ from dora_moveit.description.arm import load_arm_description
 from dora_moveit.controller.messages import chain_spec
 from dora_moveit.workflow.move_group import MoveGroup
 
-from .conftest import UR5E_DESCRIPTION, FakeArrow as _FakeArrow, arm_state_event, zero_state
+from .conftest import REF_ARM_DESCRIPTION, FakeArrow as _FakeArrow, arm_state_event, zero_state
 
-pytestmark = pytest.mark.usefixtures("ur5e_description_env")
+pytestmark = pytest.mark.usefixtures("ref_arm_description_env")
 
 
 class RecordingNode:
@@ -19,7 +19,7 @@ class RecordingNode:
 
     def __init__(self):
         self.sent = []  # list of (output_id, value)
-        spec = chain_spec(load_arm_description(UR5E_DESCRIPTION))
+        spec = chain_spec(load_arm_description(REF_ARM_DESCRIPTION))
         self._events = [arm_state_event(zero_state(spec))]
 
     def next(self, timeout=0.1):
@@ -33,13 +33,13 @@ class RecordingNode:
 
 
 def _mg():
-    return MoveGroup("ur5e", node=RecordingNode())
+    return MoveGroup("arm", node=RecordingNode())
 
 
 def test_begin_motion_async_joint_sends_plan_request_and_returns():
     mg = _mg()
     mg._node.sent.clear()  # nothing should have been sent while connecting
-    mg.begin_motion_async([0.0, -1.0, 0.0, -1.0, 0.0, 0.0])
+    mg.begin_motion_async([0.0, 0.5, -0.5, 1.0])
     # Fired a plan_request, did NOT send an ik_request, and did not block.
     assert "plan_request" in mg._node.sent_ids()
     assert "ik_request" not in mg._node.sent_ids()
@@ -94,7 +94,7 @@ def test_begin_motion_async_pose_ik_failure_marks_plan_failed():
 
 def test_terminal_execution_status_preserves_failure():
     mg = _mg()
-    mg.begin_motion_async([0.0, -1.0, 0.0, -1.0, 0.0, 0.0])
+    mg.begin_motion_async([0.0, 0.5, -0.5, 1.0])
     status = {"execution_count": 1, "is_executing": False, "state": "failed", "success": False}
     value = _FakeArrow(np.frombuffer(json.dumps(status).encode("utf-8"), dtype=np.uint8))
     mg.handle_event({"type": "INPUT", "id": "execution_status", "value": value})

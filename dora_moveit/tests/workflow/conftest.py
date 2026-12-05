@@ -48,10 +48,10 @@ class MG:
 
 
 @pytest.fixture
-def mg_fake_node(ur5e_description_env):
-    """A MoveGroup on the UR5e description, connected through a ScriptedNode that sent one arm_joint_state."""
+def mg_fake_node(ref_arm_description_env):
+    """A MoveGroup on the reference arm description, connected through a ScriptedNode that sent one arm_joint_state."""
     from dora_moveit.workflow.move_group import MoveGroup
 
-    spec = ur5e_description_env
+    spec = ref_arm_description_env
     node = ScriptedNode([arm_state_event(zero_state(spec))])
-    return MG(MoveGroup("ur5e", node=node), node, spec)
+    return MG(MoveGroup("arm", node=node), node, spec)

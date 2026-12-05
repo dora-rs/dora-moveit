@@ -545,7 +545,7 @@ def test_main_requires_description(monkeypatch):
     from dora_moveit.trajectory_execution import trajectory_executor as te
 
     monkeypatch.delenv("ROBOT_DESCRIPTION", raising=False)
-    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "move_group_demo.config.ur5e")
+    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "my_arm_config")
     with pytest.raises(SystemExit) as info:
         te.main()
     assert "ROBOT_DESCRIPTION" in str(info.value) and "ARM_CONTROLLER_CONTRACT" in str(info.value)

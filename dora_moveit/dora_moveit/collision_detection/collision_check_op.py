@@ -1,496 +1,249 @@
 #!/usr/bin/env python3
-"""
-Collision Check Operator for Dora-MoveIt
-=========================================
+"""Collision check operator: checks joint positions against the scene, the arm itself and a point cloud.
 
-Dora operator that provides collision checking as a service.
-Uses collision_lib.py for core collision detection.
+The arm is the collision model of the arm description (``ArmCollisionModel``, spheres along the links, every
+chain of a multi-chain description; labels of a multi-chain description start with ``<chain>/``). The scene
+starts empty.
 
 Inputs:
-    - check_request: Joint positions to check for collision
-    - scene_update: Updates to the planning scene (add/remove objects)
-    
-Outputs:
-    - collision_result: JSON with collision status and details
-    - distance_result: Minimum distance to obstacles
+    check_request (float32[], rad): joint positions, every chain's joints concatenated in chain order.
+    scene_update (uint8[] JSON): a full scene broadcast ``{"world_objects": [...], "version": int}`` (replaces
+        the scene; a version not newer than the last one applied is ignored) or a single command
+        ``{"action": "add", "object": {...}}`` / ``{"action": "remove", "name": str}`` / ``{"action": "clear"}``.
+        An object is ``{"name", "type": "sphere" | "box" | "cylinder", "position": [x, y, z], "dimensions"}``
+        with dimensions ``[r]``, ``[x, y, z]`` or ``[r, h]`` (other types are read as a cylinder); positions are in
+        the description's world frame (where the chains are mounted). An update that
+        cannot be read leaves the scene unchanged.
+    pointcloud (float32[], m): N x 3 points, row-major, in the description's world frame (where the
+        chains are mounted); replaces the previous cloud. A
+        frame whose length is not a multiple of 3 is dropped and the previous cloud is kept.
 
-This operator maintains the collision checking state and can be used
-by multiple other operators (planners, controllers, etc.)
+Outputs:
+    collision_result (uint8[] JSON, metadata ``in_collision``), one per check_request:
+        ``{"check_id": int, "in_collision": bool, "joint_positions": [...], "min_distance": float | null}``;
+        ``min_distance`` is the smallest signed distance (m) from an arm sphere surface to a scene object surface,
+        without the collision margin, null when the scene has no objects (the point cloud does not count). In
+        collision it also carries ``"collision_info": {"object_a": str, "object_b": str, "type": "environment" |
+        "self-collision" | "pointcloud"}``; checks run in that order (scene objects with the margin, the arm
+        itself, the cloud) and the first hit is reported. A request with the wrong number of joints or a
+        non-finite value gives ``{"check_id", "in_collision": true, "joint_positions", "error": str}``.
+    scene_info (uint8[] JSON), after each scene_update applied: ``{"num_objects": int, "object_names": [...]}``.
 """
 
 import json
+import traceback
+from typing import Optional
+
 import numpy as np
 import pyarrow as pa
-from typing import Dict, List, Optional, Any
-from dataclasses import dataclass
-from dora import Node
+from scipy.spatial import cKDTree
 
-# Import collision library
+from dora_moveit.collision_detection.arm_model import ArmCollisionModel
 from dora_moveit.collision_detection.collision_lib import (
     CollisionChecker,
     CollisionObject,
-    CollisionObjectType,
-    RobotLink,
-    create_sphere,
     create_box,
     create_cylinder,
-    create_robot_link
+    create_sphere,
 )
-from pointcloud_collision import PointCloudCollisionChecker
 from dora_moveit.config import load_config
 
-# Realman SDK (optional - only if USE_REALMAN_API is True)
-USE_REALMAN_API = False  # Set to True to use Realman official collision detection
-try:
-    from Robotic_Arm.rm_robot_interface import *
-    REALMAN_AVAILABLE = True
-except ImportError:
-    REALMAN_AVAILABLE = False
-    if USE_REALMAN_API:
-        print("[Warning] Realman SDK not found, falling back to built-in collision checker")
+_DIMENSIONS = {"sphere": 1, "box": 3}
 
 
-@dataclass
-class CollisionCheckRequest:
-    """Request to check collision for a set of joint positions"""
-    joint_positions: np.ndarray
-    check_self_collision: bool = True
-    check_environment: bool = True
-    compute_distance: bool = False
-
-
-class GEN72FK:
-    """
-    Forward kinematics for GEN72 robot using actual URDF transforms.
-
-    Note: Returns joint frame positions which are used as collision sphere centers.
-    Using sphere-based collision geometry avoids orientation issues that would
-    occur with oriented cylinders.
-    """
-
-    def __init__(self):
-        self.link_transforms = load_config().LINK_TRANSFORMS
-
-    def compute_link_transforms(self, joint_positions: np.ndarray) -> Dict[str, np.ndarray]:
-        """
-        Compute collision geometry positions for all links.
-        Returns positions suitable for collision checking (cylinder base centers).
-
-        Args:
-            joint_positions: Joint angles [7]
-
-        Returns:
-            Dictionary mapping link names to collision geometry base positions [x, y, z]
-        """
-        q = joint_positions
-
-        def rot_z(angle):
-            c, s = np.cos(angle), np.sin(angle)
-            return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-
-        def rot_y(angle):
-            c, s = np.cos(angle), np.sin(angle)
-            return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-
-        def rot_x(angle):
-            c, s = np.cos(angle), np.sin(angle)
-            return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-
-        T = np.eye(4)
-        transforms = {}
-        collision_geoms = load_config().COLLISION_GEOMETRY
-
-        # Base link - cylinder base at origin
-        transforms["link0"] = np.array([0.0, 0.0, 0.0])
-
-        for i, (joint_angle, link_tf) in enumerate(zip(q, self.link_transforms)):
-            xyz = np.array(link_tf["xyz"])
-            rpy = link_tf["rpy"]
-
-            # Build rotation from RPY
-            R_link = rot_z(rpy[2]) @ rot_y(rpy[1]) @ rot_x(rpy[0])
-            T_link = np.eye(4)
-            T_link[:3, :3] = R_link
-            T_link[:3, 3] = xyz
-
-            T = T @ T_link
-
-            # Apply joint rotation
-            T_joint = np.eye(4)
-            T_joint[:3, :3] = rot_z(joint_angle)
-            T = T @ T_joint
-
-            # Store joint frame position as collision geometry center
-            # (Using sphere approximations, so position = sphere center)
-            transforms[f"link{i+1}"] = T[:3, 3].copy()
-
-        return transforms
+def parse_object(obj_data: dict) -> CollisionObject:
+    """A scene object from its message form, read the same way as by the ``ompl`` planner."""
+    name = obj_data["name"]
+    kind = obj_data["type"]
+    position = np.asarray(obj_data["position"], dtype=float)
+    dims = np.asarray(obj_data["dimensions"], dtype=float).reshape(-1)
+    need = _DIMENSIONS.get(kind, 2)
+    if position.shape != (3,) or dims.size < need:
+        raise ValueError(f"object {name!r}: needs a position [x, y, z] and {need} dimension(s)")
+    if not (np.all(np.isfinite(position)) and np.all(np.isfinite(dims[:need]))):
+        raise ValueError(f"object {name!r}: position and dimensions must be finite")
+    if kind == "sphere":
+        return create_sphere(name, position, dims[0])
+    if kind == "box":
+        return create_box(name, position, dims[:3])
+    return create_cylinder(name, position, dims[0], dims[1])
 
 
 class CollisionCheckOperator:
-    """
-    Dora operator for collision checking.
+    """Scene, point cloud and arm collision model; answers collision checks for joint positions."""
 
-    Maintains collision checking state and responds to collision queries.
-    """
-
-    def __init__(self, enable_pointcloud: bool = False, robot_ip: str = "192.168.1.18", robot_port: int = 8080):
-        self.checker = CollisionChecker()
-        self.fk = GEN72FK()
+    def __init__(self, config=None):
+        self.config = load_config() if config is None else config
+        self.model = ArmCollisionModel.from_config(self.config)
+        self.checker = CollisionChecker()  # holds the scene objects
         self.check_count = 0
         self.last_scene_version = -1
-        self.enable_pointcloud = enable_pointcloud
+        self._cloud: Optional[cKDTree] = None
+        print(f"[collision] {len(self.model.spheres)} arm spheres, {self.model.num_joints} joints, "
+              f"margin {self.model.margin} m")
 
-        # Initialize Realman robot connection if using official API
-        self.realman_handle = None
-        if USE_REALMAN_API and REALMAN_AVAILABLE:
-            try:
-                self.realman_handle = rm_create_robot_arm(robot_ip, robot_port)
-                if self.realman_handle:
-                    print(f"[Collision] Connected to Realman robot at {robot_ip}:{robot_port}")
-                else:
-                    print("[Collision] Failed to connect to Realman robot, using built-in checker")
-            except Exception as e:
-                print(f"[Collision] Realman connection error: {e}, using built-in checker")
+    # --- scene -----------------------------------------------------------------------------------------------
 
-        # Initialize point cloud collision checker (interface ready, disabled by default)
-        if enable_pointcloud:
-            self.pointcloud_checker = PointCloudCollisionChecker(
-                safety_margin=0.05,
-                voxel_size=0.01
-            )
+    def process_scene_update(self, update: dict) -> None:
+        """Apply a scene broadcast or a single add / remove / clear; raises without changing the scene."""
+        if not isinstance(update, dict):
+            raise TypeError("scene_update must be a JSON object")
+        if "world_objects" in update:
+            version = update.get("version", 0)
+            if version <= self.last_scene_version:
+                return
+            objects = [parse_object(o) for o in update["world_objects"]]
+            self.checker.clear_environment()
+            for obj in objects:
+                self.checker.add_environment_object(obj)
+            self.last_scene_version = version
+            return
+        action = update.get("action", "add")
+        if action == "add":
+            if "object" in update:
+                obj = parse_object(update["object"])
+                self.checker.add_environment_object(obj)
+                print(f"[collision] added object {obj.name}")
+        elif action == "remove":
+            name = update["name"]
+            removed = self.checker.remove_environment_object(name)
+            print(f"[collision] {'removed' if removed else 'no'} object {name}")
+        elif action == "clear":
+            self.checker.clear_environment()
+            print("[collision] cleared the scene")
         else:
-            self.pointcloud_checker = None
+            print(f"[collision] unknown scene_update action {action!r}")
 
-        # Initialize robot links
-        self._setup_robot_collision_model()
+    def scene_info(self) -> dict:
+        names = [obj.name for obj in self.checker.environment_objects]
+        return {"num_objects": len(names), "object_names": names}
 
-        print("Collision check operator initialized")
-        print(f"  Robot links: {len(self.checker.robot_links)}")
-        print(f"  Environment objects: {len(self.checker.environment_objects)}")
-        print(f"  Point cloud collision: {'enabled' if enable_pointcloud else 'disabled (interface ready)'}")
-        print(f"  Self-collision method: {'Realman API' if self.realman_handle else 'Built-in'}")
-        
-    def _setup_robot_collision_model(self):
-        """Set up robot collision geometries - using robot config parameters"""
-        # Use collision geometry from robot_config.py
-        collision_geoms = load_config().COLLISION_GEOMETRY
-        links = []
-        for i, (geom_type, dimensions) in enumerate(collision_geoms):
-            obj_type = CollisionObjectType.CYLINDER if geom_type == "cylinder" else CollisionObjectType.SPHERE
-            # Use zero padding for self-collision (padding only for environment collision)
-            links.append(create_robot_link(f"link{i}", obj_type, np.array(dimensions), i, padding=0.0))
-        self.checker.set_robot_links(links)
-        
-    def add_environment_object(self, obj_data: dict):
-        """
-        Add an object to the environment.
-        
-        Args:
-            obj_data: Dictionary with object specification:
-                - name: Object name
-                - type: "sphere", "box", "cylinder"
-                - position: [x, y, z]
-                - dimensions: Type-specific dimensions
-                - padding: Optional safety margin
-        """
-        obj_type_map = {
-            "sphere": CollisionObjectType.SPHERE,
-            "box": CollisionObjectType.BOX,
-            "cylinder": CollisionObjectType.CYLINDER
-        }
-        
-        name = obj_data["name"]
-        obj_type = obj_type_map.get(obj_data["type"], CollisionObjectType.SPHERE)
-        position = np.array(obj_data["position"])
-        dimensions = np.array(obj_data["dimensions"])
-        padding = obj_data.get("padding", 0.0)
-        
-        pose = np.zeros(7)
-        pose[:3] = position
-        pose[3] = 1.0  # qw
-        
-        obj = CollisionObject(
-            name=name,
-            obj_type=obj_type,
-            pose=pose,
-            dimensions=dimensions,
-            padding=padding
-        )
-        
-        self.checker.add_environment_object(obj)
-        print(f"[Collision] Added object: {name} ({obj_data['type']})")
-        
-    def remove_environment_object(self, name: str) -> bool:
-        """Remove an object from the environment"""
-        removed = self.checker.remove_environment_object(name)
-        if removed:
-            print(f"[Collision] Removed object: {name}")
-        return removed
-        
-    def clear_environment(self):
-        """Clear all environment objects"""
-        self.checker.clear_environment()
-        print("[Collision] Cleared all environment objects")
+    # --- point cloud -----------------------------------------------------------------------------------------
 
-    def update_pointcloud(self, points: np.ndarray):
-        """
-        Update point cloud from 3D LiDAR.
+    def update_pointcloud(self, points: np.ndarray) -> None:
+        """Replace the point cloud with ``points`` (N x 3, metres); rows with a non-finite value are dropped."""
+        points = np.asarray(points, dtype=float)
+        if points.ndim != 2 or points.shape[1] != 3:
+            raise ValueError(f"point cloud must be N x 3, got shape {points.shape}")
+        points = points[np.all(np.isfinite(points), axis=1)]
+        self._cloud = cKDTree(points) if len(points) else None
 
-        Args:
-            points: Point cloud array [N x 3] in robot base frame
-        """
-        if self.pointcloud_checker is not None:
-            self.pointcloud_checker.set_point_cloud(points)
-            print(f"[Collision] Updated point cloud: {len(points)} points")
-        
-    def check_collision(self, request: CollisionCheckRequest) -> dict:
-        """
-        Check if a robot configuration is in collision.
+    def _cloud_distances(self, centers: np.ndarray) -> Optional[np.ndarray]:
+        """Distance from each sphere center to its nearest cloud point, or None without a cloud."""
+        if self._cloud is None:
+            return None
+        dist, _ = self._cloud.query(centers, k=1)
+        return np.asarray(dist, dtype=float)
 
-        Args:
-            request: Collision check request
+    # --- checks ----------------------------------------------------------------------------------------------
 
-        Returns:
-            Dictionary with collision result
-        """
+    def check(self, joint_positions) -> dict:
         self.check_count += 1
+        try:
+            q = np.asarray(joint_positions, dtype=float).reshape(-1)
+        except (TypeError, ValueError):
+            return self._invalid([], "joint positions are not numbers")
+        if q.shape[0] != self.model.num_joints:
+            return self._invalid(q, f"expected {self.model.num_joints} joint positions, got {q.shape[0]}")
+        if not np.all(np.isfinite(q)):
+            return self._invalid(q, "joint positions must be finite")
 
-        # Compute link transforms from joint positions
-        link_transforms = self.fk.compute_link_transforms(request.joint_positions)
-
-        # Check self-collision using Realman API if available
-        self_collision = False
-        collision_result = None
-
-        if request.check_self_collision:
-            if self.realman_handle:
-                # Use Realman official API for self-collision
-                try:
-                    ret = rm_get_joint_collision(self.realman_handle, request.joint_positions.tolist())
-                    if isinstance(ret, tuple) and len(ret) >= 2:
-                        self_collision = (ret[1] == 1)  # 1 means collision detected
-                except Exception as e:
-                    print(f"[Collision] Realman API error: {e}, using built-in checker")
-                    is_valid, collision_result = self.checker.is_state_valid(
-                        link_transforms, check_self=True, check_environment=False
-                    )
-                    self_collision = not is_valid
-            else:
-                # Use built-in self-collision checker
-                is_valid, collision_result = self.checker.is_state_valid(
-                    link_transforms, check_self=True, check_environment=False
-                )
-                self_collision = not is_valid
-
-        # Check environment collision (always use built-in checker)
-        env_collision = False
-        if request.check_environment:
-            is_valid, env_result = self.checker.is_state_valid(
-                link_transforms, check_self=False, check_environment=True
-            )
-            env_collision = not is_valid
-            if env_collision and env_result:
-                collision_result = env_result
+        objects = list(self.checker.environment_objects)
+        centers = self.model.sphere_centers(q)
+        cloud = self._cloud_distances(centers)
 
         result = {
             "check_id": self.check_count,
-            "in_collision": self_collision or env_collision,
-            "joint_positions": request.joint_positions.tolist()
+            "in_collision": False,
+            "joint_positions": q.tolist(),
+            "min_distance": self.model.env_clearance(q, objects)[0] if objects else None,
         }
 
-        if (self_collision or env_collision) and collision_result:
-            result["collision_info"] = {
-                "object_a": collision_result.object_a,
-                "object_b": collision_result.object_b,
-                "penetration_depth": float(collision_result.penetration_depth),
-                "type": "self-collision" if self_collision else "environment"
-            }
-            if collision_result.contact_points:
-                result["collision_info"]["contact_point"] = collision_result.contact_points[0].tolist()
-
-        # Check collision with point cloud (if enabled)
-        if self.pointcloud_checker is not None:
-            pc_collision, pc_result = self.pointcloud_checker.check_robot_collision(
-                link_transforms,
-                load_config().COLLISION_GEOMETRY
-            )
-
-            if pc_collision:
-                result["in_collision"] = True
-                if "collision_info" not in result:
-                    result["collision_info"] = {}
-                result["collision_info"]["pointcloud_collision"] = {
-                    "link": pc_result.link_name,
-                    "distance": float(pc_result.min_distance),
-                    "closest_point": pc_result.closest_point.tolist() if pc_result.closest_point is not None else None,
-                    "type": "pointcloud"
-                }
-
-        # Compute distance if requested
-        if request.compute_distance:
-            min_dist = self.checker.get_minimum_distance(link_transforms)
-            result["min_distance"] = float(min_dist)
-            if self.pointcloud_checker is not None:
-                pc_collision, pc_result = self.pointcloud_checker.check_robot_collision(
-                    link_transforms,
-                    load_config().COLLISION_GEOMETRY
-                )
-                if pc_result and pc_result.min_distance < min_dist:
-                    result["min_distance"] = float(pc_result.min_distance)
-
-        return result
-    
-    def process_scene_update(self, update_data: dict):
-        """
-        Process a scene update.
-
-        Args:
-            update_data: Dictionary with scene update. Can be:
-                - Single object update: {"action": "add/remove/clear", "object": {...}}
-                - Full scene broadcast: {"world_objects": [...], "attached_objects": [...]}
-        """
-        # Check if this is a full scene broadcast from planning_scene_op
-        if "world_objects" in update_data:
-            # Check scene version to avoid redundant updates
-            scene_version = update_data.get("version", 0)
-            if scene_version <= self.last_scene_version:
-                return  # Already processed this version
-            self.last_scene_version = scene_version
-
-            # Full scene sync - clear and rebuild
-            self.clear_environment()
-            for obj_data in update_data.get("world_objects", []):
-                self.add_environment_object(obj_data)
-            return
-
-        # Otherwise handle as single object command
-        action = update_data.get("action", "add")
-
-        if action == "add":
-            if "object" in update_data:
-                self.add_environment_object(update_data["object"])
-        elif action == "remove":
-            self.remove_environment_object(update_data["name"])
-        elif action == "clear":
-            self.clear_environment()
+        info = None
+        env = self.model.env_collisions(q, objects) if objects else []
+        if env:
+            sphere, name = env[0]
+            info = (self.model.spheres[sphere].label, name, "environment")
         else:
-            print(f"[Collision] Unknown action: {action}")
+            pairs = self.model.self_collisions(q)
+            if pairs:
+                a, b = pairs[0]
+                info = (self.model.spheres[a].label, self.model.spheres[b].label, "self-collision")
+            elif cloud is not None:
+                hits = np.nonzero(cloud < self.model.radii + self.model.margin)[0]
+                if hits.size:
+                    info = (self.model.spheres[int(hits[0])].label, "pointcloud", "pointcloud")
+        if info is not None:
+            result["in_collision"] = True
+            result["collision_info"] = {"object_a": info[0], "object_b": info[1], "type": info[2]}
+        return result
+
+    def _invalid(self, q, error: str) -> dict:
+        positions = [float(v) if np.isfinite(v) else None for v in np.asarray(q, dtype=float).reshape(-1)]
+        return {"check_id": self.check_count, "in_collision": True, "joint_positions": positions, "error": error}
+
+
+def _bytes_of(value) -> bytes:
+    return bytes(value.to_pylist()) if hasattr(value, "to_pylist") else bytes(value)
+
+
+def _floats_of(value) -> np.ndarray:
+    if hasattr(value, "to_numpy"):
+        return np.asarray(value.to_numpy(zero_copy_only=False), dtype=float).reshape(-1)
+    return np.frombuffer(bytes(value), dtype=np.float32).astype(float)
+
+
+def _json_bytes(payload: dict) -> pa.Array:
+    return pa.array(list(json.dumps(payload, allow_nan=False).encode("utf-8")), type=pa.uint8())
+
+
+def _on_check_request(op: CollisionCheckOperator, node, value) -> None:
+    result = op.check(_floats_of(value))
+    node.send_output("collision_result", _json_bytes(result), metadata={"in_collision": result["in_collision"]})
+    if "error" in result:
+        print(f"[collision] check #{result['check_id']}: {result['error']}")
+
+
+def _on_scene_update(op: CollisionCheckOperator, node, value) -> None:
+    op.process_scene_update(json.loads(_bytes_of(value).decode("utf-8")))
+    node.send_output("scene_info", _json_bytes(op.scene_info()))
+
+
+def _on_pointcloud(op: CollisionCheckOperator, value) -> None:
+    flat = _floats_of(value)
+    if flat.size % 3:
+        print(f"[collision] pointcloud of {flat.size} values is not N x 3; frame dropped, previous cloud kept")
+        return
+    op.update_pointcloud(flat.reshape(-1, 3))
+
+
+def handle_event(op: CollisionCheckOperator, node, event) -> None:
+    """Handle one INPUT event; an error is printed and the event dropped, the node keeps running."""
+    input_id = event["id"]
+    try:
+        if input_id == "check_request":
+            _on_check_request(op, node, event["value"])
+        elif input_id == "scene_update":
+            _on_scene_update(op, node, event["value"])
+        elif input_id == "pointcloud":
+            _on_pointcloud(op, event["value"])
+    except Exception as exc:  # noqa: BLE001 - one bad message must not stop the node
+        print(f"[collision] {input_id} dropped: {exc}")
+        traceback.print_exc()
 
 
 def main():
-    """Main entry point for Dora collision check operator"""
-    print("=== Dora-MoveIt Collision Check Operator ===")
+    from dora import Node
 
     node = Node()
-    # Point cloud disabled by default, set enable_pointcloud=True when ready
-    collision_op = CollisionCheckOperator(enable_pointcloud=False)
-    
-    # Add some default environment objects
-    collision_op.add_environment_object({
-        "name": "table",
-        "type": "box",
-        "position": [0.5, 0.0, 0.4],
-        "dimensions": [0.6, 0.8, 0.02]
-    })
-    
-    collision_op.add_environment_object({
-        "name": "ground",
-        "type": "box",
-        "position": [0.0, 0.0, -0.01],
-        "dimensions": [2.0, 2.0, 0.02]
-    })
-    
-    print(f"Environment has {len(collision_op.checker.environment_objects)} objects")
-    print("Collision checker ready, waiting for requests...")
-    
+    op = CollisionCheckOperator()
+    print("[collision] ready")
     for event in node:
-        event_type = event["type"]
-        
-        if event_type == "INPUT":
-            input_id = event["id"]
-            
-            if input_id == "check_request":
-                # Parse joint positions
-                try:
-                    value = event["value"]
-                    if hasattr(value, 'to_numpy'):
-                        joint_pos = value.to_numpy()
-                    else:
-                        joint_pos = np.frombuffer(bytes(value), dtype=np.float32)
-                    
-                    request = CollisionCheckRequest(
-                        joint_positions=joint_pos,
-                        check_self_collision=True,
-                        check_environment=True,
-                        compute_distance=True
-                    )
-                    
-                    result = collision_op.check_collision(request)
-                    
-                    # Send result
-                    result_bytes = json.dumps(result).encode('utf-8')
-                    node.send_output(
-                        "collision_result",
-                        pa.array(list(result_bytes), type=pa.uint8()),
-                        metadata={"in_collision": result["in_collision"]}
-                    )
-                    
-                    status = "COLLISION" if result["in_collision"] else "CLEAR"
-                    print(f"[Check #{result['check_id']}] {status}", end="")
-                    if "min_distance" in result:
-                        print(f" (dist={result['min_distance']:.4f}m)")
-                    else:
-                        print()
-                        
-                except Exception as e:
-                    print(f"[Collision] Error processing request: {e}")
-                    
-            elif input_id == "scene_update":
-                # Parse scene update
-                try:
-                    value = event["value"]
-                    if hasattr(value, 'to_pylist'):
-                        update_bytes = bytes(value.to_pylist())
-                    else:
-                        update_bytes = bytes(value)
-
-                    update_data = json.loads(update_bytes.decode('utf-8'))
-                    collision_op.process_scene_update(update_data)
-
-                    # Send updated scene info
-                    scene_info = {
-                        "num_objects": len(collision_op.checker.environment_objects),
-                        "object_names": [obj.name for obj in collision_op.checker.environment_objects]
-                    }
-                    scene_bytes = json.dumps(scene_info).encode('utf-8')
-                    node.send_output(
-                        "scene_info",
-                        pa.array(list(scene_bytes), type=pa.uint8())
-                    )
-
-                except Exception as e:
-                    print(f"[Collision] Error processing scene update: {e}")
-
-            elif input_id == "pointcloud":
-                # Update point cloud from LiDAR
-                try:
-                    value = event["value"]
-                    if hasattr(value, 'to_numpy'):
-                        points = value.to_numpy().reshape(-1, 3)
-                    else:
-                        points = np.frombuffer(bytes(value), dtype=np.float32).reshape(-1, 3)
-
-                    collision_op.update_pointcloud(points)
-
-                except Exception as e:
-                    print(f"[Collision] Error processing point cloud: {e}")
-                    
-        elif event_type == "STOP":
-            print("Collision check operator stopping...")
+        if event["type"] == "INPUT":
+            handle_event(op, node, event)
+        elif event["type"] == "STOP":
             break
 
 
 if __name__ == "__main__":
     main()
-

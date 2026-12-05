@@ -37,8 +37,3 @@ result_captures/
 
 # Old sub-repo (preserved for history reference)
 dora-moveit/
-
-# Not part of this project
-dora-control-lebai/
-lebai/
-hunter_se.zip
