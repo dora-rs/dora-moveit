@@ -26,9 +26,7 @@ from typing import Optional
 
 import pyarrow as pa
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from arm_l1.scenarios import SCENARIOS, Arm, Ctx, Player, build  # noqa: E402
+from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS, Arm, Ctx, Player, build  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS  # noqa: E402
 from dora_moveit.description.arm import load_arm_description  # noqa: E402
 

@@ -28,15 +28,15 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from arm_check.report import Check
-from arm_l1.run import UsageError, _pdeathsig_preexec, _signal_group, _wait, dora_env, find_dora
-from arm_l2.checks import L2_IDS, judge_l2, load_record, skip_all
+from dora_moveit.conformance.arm_check.report import Check
+from dora_moveit.conformance.arm_l1.run import UsageError, _pdeathsig_preexec, _signal_group, _wait, dora_env, find_dora
+from dora_moveit.conformance.arm_l2.checks import L2_IDS, judge_l2, load_record, skip_all
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults
 from dora_moveit.description.arm import DescriptionError
 from dora_moveit.description.package import Adapter, App, Package, PackageError, load_package
 from dora_moveit.render.render import TOLERANCE_ENV, FlowRequest, Rendered, RenderError, render_flow, write_rendered
 
-APP = Path(__file__).resolve().parent / "app.py"
+APP_MODULE = "dora_moveit.conformance.arm_l2.app"
 APP_NAME = "conformance_l2"
 APP_EXIT_GRACE_S = 2.0    # after the app's end: time for the dataflow to end by itself before the SIGINT
 STOP_WAIT_S = 20.0        # after the SIGINT: then SIGTERM, and SIGKILL 5 s later
@@ -82,7 +82,7 @@ def render_l2(packages: Sequence[Union[Path, Package]], arm: str, workspace: Pat
                     for p in packages]
     record = (Path(work) / "L2" / "record.jsonl").resolve()
     d = judge_defaults(overrides)
-    app = App(name=APP_NAME, path=APP, module=None, uses=("move_group",),
+    app = App(name=APP_NAME, path=None, module=APP_MODULE, uses=("move_group",),
               env={"L2_RECORD": str(record),
                    "L2_STOP_CONFIRM_TIMEOUT_S": repr(float(d.stop_confirm_timeout_s))})
     req = FlowRequest(adapter=adapter.name, app=APP_NAME, name=f"l2_{arm}")

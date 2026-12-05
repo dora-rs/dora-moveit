@@ -8,14 +8,13 @@ from dora_moveit.conformance import REF_ARM_PACKAGE
 import yaml
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-RUN = ROOT / "tools" / "conformance" / "run.py"
+RUN = ["-m", "dora_moveit.conformance.cli"]
 REF = REF_ARM_PACKAGE
 BAD = HERE / "fixtures" / "bad_packages"
 
 
 def cli(*args):
-    return subprocess.run([sys.executable, str(RUN), "check", *args], capture_output=True, text=True)
+    return subprocess.run([sys.executable, *RUN, "check", *args], capture_output=True, text=True)
 
 
 def test_cli_exit_codes(tmp_path):

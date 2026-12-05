@@ -1,6 +1,6 @@
-"""Conformance checks of an arm package (docs/INTEGRATION.md; README.md here).
+"""Conformance checks of an arm package (docs/INTEGRATION.md, docs/CONFORMANCE.md).
 
-    python tools/conformance/run.py check --package DIR [--package DIR ...] --arm ARM --level 0|1|2
+    dora-moveit-check check --package DIR [--package DIR ...] --arm ARM --level 0|1|2
                                           --workspace DIR [--work DIR] [--report FILE] [--set NAME=VALUE ...]
 
 Prints one line ``<PASS|FAIL|SKIP> <id> <detail>`` per check and ``level: L<n>`` (``none`` when not even L0 is
@@ -12,7 +12,7 @@ Every level up to ``--level`` runs, whatever the one below gave (more to read wh
 reached is the last of an unbroken run of levels with every check PASS.
 
 - L0: static checks, no dora (``arm_check/static_checks.py``).
-- L1: A2's L1 run (``arm_l1/run.py``) against the arm's ``kind: fake`` adapter (its ``path`` or ``module``, ``args``,
+- L1: A2's L1 run (``arm_l1/run.py``, ``python -m dora_moveit.conformance.arm_l1.run``) against the arm's ``kind: fake`` adapter (its ``path`` or ``module``, ``args``,
   ``env`` and ``mode``), in ``<work>/L1``; its report goes verbatim under ``levels.L1``. It counts as PASS when no
   check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: L1 is one SKIP with the reason.
 - L2: the arm's ``kind: sim`` adapter, the core backbone and the core's L2 app in one dataflow
@@ -38,21 +38,21 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+import dora_moveit
 
-from arm_check.report import Check, git_commit, level_of, write_report  # noqa: E402
-from arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
-from arm_l1.run import UsageError as L1UsageError  # noqa: E402
-from arm_l1.run import run_l1  # noqa: E402
-from arm_l2.checks import L2_IDS  # noqa: E402
-from arm_l2.suite import run_l2  # noqa: E402
+from dora_moveit.conformance.arm_check.report import Check, git_commit, level_of, write_report  # noqa: E402
+from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
+from dora_moveit.conformance.arm_l1.run import UsageError as L1UsageError  # noqa: E402
+from dora_moveit.conformance.arm_l1.run import run_l1  # noqa: E402
+from dora_moveit.conformance.arm_l2.checks import L2_IDS  # noqa: E402
+from dora_moveit.conformance.arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
 from dora_moveit.description.package import (  # noqa: E402
     Adapter, Package, PackageError, load_package, resolve_package_arg)
 from dora_moveit.render.render import RenderError, _Expander  # noqa: E402
 
-CORE_ROOT = HERE.parents[1]
+# the core checkout's root; a later change replaces this with the installed core's identity
+CORE_ROOT = Path(dora_moveit.__file__).resolve().parents[2]
 
 
 class UsageError(Exception):
@@ -207,7 +207,7 @@ def _package_name(path: Path) -> Optional[str]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    p = argparse.ArgumentParser(prog="run.py", description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(prog="dora-moveit-check", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     c = sub.add_parser("check", help="run the conformance checks up to --level")
     c.add_argument("--package", action="append", required=True, metavar="DIR", help="a package root (repeatable)")
@@ -222,10 +222,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return cmd_check(args)
     except (UsageError, PackageError) as exc:
-        print(f"run.py: {exc}", file=sys.stderr)
+        print(f"dora-moveit-check: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("run.py: interrupted: the running dataflow was stopped, no report written", file=sys.stderr)
+        print("dora-moveit-check: interrupted: the running dataflow was stopped, no report written", file=sys.stderr)
         return 130
 
 

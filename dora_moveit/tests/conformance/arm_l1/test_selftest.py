@@ -4,8 +4,8 @@ import subprocess
 
 import pytest
 
-from arm_l1 import selftest
-from arm_l1.run import dora_env, find_dora
+from dora_moveit.conformance.arm_l1 import selftest
+from dora_moveit.conformance.arm_l1.run import dora_env, find_dora
 
 
 def _dora_1_1() -> bool:

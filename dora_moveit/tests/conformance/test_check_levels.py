@@ -1,4 +1,4 @@
-"""run.py check with L1 and L2 stubbed (no dora): core snapshot over the whole run, errors become FAIL, L1 env."""
+"""The check command with L1 and L2 stubbed (no dora): core snapshot over the whole run, errors become FAIL, L1 env."""
 
 import json
 import shutil
@@ -9,9 +9,9 @@ from dora_moveit.conformance import REF_ARM_PACKAGE
 import pytest
 import yaml
 
-import run
-from arm_check.report import Check
-from arm_l1.run import write_dataflow
+from dora_moveit.conformance import cli as run
+from dora_moveit.conformance.arm_check.report import Check
+from dora_moveit.conformance.arm_l1.run import write_dataflow
 
 HERE = Path(__file__).resolve().parent
 REF = REF_ARM_PACKAGE

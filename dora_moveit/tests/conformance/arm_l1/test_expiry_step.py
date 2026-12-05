@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from dora_moveit.controller.messages import DEFAULTS
-from arm_l1 import checks
-from arm_l1.scenarios import (EXPIRY_DISCRIMINATING_RAD, EXPIRY_EXTRA_RAD, EXPIRY_MARGIN_S, EXPIRY_STREAM_S,
+from dora_moveit.conformance.arm_l1 import checks
+from dora_moveit.conformance.arm_l1.scenarios import (EXPIRY_DISCRIMINATING_RAD, EXPIRY_EXTRA_RAD, EXPIRY_MARGIN_S, EXPIRY_STREAM_S,
                               LIMIT_MARGIN, Arm, build, expiry_step)
 
 

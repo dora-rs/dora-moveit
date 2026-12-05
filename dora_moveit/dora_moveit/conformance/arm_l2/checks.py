@@ -22,7 +22,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from arm_check.report import Check
+from dora_moveit.conformance.arm_check.report import Check
 from dora_moveit.controller.messages import ContractDefaults
 
 L2_IDS = ("L2.boot_still", "L2.reach", "L2.stop", "L2.estop", "L2.release", "L2.shutdown")

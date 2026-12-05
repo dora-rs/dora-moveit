@@ -1,8 +1,8 @@
 """Self-test of the L1 checks: the good reference stand-ins pass, and every bad stand-in is caught.
 
-    python tools/conformance/arm_l1/selftest.py [--work DIR] [--case NAME ...]
+    python -m dora_moveit.conformance.arm_l1.selftest [--work DIR] [--case NAME ...]
 
-Runs ``run.py``'s L1 run against the reference stand-ins (``dora_moveit/controller/reference_*.py``) on the
+Runs ``arm_l1/run.py``'s L1 run against the reference stand-ins (``dora_moveit/controller/reference_*.py``) on the
 reference arm ``ref_arm_package/arms/ref_arm.arm.yaml``. Good stand-ins (both modes): every check PASS, or SKIP
 for the other mode. Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL, and the run must count
 as evidence: the target scenario ran with dora exit 0 and left a record and a truth log, the check did not fail
@@ -21,18 +21,16 @@ import time
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Sequence
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[2]
-sys.path.insert(0, str(HERE.parent))
+CONTROLLER = Path(__file__).resolve().parents[2] / "controller"
 
-from arm_l1.checks import CHECKS  # noqa: E402
-from arm_l1.run import UsageError, run_l1  # noqa: E402
+from dora_moveit.conformance.arm_l1.checks import CHECKS  # noqa: E402
+from dora_moveit.conformance.arm_l1.run import UsageError, run_l1  # noqa: E402
 from dora_moveit.conformance import REF_ARM_PACKAGE  # noqa: E402
 
 REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 STAND_INS = {
-    "setpoint": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_setpoint.py",
-    "trajectory": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_trajectory.py",
+    "setpoint": CONTROLLER / "reference_setpoint.py",
+    "trajectory": CONTROLLER / "reference_trajectory.py",
 }
 
 

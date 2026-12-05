@@ -157,7 +157,7 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
 
 ## Checklist
 
-"Check" is the L1 conformance check id (`tools/conformance/arm_l1`, scenarios and rules in its README);
+"Check" is the L1 conformance check id (`dora_moveit/conformance/arm_l1`, scenarios and rules in [CONFORMANCE_L1.md](CONFORMANCE_L1.md));
 "limit" is what that check allows, with the defaults above. An item without a check is review and real-arm work
 only.
 

@@ -7,11 +7,12 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from arm_l1 import run
-from arm_l1.run import UsageError, parse_overrides
+from dora_moveit.conformance.arm_l1 import run
+from dora_moveit.conformance.arm_l1.run import UsageError, parse_overrides
 from dora_moveit.conformance import REF_ARM_PACKAGE
 from dora_moveit.controller.messages import DEFAULTS
 
@@ -166,7 +167,7 @@ def test_interrupt_escalates_only_after_the_grace_time(tmp_path):
 
 
 def test_child_runs_outside_the_terminal_process_group(tmp_path):
-    # a terminal Ctrl-C reaches only run.py, which forwards exactly one SIGINT to dora run
+    # a terminal Ctrl-C reaches only the runner, which forwards exactly one SIGINT to dora run
     log = (tmp_path / "dora.log").open("w")
     cmd = [sys.executable, "-c", "import os; print(os.getpgid(0), os.getsid(0))"]
     assert run.run_dora(cmd, tmp_path, dict(os.environ), log) == 0
@@ -232,7 +233,7 @@ def test_rapid_ctrl_c_presses_do_not_escape(tmp_path):
 WRAPPER = r'''
 import os, sys
 sys.path.insert(0, sys.argv[1])
-from arm_l1 import run
+from dora_moveit.conformance.arm_l1 import run
 with open(sys.argv[2], "w") as log:
     run.run_dora(sys.argv[3:], os.getcwd(), dict(os.environ), log)
 '''
@@ -242,7 +243,8 @@ with open(sys.argv[2], "w") as log:
 def test_dora_run_gets_sigint_when_the_runner_is_killed(tmp_path):
     wrapper = tmp_path / "wrapper.py"
     wrapper.write_text(WRAPPER)
-    parent = subprocess.Popen([sys.executable, str(wrapper), str(run.HERE.parent), str(tmp_path / "dora.log")]
+    parent = subprocess.Popen([sys.executable, str(wrapper), str(Path(run.__file__).resolve().parents[3]),
+                              str(tmp_path / "dora.log")]
                               + _stub_cmd(tmp_path, "graceful"), cwd=tmp_path)
     deadline = time.monotonic() + 10
     while "ready" not in _signals(tmp_path) and time.monotonic() < deadline:
@@ -330,6 +332,6 @@ def test_without_confirm_each_nothing_is_read(tmp_path, monkeypatch):
 
 
 def test_every_scenario_has_a_one_line_description():
-    from arm_l1.scenarios import SCENARIOS
+    from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS
     for name, s in SCENARIOS.items():
         assert run.scenario_summary(name), name

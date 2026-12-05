@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from dora_moveit.controller.messages import DEFAULTS
-from arm_l1.checks import (
+from dora_moveit.conformance.arm_l1.checks import (
     CHECKS,
     CheckResult,
     Recording,

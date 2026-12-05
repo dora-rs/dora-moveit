@@ -1,11 +1,11 @@
 # Arm package conformance
 
-`run.py check` proves that an arm package fits the core, in levels. All levels up to `--level` run. Each level builds on
+`dora-moveit-check check` proves that an arm package fits the core, in levels. All levels up to `--level` run. Each level builds on
 the one before: the level reached is the highest one whose checks all PASS with every level below it also PASS (a
 SKIP counts as not passed, exactly as a FAIL does).
 
 ```
-python tools/conformance/run.py check --package DIR [--package DIR ...] --arm ARM --level 0|1|2 \
+dora-moveit-check check --package DIR [--package DIR ...] --arm ARM --level 0|1|2 \
     --workspace DIR [--work DIR] [--report FILE] [--set NAME=VALUE ...]
 ```
 
@@ -35,12 +35,12 @@ package code and are trusted like the adapter.
 
 ## L1: the adapter against the contract, fake arm (dora)
 
-`--level 1` runs A2's L1 (`arm_l1/run.py`, see `arm_l1/README.md`) against the arm's `kind: fake` adapter: its
+`--level 1` runs A2's L1 (`arm_l1/run.py`, see `CONFORMANCE_L1.md`) against the arm's `kind: fake` adapter: its
 `module` (as `python -m`) or `path`, `args`, `env` and `mode`, in `<work>/L1`. `--set` is passed on with A2's
 meaning. Check ids are A2's `A1.*`–`A8.*`; the L1 report goes verbatim under `levels.L1`, and L1 counts as PASS
 when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: one `SKIP L1` with the reason.
 
-L1's `expiry` scenario (`A4.expiry_stop`) streams a step of `v` × (0.3 s + `setpoint_expiry_s` + 0.1 s) + 0.15 rad per joint toward the middle (`v` = the joint's velocity limit; 20 % of the range where there is none), so every joint is still more than 0.1 rad from the target when the check looks, and no further than that is driven; see `arm_l1/README.md`.
+L1's `expiry` scenario (`A4.expiry_stop`) streams a step of `v` × (0.3 s + `setpoint_expiry_s` + 0.1 s) + 0.15 rad per joint toward the middle (`v` = the joint's velocity limit; 20 % of the range where there is none), so every joint is still more than 0.1 rad from the target when the check looks, and no further than that is driven; see `CONFORMANCE_L1.md`.
 
 ## L2: MuJoCo end to end (dora, dora-mujoco)
 
@@ -65,10 +65,10 @@ reason.
 
 ## Selftest
 
-`python tools/conformance/selftest.py [--level 0|2] [--case NAME]`: the reference package passes L0 and L2; each
-bad package in `tests/fixtures/bad_packages/` fails its target L0 check; each bad sim stand-in in
-`tests/fixtures/stand_ins/` (`sim_frozen`: never moves, `L2.reach`; `sim_no_stop_confirm`: a stop stays `issued`,
-`L2.stop`) replaces the sim adapter's node through `arm_l2.suite.run_l2(sim_override=...)` (not a `run.py`
+`python -m dora_moveit.conformance.selftest [--level 0|2] [--case NAME]`: the reference package passes L0 and L2; each
+bad package in `dora_moveit/tests/conformance/fixtures/bad_packages/` fails its target L0 check; each bad sim stand-in in
+`dora_moveit/tests/conformance/fixtures/stand_ins/` (`sim_frozen`: never moves, `L2.reach`; `sim_no_stop_confirm`: a stop stays `issued`,
+`L2.stop`) replaces the sim adapter's node through `arm_l2.suite.run_l2(sim_override=...)` (not a `dora-moveit-check`
 option) and fails its target L2 check. L1's selftest stays `arm_l1/selftest.py`.
 
 ## Report
@@ -83,5 +83,5 @@ the L2 flow (`l2_<arm>`).
 ## Test fixtures
 
 `dora_moveit/dora_moveit/conformance/ref_arm_package/` is a made-up arm packaged as a real one is; every check passes on it.
-`tests/fixtures/bad_packages/<name>/` are copies of it with one change each, one target check per copy;
-`tests/fixtures/stand_ins/` are bad sim adapter nodes for L2.
+`dora_moveit/tests/conformance/fixtures/bad_packages/<name>/` are copies of it with one change each, one target check per copy;
+`dora_moveit/tests/conformance/fixtures/stand_ins/` are bad sim adapter nodes for L2.

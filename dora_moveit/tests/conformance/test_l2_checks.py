@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 import yaml
 
-from arm_l2.checks import L2_IDS, NOISE_MARGIN, judge_l2
-from arm_l2 import suite
+from dora_moveit.conformance.arm_l2.checks import L2_IDS, NOISE_MARGIN, judge_l2
+from dora_moveit.conformance.arm_l2 import suite
 from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.arm import load_arm_description
 
@@ -264,7 +264,7 @@ def test_stand_in_replaces_the_sim_adapter(tmp_path):
 
 
 def test_selftest_l0_cases(tmp_path):
-    import selftest
+    from dora_moveit.conformance import selftest
 
     assert selftest.main(["--level", "0", "--work", str(tmp_path)]) == 0
     rep = json.loads((tmp_path / "selftest_report.json").read_text())

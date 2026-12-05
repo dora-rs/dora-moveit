@@ -8,7 +8,7 @@ import pytest
 
 from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.arm import load_arm_description
-from arm_l1.scenarios import (
+from dora_moveit.conformance.arm_l1.scenarios import (
     MALFORMED_ESTOP,
     MODE_SCENARIOS,
     Arm,

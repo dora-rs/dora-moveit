@@ -7,9 +7,9 @@ from dora_moveit.conformance import REF_ARM_PACKAGE
 import pytest
 import yaml
 
-from arm_check import static_checks
-from arm_check.report import Check, level_of, write_report
-from arm_check.static_checks import check_safety_env, check_safety_wiring, run_static
+from dora_moveit.conformance.arm_check import static_checks
+from dora_moveit.conformance.arm_check.report import Check, level_of, write_report
+from dora_moveit.conformance.arm_check.static_checks import check_safety_env, check_safety_wiring, run_static
 from dora_moveit.description.package import load_package
 from dora_moveit.render.render import render_flow, request_from_preset
 

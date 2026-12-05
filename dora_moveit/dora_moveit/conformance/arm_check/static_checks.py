@@ -27,7 +27,7 @@ from dora_moveit.render.render import (
 )
 from dora_moveit.render.wiring import SKELETON, check_safety_wiring, dataflow_problems, edges
 
-from arm_check.report import Check
+from dora_moveit.conformance.arm_check.report import Check
 
 # The wiring checks (check_safety_wiring, dataflow_problems) are the renderer's: render_flow refuses a flow that fails
 # them, and L0 runs them again on every flow it renders.
@@ -266,7 +266,7 @@ def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_r
                         overrides: Optional[Mapping[str, float]] = None,
                         core_check: bool = True) -> Tuple[List[Check], Dict[str, str]]:
     """The checks and ``{flow: render id}`` of the flows rendered. ``core_check=False``: no
-    ``static.core_untouched`` (the caller snapshots the core around a longer run, as ``run.py`` does for L1/L2)."""
+    ``static.core_untouched`` (the caller snapshots the core around a longer run, as ``cli.py`` does for L1/L2)."""
     before = CoreSnapshot(core_root)
     checks: List[Check] = []
     renders: Dict[str, str] = {}

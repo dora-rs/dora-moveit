@@ -274,7 +274,7 @@ Declare the fake as an adapter with `kind: fake` in the manifest (see "Manifest 
 runner do it:
 
 ```bash
-python tools/conformance/run.py check --package path/to/my-arm-dora-node --arm my_arm --level 1 \
+dora-moveit-check check --package path/to/my-arm-dora-node --arm my_arm --level 1 \
     --workspace /tmp/my_arm_ws [--set K=V ...]
 ```
 
@@ -292,18 +292,18 @@ level: none
 ```
 
 The L1 scenarios and checks are A2's: they are
-in [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
+in [`CONFORMANCE_L1.md`](CONFORMANCE_L1.md).
 
 To run L1 alone, without a manifest, call A2's runner directly:
 
 ```bash
 # the adapter as a dora node path
-python tools/conformance/arm_l1/run.py --adapter my_arm_adapter.py \
+python -m dora_moveit.conformance.arm_l1.run --adapter my_arm_adapter.py \
     --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
     [--env K=V ...] [--set K=V ...] [--only <check id prefix>]
 
 # the adapter as a Python module
-python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
+python -m dora_moveit.conformance.arm_l1.run --adapter "python -m my_robot.arm_adapter" \
     --mode trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1
 ```
 
@@ -484,7 +484,7 @@ RENDERED.yml` prints one line per difference and exits 1 if there are any. More 
 ### Check a package
 
 ```bash
-python tools/conformance/run.py check --package PKG --arm ref_arm --level 0|1|2 --workspace WS \
+dora-moveit-check check --package PKG --arm ref_arm --level 0|1|2 --workspace WS \
     [--work DIR] [--report FILE] [--set NAME=VALUE ...]
 ```
 
@@ -500,7 +500,7 @@ Exit 0 means the requested level was reached. L0 on the reference package takes 
 second:
 
 ```bash
-python tools/conformance/run.py check --package PKG --arm ref_arm --level 0 --workspace WS
+dora-moveit-check check --package PKG --arm ref_arm --level 0 --workspace WS
 ```
 ```
 PASS static.manifest ref-arm-package (manifest 1.1, requires satisfied)
@@ -522,7 +522,7 @@ checks (`L2.boot_still`, `L2.reach`, `L2.stop`, `L2.estop`, `L2.release`, `L2.sh
 package prints `FAIL <id> <reason>` lines and `level: none` (or the last level it reached) and exits 1:
 
 ```bash
-python tools/conformance/run.py check --package PKG --arm nope --level 0 --workspace WS
+dora-moveit-check check --package PKG --arm nope --level 0 --workspace WS
 ```
 ```
 PASS static.manifest ref-arm-package (manifest 1.1, requires satisfied)
@@ -543,8 +543,8 @@ Things to know when reading a report:
   SKIP with the reason, and the level is not reached.
 - `report.json` is written to `WS/conformance/<arm>/` (`--work` changes it, `--report FILE` copies it): the
   checks, the render ids of the flows used, the overrides, the core and package commits. Attach it to the
-  `verified` record. Its layout is in [`tools/conformance/README.md`](../tools/conformance/README.md).
+  `verified` record. Its layout is in [`CONFORMANCE.md`](CONFORMANCE.md).
 - L2 writes its flow to `WS/flows/l2_<arm>/`, driven by the core's own app so that every package is driven the
   same way; L1 and L2 logs are under the work directory.
-- `python tools/conformance/selftest.py` shows that the checks catch bad packages and bad simulators (the
+- `python -m dora_moveit.conformance.selftest` shows that the checks catch bad packages and bad simulators (the
   reference package passes; each deliberately broken copy fails its target check).

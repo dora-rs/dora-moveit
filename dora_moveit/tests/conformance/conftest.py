@@ -1,5 +1,4 @@
-"""Shared by tools/conformance/tests and tools/conformance/arm_l1/tests (when collected from above arm_l1, whose own
-pytest.ini registers the marker only when it is the rootdir)."""
+"""Registers the ``dora`` marker for the conformance tests (also when they are collected from above this directory)."""
 
 
 def pytest_configure(config):

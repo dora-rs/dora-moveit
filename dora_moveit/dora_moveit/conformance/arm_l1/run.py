@@ -1,6 +1,6 @@
 """L1 conformance run of an arm adapter node against the arm controller contract (docs/ARM_CONTROLLER_CONTRACT.md).
 
-    python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \\
+    python -m dora_moveit.conformance.arm_l1.run --adapter "<dora node path | python -m module>" \\
         --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <id prefix>]
         [--confirm-each]
 
@@ -34,16 +34,13 @@ from typing import Callable, Dict, List, Optional, Sequence
 import numpy as np
 import yaml
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-
-from arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
-from arm_l1.scenarios import MODE_SCENARIOS, SCENARIOS, Arm, planned_duration  # noqa: E402
+from dora_moveit.conformance.arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
+from dora_moveit.conformance.arm_l1.scenarios import MODE_SCENARIOS, SCENARIOS, Arm, planned_duration  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
 from dora_moveit.controller.truth import read_truth  # noqa: E402
 from dora_moveit.description.arm import load_arm_description  # noqa: E402
 
-PROBE = HERE / "probe.py"
+PROBE_MODULE = "dora_moveit.conformance.arm_l1.probe"
 STARTUP_MARGIN_S = 3.0
 TICK = "dora/timer/millis/10"
 ADAPTER_INPUTS = {
@@ -99,7 +96,8 @@ def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, o
                    env: Dict[str, str]) -> Path:
     probe = {
         "id": "l1_probe",
-        "path": str(PROBE),
+        "path": sys.executable,
+        "args": f"-m {PROBE_MODULE}",
         "inputs": {"tick": TICK, "arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"},
         "outputs": ["joint_setpoint", "joint_trajectory", "stop", "estop", "release"],
         "env": {"L1_SCENARIO": scenario, "L1_MODE": mode, "L1_DESCRIPTION": str(description),

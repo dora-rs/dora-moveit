@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from arm_l1.scenarios import (FAR_CAP_RAD, FAR_FRACTION, LIMIT_MARGIN, OFFSET_CAP_RAD, OFFSET_FRACTION,
+from dora_moveit.conformance.arm_l1.scenarios import (FAR_CAP_RAD, FAR_FRACTION, LIMIT_MARGIN, OFFSET_CAP_RAD, OFFSET_FRACTION,
                               far_point, toward_middle)
 
 # joint 0: +-2 pi (a 20 % move is 2.5 rad), joint 1: range 1.0 (20 % = 0.2, below the cap), joint 2: +-2 pi near upper

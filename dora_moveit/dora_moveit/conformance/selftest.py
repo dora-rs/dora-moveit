@@ -1,18 +1,18 @@
 """Self-test of the L0 and L2 conformance checks: the reference package passes, every bad fixture is caught.
 
-    python tools/conformance/selftest.py [--work DIR] [--level 0|2 ...] [--case NAME ...]
+    python -m dora_moveit.conformance.selftest [--work DIR] [--level 0|2 ...] [--case NAME ...]
 
 - L0 (no dora): the reference package gives every static check PASS; each bad package under
-  ``tests/fixtures/bad_packages/`` must FAIL its target check.
+  ``dora_moveit/tests/conformance/fixtures/bad_packages/`` must FAIL its target check.
 - L2 (dora and dora-mujoco, about 20-40 s a case): the reference package's sim adapter gives every L2 check PASS;
-  each bad sim stand-in under ``tests/fixtures/stand_ins/`` replaces the sim adapter's node
+  each bad sim stand-in under ``dora_moveit/tests/conformance/fixtures/stand_ins/`` replaces the sim adapter's node
   (``arm_l2.suite.run_l2(sim_override=...)``) and must FAIL its target check. A catch counts only as evidence: the
   dataflow ran (dora exit 0), the record holds arm_joint_state, and ``L2.boot_still`` PASSed (the stand-in started
   and reported its state); a stand-in that crashed would fail its check for the wrong reason.
 
-L1 has its own selftest, ``arm_l1/selftest.py`` (A2), against the reference stand-ins' faults.
+L1 has its own selftest, ``arm_l1/selftest.py``, against the reference stand-ins' faults.
 Prints a line per case; the report is ``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is
-not; 2: usage or environment error.
+not; 2: usage or environment error (also: no source checkout, so no fixtures).
 """
 
 from __future__ import annotations
@@ -25,20 +25,21 @@ import time
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Sequence
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+import dora_moveit
 
-from arm_check.static_checks import run_static  # noqa: E402
-from arm_l1.run import UsageError  # noqa: E402
-from arm_l2.checks import load_record  # noqa: E402
-from arm_l2.suite import run_l2  # noqa: E402
+from dora_moveit.conformance.arm_check.static_checks import run_static  # noqa: E402
+from dora_moveit.conformance.arm_l1.run import UsageError  # noqa: E402
+from dora_moveit.conformance.arm_l2.checks import load_record  # noqa: E402
+from dora_moveit.conformance.arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.conformance import REF_ARM_PACKAGE  # noqa: E402
 
-CORE_ROOT = HERE.parents[1]
+CORE_ROOT = Path(dora_moveit.__file__).resolve().parents[2]  # a later change replaces this with the core's identity
 REF = REF_ARM_PACKAGE
 ARM = "ref_arm"
-BAD = HERE / "tests" / "fixtures" / "bad_packages"
-STAND_INS = HERE / "tests" / "fixtures" / "stand_ins"
+# the fixtures (bad packages, stand-in simulators) live with the tests, in a source checkout only
+FIXTURES = CORE_ROOT / "dora_moveit" / "tests" / "conformance" / "fixtures"
+BAD = FIXTURES / "bad_packages"
+STAND_INS = FIXTURES / "stand_ins"
 
 
 class Case(NamedTuple):
@@ -116,6 +117,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--level", action="append", type=int, choices=(0, 2), help="only the cases of these levels")
     p.add_argument("--case", action="append", choices=[c.name for c in CASES], help="only these cases")
     args = p.parse_args(argv)
+    if not BAD.is_dir() or not STAND_INS.is_dir():
+        print("error: the selftest needs the bad-package and stand-in fixtures, which are in a source checkout "
+              f"of the core only (not found: {FIXTURES}); run it from a source checkout", file=sys.stderr)
+        return 2
     work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix="conformance_selftest_"))
     cases = [c for c in CASES if (not args.level or c.level in args.level) and (not args.case or c.name in args.case)]
     rows, t0 = [], time.time()

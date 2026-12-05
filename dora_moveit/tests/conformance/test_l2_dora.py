@@ -8,12 +8,11 @@ from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import pytest
 
-import selftest
-from arm_l1.run import dora_env, find_dora
+from dora_moveit.conformance import selftest
+from dora_moveit.conformance.arm_l1.run import dora_env, find_dora
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-RUN = ROOT / "tools" / "conformance" / "run.py"
+RUN = ["-m", "dora_moveit.conformance.cli"]
 REF = REF_ARM_PACKAGE
 
 
@@ -37,7 +36,7 @@ needs_dora = pytest.mark.skipif(not _dora_1_1(), reason="needs dora 1.1.x")
 @needs_dora
 def test_reference_package_reaches_l2(tmp_path):
     ws = tmp_path / "ws"
-    out = subprocess.run([sys.executable, str(RUN), "check", "--package", str(REF), "--arm", "ref_arm", "--level", "2",
+    out = subprocess.run([sys.executable, *RUN, "check", "--package", str(REF), "--arm", "ref_arm", "--level", "2",
                           "--workspace", str(ws)], capture_output=True, text=True, timeout=900)
     assert out.returncode == 0, out.stdout + out.stderr
     assert out.stdout.rstrip().endswith("level: L2")

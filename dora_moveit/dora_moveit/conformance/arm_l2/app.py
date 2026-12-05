@@ -32,10 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-
-from arm_l1.scenarios import far_point, toward_middle  # noqa: E402
+from dora_moveit.conformance.arm_l1.scenarios import far_point, toward_middle  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS  # noqa: E402
 from dora_moveit.controller.state_input import StateInput, require_description  # noqa: E402
 

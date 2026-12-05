@@ -31,6 +31,8 @@ def ports_used_by_core():
     """Port names in send_output("...") and in comparisons with input_id / event_id / event["id"]."""
     used = set()
     for path in CORE.rglob("*.py"):
+        if "conformance" in path.relative_to(CORE).parts:  # the checks' probe and app are not core operators
+            continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "send_output" and node.args:
                 names = _strings(node.args[0])

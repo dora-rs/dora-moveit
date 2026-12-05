@@ -1,4 +1,4 @@
-# tools/conformance/arm_l1: L1 checks of the arm controller contract
+# dora_moveit.conformance.arm_l1: L1 checks of the arm controller contract
 
 Checks that an arm adapter node keeps the arm controller contract 1.0 (`docs/ARM_CONTROLLER_CONTRACT.md`), and
 checks the checks themselves against the reference stand-ins. The adapter runs in a real dora dataflow next to a
@@ -13,9 +13,9 @@ dora 1.1.
 ## Commands
 
 ```bash
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter "<dora node path | python -m module>" \
+.venv/bin/python -m dora_moveit.conformance.arm_l1.run --adapter "<dora node path | python -m module>" \
     --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>] [--confirm-each]
-.venv/bin/python tools/conformance/arm_l1/selftest.py [--work DIR] [--case NAME ...]
+.venv/bin/python -m dora_moveit.conformance.arm_l1.selftest [--work DIR] [--case NAME ...]
 ```
 
 | Command | What it does |
@@ -26,16 +26,16 @@ dora 1.1.
 Examples (the reference stand-ins on the reference arm):
 
 ```bash
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter dora_moveit/dora_moveit/controller/reference_setpoint.py \
+.venv/bin/python -m dora_moveit.conformance.arm_l1.run --adapter dora_moveit/dora_moveit/controller/reference_setpoint.py \
     --mode setpoint --description dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml --work /tmp/arm_l1_sp
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m dora_moveit.controller.reference_trajectory" \
+.venv/bin/python -m dora_moveit.conformance.arm_l1.run --adapter "python -m dora_moveit.controller.reference_trajectory" \
     --mode trajectory --description dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml --work /tmp/arm_l1_tr
 ```
 
 A real arm that arrives within 0.04 rad instead of 0.02 checks against its own tolerance:
 
 ```bash
-.venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
+.venv/bin/python -m dora_moveit.conformance.arm_l1.run --adapter "python -m my_robot.arm_adapter" \
     --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 --set arrival_tolerance=0.04
 ```
 
@@ -172,7 +172,7 @@ real hardware.
 | `scenarios.py` | Scenario scripts and the script player |
 | `checks.py` | `Recording`, `CheckResult`, the checks and their registry `CHECKS` |
 | `selftest.py` | Self-test against the reference stand-ins |
-| `tests/` | `test_checks.py`, `test_scenarios.py` (fast, synthetic); `test_selftest.py` (marked `dora`, the real selftest; skipped without dora 1.1.x) |
+| `dora_moveit/tests/conformance/arm_l1/` | `test_checks.py`, `test_scenarios.py` (fast, synthetic); `test_selftest.py` (marked `dora`, the real selftest; skipped without dora 1.1.x) |
 
-Tests: `env -u PYTHONPATH -u AMENT_PREFIX_PATH .venv/bin/python -m pytest -q -p no:cacheprovider tools/conformance/arm_l1/tests`
+Tests: `env -u PYTHONPATH -u AMENT_PREFIX_PATH .venv/bin/python -m pytest -q -p no:cacheprovider dora_moveit/tests/conformance/arm_l1`
 (add `-m "not dora"` to leave out the selftest).
