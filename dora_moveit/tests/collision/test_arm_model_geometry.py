@@ -39,10 +39,10 @@ def chain_description(origins, radii, tool=None, axes=None, limit=2.5):
 
 
 # six joints with tilted frames and a tool; five joints about tilted axes, no tool
-TILTED_WITH_TOOL = chain_description(
-    [([0, 0, 0.12], [0, 0, 0]), ([0, 0.03, 0.05], [-1.2, 0, 0.3]), ([0.22, 0, 0], [0, 0.4, 0]),
-     ([0.18, -0.02, 0], [0.7, 0, 0]), ([0, 0.06, 0.04], [0, -0.9, 0.5]), ([0, 0, 0.07], [1.1, 0, 0])],
-    [0.05, 0.05, 0.04, 0.04, 0.03, 0.03, 0.02], tool=[0.01, 0, 0.09])
+TILTED_ORIGINS = [
+    ([0, 0, 0.12], [0, 0, 0]), ([0, 0.03, 0.05], [-1.2, 0, 0.3]), ([0.22, 0, 0], [0, 0.4, 0]),
+    ([0.18, -0.02, 0], [0.7, 0, 0]), ([0, 0.06, 0.04], [0, -0.9, 0.5]), ([0, 0, 0.07], [1.1, 0, 0])]
+TILTED_WITH_TOOL = chain_description(TILTED_ORIGINS, [0.05, 0.05, 0.04, 0.04, 0.03, 0.03, 0.02], tool=[0.01, 0, 0.09])
 TILTED_AXES = chain_description(
     [([0, 0, 0.1], [0, 0, 0]), ([0, 0, 0.05], [0, 0, 0]), ([0.2, 0, 0], [0, 0.3, 0]),
      ([0.15, 0, 0.02], [0, 0, 0]), ([0, 0.05, 0], [0.2, 0, 0])],
@@ -106,13 +106,20 @@ def test_spheres_cover_long_link():
     assert len(idx) == 9
 
 
-def test_coincident_frames_merge():
-    cfg = synthetic([[0, 0, 0.2], [0, 0, 0], [0, 0, 0.2]], [0.05, 0.05, 0.05, 0.05])
-    model = ArmCollisionModel.from_config(cfg)
+def spheres_by_label(model):
     by_label = {}
     for s in model.spheres:
         by_label.setdefault(s.label, []).append(s)
-    # frames 1 and 2 coincide: link1 produces no string, link1 and link2 share a node
+    return by_label
+
+
+# an offset up to the smaller end radius merges the two frames; 0.05 is exactly the radius of both ends
+@pytest.mark.parametrize("offset", [0.0, 0.05])
+def test_coincident_frames_merge(offset):
+    cfg = synthetic([[0, 0, 0.2], [0, 0, offset], [0, 0, 0.2]], [0.05, 0.05, 0.05, 0.05])
+    model = ArmCollisionModel.from_config(cfg)
+    by_label = spheres_by_label(model)
+    # frames 1 and 2 coincide (or lie within a sphere radius): link1 produces no string, link1 and link2 share a node
     assert {s.segment for s in by_label["link1"]} == {1}
     assert {s.segment for s in by_label["link2"]} == {1}
     assert {s.segment for s in by_label["base"]} == {0}
@@ -121,6 +128,17 @@ def test_coincident_frames_merge():
     assert {s.segment for s in by_label["link2"]} == {1}
     # link2 string runs frame 2 -> frame 3, so its last sphere belongs to the same segment
     assert max(s.t for s in by_label["link2"]) == 1.0
+
+
+def test_offset_above_radius_does_not_merge():
+    cfg = synthetic([[0, 0, 0.2], [0, 0, 0.0501], [0, 0, 0.2]], [0.05, 0.05, 0.05, 0.05])
+    by_label = spheres_by_label(ArmCollisionModel.from_config(cfg))
+    # just beyond the radius link1 gets its own string and segment, and link2 / link3 move up by one
+    assert {s.segment for s in by_label["base"]} == {0}
+    assert {s.segment for s in by_label["link1"]} == {1}
+    assert len(by_label["link1"]) > 1 and max(s.t for s in by_label["link1"]) == 1.0
+    assert {s.segment for s in by_label["link2"]} == {2}
+    assert {s.segment for s in by_label["link3"]} == {3}
 
 
 def test_tool_segment():
@@ -144,6 +162,23 @@ def test_tool_segment():
     assert len(link4) == 1 and np.allclose(centers[link4[0]], frames[-1][:3, 3])
     assert np.allclose(centers[first_tool], frames[-1][:3, 3])
     assert model.margin == cfg.COLLISION_MARGIN
+
+    # one collision entry fewer than frames: the last link has no geometry, the tool string takes the last radius
+    radii = [0.05, 0.05, 0.04, 0.04, 0.03, 0.025]
+    n = len(TILTED_ORIGINS)
+    cfg = config_of(chain_description(TILTED_ORIGINS, radii, tool=[0.01, 0, 0.09]))
+    model = ArmCollisionModel.from_config(cfg)
+    labels = [s.label for s in model.spheres]
+    assert f"link{n}" not in labels and "tool" in labels
+    q = np.array([0.4, -0.3, 0.6, 0.2, -0.5, 0.8])
+    frames = frame_poses(cfg.LINK_TRANSFORMS, q)
+    centers = model.sphere_centers(q)
+    before = [i for i, lab in enumerate(labels) if lab == f"link{n - 1}"]
+    assert np.allclose(centers[before[-1]], frames[-1][:3, 3])
+    tool = [i for i, lab in enumerate(labels) if lab == "tool"]
+    assert np.allclose(model.radii[tool], radii[-1])
+    assert np.allclose(centers[tool[0]], frames[-1][:3, 3])
+    assert np.allclose(centers[tool[-1]], frames[-1][:3, :3] @ cfg.EE_OFFSET + frames[-1][:3, 3])
 
 
 def test_dual_mount():

@@ -188,7 +188,10 @@ def test_dual_mode_plan(monkeypatch):
     per = op.planner.config.NAMED_POSES_PER_CHAIN
     chains = list(op.planner.config.ARM_CHAINS)
     home_q = np.concatenate([per[c]["home"] for c in chains])
-    safe_q = np.concatenate([per[c]["safe"] for c in chains])
-    assert op.planner.is_state_valid(home_q) and op.planner.is_state_valid(safe_q)
-    _, status = op.process_plan_request(request(home_q, safe_q, mode="dual_arm"))
+    ready_q = np.concatenate([per[c]["ready"] for c in chains])
+    assert op.planner.is_state_valid(home_q) and op.planner.is_state_valid(ready_q)
+    traj, status = op.process_plan_request(request(home_q, ready_q, mode="dual_arm"))
     assert status["success"], status["message"]
+    assert np.allclose(traj[0], home_q) and np.allclose(traj[-1], ready_q)
+    for a, b in zip(traj[:-1], traj[1:]):
+        assert op.planner.is_motion_valid(np.asarray(a), np.asarray(b))

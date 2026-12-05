@@ -164,7 +164,7 @@ def test_random_poses_not_all_colliding(path):
     free = sum(model.first_collision(q, []) is None for q in qs) / len(qs)
     # every chain draws its own random pose, so the free shares of the chains multiply: compare per chain
     per_chain = free ** (1.0 / len(getattr(cfg, "ARM_CHAINS", None) or [None]))
-    assert per_chain > 0.2, f"{path.name}: only {free:.2f} of random poses are free"
+    assert per_chain > 0.2, f"{path.name}: {free:.2f} of random poses free, {per_chain:.2f} per chain"
 
 
 @pytest.mark.parametrize("path", PATHS, ids=IDS)
@@ -226,8 +226,8 @@ def folded_arm():
 def test_folded_arm_self_collision():
     model, q, pairs = folded_arm()
     hit = model.first_collision(q, [])
-    # both names are arm sphere labels: the arm hits itself, no scene object is involved
-    assert hit is not None and set(hit) <= {s.label for s in model.spheres}
+    # the first overlapping pair of the arm's own spheres, no scene object involved
+    assert hit == (model.spheres[pairs[0][0]].label, model.spheres[pairs[0][1]].label)
 
 
 def test_ignore_skips_pairs():
