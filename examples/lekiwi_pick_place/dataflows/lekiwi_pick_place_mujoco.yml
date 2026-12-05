@@ -52,6 +52,8 @@ nodes:
       - trajectory
       - plan_status
     env:
+      # arm on a moving base: the planner does not track the base pose
+      PLANNER_COLLISION: "off"
       ROBOT_CONFIG_MODULE: "lekiwi_pick_place.config.lekiwi"
 
   # ===========================================

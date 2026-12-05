@@ -89,8 +89,8 @@ def main():
     time.sleep(1.0)
 
     # Drop a box in front of the arm
-    print("\n[1/4] Adding obstacle_box at [0.0, 0.0, 0.5] size [0.1, 0.1, 0.5]")
-    scene.add_box("obstacle_box", [0.0, 0.0, 0.5], [0.1, 0.1, 0.5])
+    print("\n[1/4] Adding obstacle_box at [-0.2, -0.15, 0.5] size [0.1, 0.1, 0.5]")
+    scene.add_box("obstacle_box", [-0.2, -0.15, 0.5], [0.1, 0.1, 0.5])
     time.sleep(1.0)
 
     # Move to a joint target on the far side — planner must route around

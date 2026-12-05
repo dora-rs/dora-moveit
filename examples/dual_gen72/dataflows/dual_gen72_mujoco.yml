@@ -87,6 +87,8 @@ nodes:
       - trajectory
       - plan_status
     env:
+      # the demo target poses interpenetrate the two arms; keep the check off until they are redesigned
+      PLANNER_COLLISION: "off"
       ROBOT_DESCRIPTION: "../dual_gen72_demo/config/dual_gen72.arm.yaml"
 
   # ===========================================

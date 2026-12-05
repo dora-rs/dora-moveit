@@ -81,6 +81,8 @@ nodes:
       - trajectory
       - plan_status
     env:
+      # arm on a moving base: the planner does not track the base pose
+      PLANNER_COLLISION: "off"
       ROBOT_DESCRIPTION: "../hunter_arm_demo/config/gen72.arm.yaml"
 
   # ===========================================
