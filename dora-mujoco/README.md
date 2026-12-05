@@ -18,7 +18,7 @@ A MuJoCo physics simulation node for the Dora dataflow framework. This node prov
 |----------|----------|
 | **Quadrupeds** | Unitree Go1/Go2/A1, ANYmal B/C, Boston Dynamics Spot |
 | **Humanoids** | Unitree G1/H1, Apptronik Apollo, TALOS, JVRC-1 |
-| **Arms** | Franka Panda, KUKA iiwa14, Universal Robots UR5e/UR10e |
+| **Arms** | Franka Panda, KUKA iiwa14, Universal Robots arms |
 | **Dual Arms** | Aloha 2, Baxter, YuMi |
 | **End Effectors** | Allegro Hand, Shadow Hand, Robotiq 2F-85 |
 | **Drones** | Crazyflie 2.0, Skydio X2 |
@@ -56,7 +56,7 @@ The simulator supports all models from the `robot_descriptions` package. Common 
 
 - **Quadrupeds**: `go1`, `go2`, `a1`, `aliengo`, `anymal_b`, `anymal_c`, `spot`
 - **Humanoids**: `g1`, `h1`, `apollo`, `talos`, `jvrc`, `cassie`
-- **Arms**: `panda`, `ur5e`, `ur10e`, `iiwa14`, `gen3`, `sawyer`
+- **Arms**: `panda`, `ur10e`, `iiwa14`, `gen3`, `sawyer`
 - **Hands**: `allegro_hand`, `shadow_hand`, `leap_hand`, `robotiq_2f85`
 
 See [`robot_models.json`](dora_mujoco/robot_models.json) for the complete list.
@@ -167,8 +167,8 @@ L1 (from the repository root; about 30 s):
 ```bash
 PATH=$PWD/.venv/bin:$PATH MUJOCO_HEADLESS=1 .venv/bin/python tools/conformance/arm_l1/run.py \
     --adapter dora-mujoco/dora_mujoco/main.py --mode setpoint \
-    --description examples/move_group_demo/move_group_demo/config/gen72.arm.yaml \
-    --env MODEL_NAME=$PWD/examples/move_group_demo/models/GEN72_base.xml --work /tmp/arm_l1_mujoco
+    --description tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml \
+    --env MODEL_NAME=$PWD/tools/conformance/ref_arm_package/sim/ref_arm.xml --work <dir>
 ```
 
 With the default 10 ms tick no tuning was needed: `A2.state_rate` measured a 95th-percentile interval of about

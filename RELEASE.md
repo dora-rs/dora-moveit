@@ -1,5 +1,11 @@
 # Release Notes
 
+## 2026-12-04 — Arm packages live outside the core
+
+- **The in-tree examples, the course material and the images are removed from the core.** They remain in the git tag `examples-final` and the arm packages are in `dorobot-org/dora-moveit-arms`. A test (`dora_moveit/tests/test_boundary.py`) keeps arm names and vendor SDK dependencies out of the core.
+- **`collision_check_op` checks the arm it is given.** It no longer uses a vendor SDK and no longer has a built-in table or ground; the scene holds only the objects sent in `scene_update`. Output changes: `min_distance` is the signed distance from the arm's spheres to the nearest scene object surface (null when there are no scene objects); `penetration_depth` and `contact_point` are removed; point cloud hits are reported in `collision_info` with type `pointcloud`; an invalid request (wrong number of joints, non-finite value) reports `in_collision: true` with an `error`.
+- **`dora-mujoco` drops two model defaults.** There is no default `ROBOT_BODY_NAME` (it tries `ROBOT_BODY_NAME`, then a body named like a chassis, then a base) and no forced start pose for a 6-actuator model without a keyframe.
+
 ## v0.5.2 — Dora-MoveIt2 PPT Courseware
 
 ### New Features

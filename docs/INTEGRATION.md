@@ -242,19 +242,17 @@ Tick rates:
 
 - **Executor.** In setpoint mode it sends one setpoint per tick, and each expires after `expires_in`
   (`SETPOINT_EXPIRY_S`, 0.1 s by default). The tick must be well under that expiry, or one late tick brakes the
-  arm mid-path: 20 ms gives five ticks of margin and is what the contract's defaults assume. The in-tree MuJoCo
-  flows under `examples/` tick the executor at 50 ms (two ticks of margin; enough in simulation on one machine),
-  `lm3_mujoco.yml` at 20 ms. For a real arm use 20 ms, or raise `SETPOINT_EXPIRY_S` (at most 1.0 s) together with
+  arm mid-path: 20 ms gives five ticks of margin and is what the contract's defaults assume. A tick of 50 ms (two ticks of margin) is enough in simulation on one machine. For a real arm use 20 ms, or raise `SETPOINT_EXPIRY_S` (at most 1.0 s) together with
   a slower tick.
 - **Gate.** Its tick paces the `gate_status` heartbeat (at least every 0.2 s) and the re-sending of a
-  `stop` or `estop` the adapter has not yet reported (every 0.2 s); 50 ms, as in the in-tree flows, is enough.
+  `stop` or `estop` the adapter has not yet reported (every 0.2 s); 50 ms is enough.
 - **Adapter.** Its control cycle must give `arm_joint_state` at 20 Hz or more.
 
 The adapter's `arm_joint_state` also feeds the planning scene (`robot_state`), the IK solver (`joint_state`) and
 `MoveGroup` (`arm_joint_state`); `MoveGroup` takes `gate_status`, sends the gate's three requests, and sends Cartesian paths (`cartesian_trajectory`) straight to the executor. Nothing
 reaches the adapter except through the gate. `<dora-moveit>` is the core checkout, relative to the dataflow file
 (or run the nodes as `path: python` with `args: -m dora_moveit.safety.arm_gate` and `-m
-dora_moveit.trajectory_execution.trajectory_executor`). The in-tree dataflows under [`examples/`](../examples/) are wired
+dora_moveit.trajectory_execution.trajectory_executor`). The dataflows in the arm packages (`dorobot-org/dora-moveit-arms`) are wired
 this way.
 
 `ARM_GATE_MODE` says who owns the arm's estop latch:
