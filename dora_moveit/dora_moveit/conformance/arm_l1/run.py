@@ -8,9 +8,10 @@ For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the pr
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
 judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL`` (with
 ``(overridden: K=V)`` after it when ``--set`` changed a tolerance); the report is ``DIR/report.json``. Exit 0: no
-FAIL; 1: a check failed; 2: usage or environment error; 130: interrupted. Ctrl-C, SIGTERM or SIGHUP: ``dora run``
-gets one SIGINT and up to 15 s to stop the adapter gracefully (then SIGTERM, SIGKILL 5 s later); no further scenario
-starts and no report is written. On Linux ``dora run`` also gets SIGINT if this process is killed.
+FAIL; 1: a check failed; 2: usage or environment error; 130: interrupted. Ctrl-C, SIGTERM or SIGHUP: a guard process
+forwards exactly one SIGINT to ``dora run``, which has up to 15 s to stop the adapter gracefully (then SIGTERM, SIGKILL
+5 s later); no further scenario starts and no report is written. On Linux the guard also forwards one SIGINT if this
+process is killed.
 """
 
 from __future__ import annotations
@@ -147,7 +148,8 @@ def _wait(proc: subprocess.Popen, timeout: float) -> bool:
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
     try:
-        os.killpg(proc.pid, sig)  # dora run leads its own process group: its nodes get it too
+        os.killpg(proc.pid, sig)  # the guard leads the group and dora run stays in it, so both get it; dora 1.1 runs its nodes in their
+        # own process groups and stops them itself on SIGTERM
     except ProcessLookupError:
         pass
 
@@ -156,10 +158,10 @@ def run_dora(cmd: Sequence[str], cwd: Path, env: Dict[str, str], log, grace_s: f
              term_grace_s: float = TERM_GRACE_S) -> int:
     """Run ``dora run`` to its end; returns its exit code.
 
-    On Ctrl-C, SIGTERM or SIGHUP (a closed terminal) dora run gets one SIGINT, so it stops the dataflow and the
-    adapter node gets its graceful stop (a real arm's node may damp and disable its motors). The child runs in its
-    own process group, so the terminal's Ctrl-C reaches only this process, which forwards exactly that one SIGINT;
-    on Linux the child also gets SIGINT if this process dies (even by SIGKILL). From the first signal on, further
+    On Ctrl-C, SIGTERM or SIGHUP (a closed terminal) the guard forwards exactly one SIGINT to dora run, so it stops
+    the dataflow and the adapter node gets its graceful stop (a real arm's node may damp and disable its motors).
+    The guard runs in its own session, so the terminal's Ctrl-C reaches only this process; on Linux the guard also
+    forwards one SIGINT if this process dies (even by SIGKILL). From the first signal on, further
     ones are ignored. The runner waits up to ``grace_s`` without killing; only after that SIGTERM, and SIGKILL
     ``term_grace_s`` later. Then the handlers are restored and KeyboardInterrupt is raised again, so no further
     scenario starts and no report is written.

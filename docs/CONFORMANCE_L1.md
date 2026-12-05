@@ -71,13 +71,13 @@ every run: the truth log appends) and `dora.log` (dora's output, with the nodes'
 scenarios but `upstream` also pass `--exit-when-nodes-finish`, so the run ends there. In `upstream` the probe's
 exit is the event under test and the adapter keeps running until `--stop-after`.
 
-**Ctrl-C (an operator at a real arm).** Press Ctrl-C once and wait. `dora run` runs in its own process group, so
-the terminal's Ctrl-C reaches only `run.py`, which sends `dora run` exactly one SIGINT. dora then stops the
+**Ctrl-C (an operator at a real arm).** Press Ctrl-C once and wait. `dora run` runs under a guard process in its own
+session, so the terminal's Ctrl-C reaches only `run.py`, whose guard sends `dora run` exactly one SIGINT. dora then stops the
 dataflow and the adapter node gets its normal stop event, so it can stop the arm its own way (a real arm's node
 may damp and disable its motors; the node's exit lines are in `<work>/<scenario>/dora.log`). SIGTERM to `run.py`
 and SIGHUP (the terminal closed) take the same path. From the first of these signals on, `run.py` ignores further
 ones, and waits up to 15 s for `dora run` to exit, killing nothing in that time. Only after 15 s it sends SIGTERM
-to `dora run` and its nodes, and SIGKILL 5 s later. Then it stops: no further scenario starts, no `report.json` is
+to the guard's process group (the guard and `dora run`; dora stops its nodes on SIGTERM), and SIGKILL to that group 5 s later. Then it stops: no further scenario starts, no `report.json` is
 written (one left from an earlier run in the same `--work` is removed at the start of every run), and it exits
 with code 130. `dora run` runs under a small forwarding-only guard process. On Linux the guard is started with
 `PR_SET_PDEATHSIG` = SIGINT, so if `run.py` itself is killed (even by SIGKILL) dora still gets exactly one SIGINT (the

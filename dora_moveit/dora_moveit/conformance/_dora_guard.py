@@ -20,11 +20,13 @@ from typing import Callable, List, Optional, Sequence
 GUARD_PATH = Path(__file__).resolve()
 
 _PR_SET_PDEATHSIG = 1
-_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+_SIGNALS = tuple(getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n))
 
 
 def guarded(cmd: Sequence[str]) -> List[str]:
-    """``cmd`` run under the guard."""
+    """``cmd`` run under the guard (unchanged where signal.pthread_sigmask is missing: the guard cannot work there)."""
+    if not hasattr(signal, "pthread_sigmask"):
+        return list(cmd)
     return [sys.executable, "-I", str(GUARD_PATH), "--", *cmd]
 
 

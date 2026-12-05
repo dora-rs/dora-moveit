@@ -212,6 +212,7 @@ THREADED_WRAPPER = WRAPPER.replace(
     "import os, sys, threading, time\n"
     "for _ in range(4):\n"
     "    threading.Thread(target=time.sleep, args=(60,), daemon=True).start()\n", 1)
+assert "threading.Thread" in THREADED_WRAPPER
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
@@ -229,6 +230,8 @@ def test_run_dora_runs_the_command_under_the_guard(tmp_path):
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
 def test_dora_run_gets_sigint_when_a_threaded_runner_is_killed(tmp_path):
+    # Regression guard: it also passes without the guard on machines where the kernel race (a pdeath signal per
+    # reparenting through a dying sibling thread) does not trigger.
     wrapper = tmp_path / "wrapper.py"
     wrapper.write_text(THREADED_WRAPPER)
     parent = subprocess.Popen([sys.executable, str(wrapper), str(Path(run.__file__).resolve().parents[3]),

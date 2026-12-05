@@ -64,11 +64,16 @@ def test_exit_status_passes_through(body, expected):
 
 def test_guard_signalled_before_the_child_starts_does_not_start_it(tmp_path):
     guard = subprocess.Popen(guarded(stub_cmd(tmp_path, "graceful")), start_new_session=True,
-                             preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT}))
-    guard.send_signal(signal.SIGINT)        # blocked in the guard, pending until it unblocks
+                             preexec_fn=lambda: (signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT}),
+                                                 os.kill(os.getpid(), signal.SIGINT)))  # pending across exec
     assert guard.wait(timeout=10) == 128 + signal.SIGINT
     time.sleep(1)
     assert not (tmp_path / "signals.txt").exists()
+
+
+def test_guarded_is_the_plain_command_without_pthread_sigmask(monkeypatch):
+    monkeypatch.delattr(signal, "pthread_sigmask")
+    assert guarded(["dora", "run", "x.yml"]) == ["dora", "run", "x.yml"]
 
 
 def test_guard_ignores_pythonpath(tmp_path):
