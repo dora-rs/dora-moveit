@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 import pytest
-import yaml
 from dora_moveit.collision_detection import collision_check_op
 from dora_moveit.collision_detection.collision_check_op import (
     CollisionCheckOperator,
@@ -18,10 +17,8 @@ from dora_moveit.collision_detection.collision_check_op import (
 )
 from dora_moveit.collision_detection.collision_lib import create_box
 
-from ..conftest import _use_description
+from ..conftest import DUAL_DESCRIPTION, REF_ARM_DESCRIPTION, _use_description
 
-REPO = Path(__file__).resolve().parents[3]
-REF_ARM = REPO / "tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml"
 HOME = [0.3, -0.4, 0.6, 0.0]
 
 
@@ -50,7 +47,7 @@ def event(port, value):
 
 @pytest.fixture
 def op(monkeypatch):
-    _use_description(monkeypatch, REF_ARM)
+    _use_description(monkeypatch, REF_ARM_DESCRIPTION)
     return CollisionCheckOperator()
 
 
@@ -203,19 +200,8 @@ def test_min_distance_matches_model(op):
     assert result["min_distance"] == pytest.approx(expected[0])
 
 
-def test_dual_labels(monkeypatch, tmp_path):
-    ref = yaml.safe_load(REF_ARM.read_text())
-    main = ref["chains"]["main"]
-
-    def chain(y):
-        return {"mount": {"parent": "world", "xyz": [0, y, 0], "rpy": [0, 0, 0]},
-                **{k: main[k] for k in ("joints", "collision", "tool", "named_poses")}}
-
-    dual = {"format": "arm_description", "version": "1.0", "name": "dual_ref_arm",
-            "collision_margin": ref["collision_margin"], "chains": {"left": chain(0.4), "right": chain(-0.4)}}
-    path = tmp_path / "dual_ref_arm.arm.yaml"
-    path.write_text(yaml.safe_dump(dual, sort_keys=False))
-    _use_description(monkeypatch, path)
+def test_dual_labels(monkeypatch):
+    _use_description(monkeypatch, DUAL_DESCRIPTION)
     op = CollisionCheckOperator()
     assert op.model.num_joints == 8
     q = HOME + HOME

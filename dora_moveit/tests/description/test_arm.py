@@ -90,7 +90,7 @@ def test_collision_empty_rejected():
 
 
 def test_collision_fewer_than_links_accepted():
-    # The core puts entry i on link i (base = link 0); links past the list have no geometry (SO-101, LeKiwi, Nano).
+    # The core puts entry i on link i (base = link 0); links past the list have no geometry (a short collision list).
     data = fixture_data()
     data["chains"]["main"]["collision"].pop()
     assert len(parse_arm_description(data).chains[0].collision) == 3

@@ -57,19 +57,19 @@ def test_move_group_needs_robot_description(monkeypatch):
     from dora_moveit.workflow.move_group import MoveGroup
 
     monkeypatch.delenv("ROBOT_DESCRIPTION", raising=False)
-    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "move_group_demo.config.ur5e")
+    monkeypatch.setenv("ROBOT_CONFIG_MODULE", "my_arm_config")
     monkeypatch.setattr(config_module, "_cached_config", None)
     with pytest.raises(RuntimeError, match=r"needs an arm description \(ROBOT_DESCRIPTION\) \(only ROBOT_CONFIG_MODULE"):
-        MoveGroup("ur5e", node=ScriptedNode())
+        MoveGroup("arm", node=ScriptedNode())
 
 
-def test_connect_timeout_names_the_refusal(ur5e_description_env, monkeypatch):
+def test_connect_timeout_names_the_refusal(ref_arm_description_env, monkeypatch):
     from dora_moveit.workflow import move_group as mod
 
     monkeypatch.setattr(mod, "CONNECT_TIMEOUT_S", 0.2)
     node = ScriptedNode([arm_state_event({"main": {"bogus": 0.0}})])
     with pytest.raises(RuntimeError, match=r"arm_joint_state.*unknown joints \['bogus'\]"):
-        mod.MoveGroup("ur5e", node=node)
+        mod.MoveGroup("arm", node=node)
 
 
 # ------------------------------------------------------------------ stop
@@ -169,7 +169,7 @@ def test_execution_success_requires_succeeded_state(mg_fake_node):
         ({"is_executing": False, "state": "succeeded"}, False),  # no success field: not a success
         ({"is_executing": False, "state": "failed", "success": True}, False),  # contradicting fields
     ]:
-        mg.begin_motion_async([0.0, -1.0, 0.0, -1.0, 0.0, 0.0])
+        mg.begin_motion_async([0.0, 0.5, -0.5, 1.0])
         mg.handle_event(_status_event(execution_count=mg._expected_exec_count, **status))
         assert mg._exec_done is True, status
         assert mg._exec_success is expected, status
@@ -183,14 +183,14 @@ def dual(dual_description_env):
 
     spec = dual_description_env
     node = ScriptedNode([arm_state_event(zero_state(spec))])
-    return DualMoveGroup(node=node), node, spec
+    return DualMoveGroup(left_name="left", right_name="right", node=node), node, spec
 
 
 def test_dual_state_by_name(dual):
     dmg, _node, spec = dual
-    left, right = spec["left_arm"], spec["right_arm"]
-    msg = {"right_arm": {n: -0.1 * (i + 1) for i, n in reversed(list(enumerate(right)))},
-           "left_arm": {n: 0.1 * (i + 1) for i, n in reversed(list(enumerate(left)))}}
+    left, right = spec["left"], spec["right"]
+    msg = {"right": {n: -0.1 * (i + 1) for i, n in reversed(list(enumerate(right)))},
+           "left": {n: 0.1 * (i + 1) for i, n in reversed(list(enumerate(left)))}}
     dmg._node.events.append(arm_state_event(msg))
     dmg._poll_events(timeout=0.0)
     assert dmg._left_joints == pytest.approx([0.1 * (i + 1) for i in range(len(left))])
@@ -218,9 +218,9 @@ def test_dual_needs_its_chains(dual_description_env):
 def test_dual_refuses_swapped_chain_names(dual_description_env):
     from dora_moveit.workflow.dual_move_group import DualMoveGroup
 
-    # the description lists left_arm first: naming them the other way round would swap the arms' targets
+    # the description lists left first: naming them the other way round would swap the arms' targets
     with pytest.raises(RuntimeError, match="order"):
-        DualMoveGroup(left_name="right_arm", right_name="left_arm", node=ScriptedNode())
+        DualMoveGroup(left_name="right", right_name="left", node=ScriptedNode())
 
 
 def test_dual_refuses_description_with_other_chain_order(monkeypatch, tmp_path):
@@ -230,25 +230,25 @@ def test_dual_refuses_description_with_other_chain_order(monkeypatch, tmp_path):
     from dora_moveit.workflow.dual_move_group import DualMoveGroup
 
     data = yaml.safe_load(DUAL_DESCRIPTION.read_text())
-    data["chains"] = dict(reversed(list(data["chains"].items())))  # right_arm first
+    data["chains"] = dict(reversed(list(data["chains"].items())))  # right first
     path = tmp_path / "dual_reversed.arm.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False))
     spec = _use_description(monkeypatch, path)
-    assert list(spec) == ["right_arm", "left_arm"]
+    assert list(spec) == ["right", "left"]
     with pytest.raises(RuntimeError, match="order"):
-        DualMoveGroup(node=ScriptedNode([arm_state_event(zero_state(spec))]))
+        DualMoveGroup(left_name="left", right_name="right", node=ScriptedNode([arm_state_event(zero_state(spec))]))
     # naming the chains in the description's order is accepted
-    dmg = DualMoveGroup(left_name="right_arm", right_name="left_arm",
+    dmg = DualMoveGroup(left_name="right", right_name="left",
                         node=ScriptedNode([arm_state_event(zero_state(spec))]))
     assert dmg._current_joints is not None
 
 
 # ------------------------------------------------------------------ IK seed and planning scene
 
-def test_ik_seed_from_state_by_name(ur5e_description_env):
+def test_ik_seed_from_state_by_name(ref_arm_description_env):
     from dora_moveit.controller.state_input import StateInput
 
-    spec = ur5e_description_env
+    spec = ref_arm_description_env
     names = spec["main"]
     reader = StateInput(spec, "IK")
     pos = reader.read(arm_state_value({"main": {n: float(i) for i, n in reversed(list(enumerate(names)))}}))
@@ -271,19 +271,19 @@ def test_planning_scene_robot_state_by_chain(dual_description_env):
 
     spec = dual_description_env
     scene = PlanningSceneOperator()
-    left = np.arange(len(spec["left_arm"]), dtype=float)
+    left = np.arange(len(spec["left"]), dtype=float)
     right = -left
-    scene.update_from_chains({"left_arm": left, "right_arm": right})
-    assert scene.robot_state.joint_positions_per_chain["left_arm"].tolist() == left.tolist()
-    assert scene.robot_state.joint_positions_per_chain["right_arm"].tolist() == right.tolist()
+    scene.update_from_chains({"left": left, "right": right})
+    assert scene.robot_state.joint_positions_per_chain["left"].tolist() == left.tolist()
+    assert scene.robot_state.joint_positions_per_chain["right"].tolist() == right.tolist()
     assert scene.robot_state.joint_positions.tolist() == left.tolist() + right.tolist()
 
 
-def test_planning_scene_single_chain(ur5e_description_env):
+def test_planning_scene_single_chain(ref_arm_description_env):
     from dora_moveit.motion_planner.planning_scene_op import PlanningSceneOperator
 
     scene = PlanningSceneOperator()
-    q = np.linspace(0.1, 0.6, len(ur5e_description_env["main"]))
+    q = np.linspace(0.1, 0.6, len(ref_arm_description_env["main"]))
     scene.update_from_chains({"main": q})
     assert scene.robot_state.joint_positions.tolist() == q.tolist()
 

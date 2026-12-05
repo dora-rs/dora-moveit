@@ -5,6 +5,7 @@ fixtures unset ROBOT_CONFIG_MODULE and clear the cache for the test (restoring i
 whether or not the caller sets ROBOT_CONFIG_MODULE.
 """
 
+import sys
 from pathlib import Path
 from typing import Dict
 
@@ -14,8 +15,12 @@ from dora_moveit.controller.messages import ChainState, JointState, chain_spec, 
 from dora_moveit.description.arm import load_arm_description
 
 REPO = Path(__file__).resolve().parents[2]
-UR5E_DESCRIPTION = REPO / "examples" / "move_group_demo" / "move_group_demo" / "config" / "ur5e.arm.yaml"
-DUAL_DESCRIPTION = REPO / "examples" / "dual_gen72" / "dual_gen72_demo" / "config" / "dual_gen72.arm.yaml"
+REF_ARM_DESCRIPTION = REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+DUAL_DESCRIPTION = Path(__file__).resolve().parent / "fixtures" / "dual_ref_arm.arm.yaml"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+UR5E_DESCRIPTION = REPO / "examples" / "move_group_demo" / "move_group_demo" / "config" / "ur5e.arm.yaml"  # kept until the collision tests move
+if str(FIXTURES) not in sys.path:
+    sys.path.insert(0, str(FIXTURES))  # my_arm_config for ROBOT_CONFIG_MODULE tests
 
 
 def _use_description(monkeypatch, path: Path):
@@ -28,9 +33,9 @@ def _use_description(monkeypatch, path: Path):
 
 
 @pytest.fixture
-def ur5e_description_env(monkeypatch):
-    """ROBOT_DESCRIPTION = the single-chain UR5e description; returns its chain spec."""
-    return _use_description(monkeypatch, UR5E_DESCRIPTION)
+def ref_arm_description_env(monkeypatch):
+    """ROBOT_DESCRIPTION = the single-chain reference arm description; returns its chain spec."""
+    return _use_description(monkeypatch, REF_ARM_DESCRIPTION)
 
 
 @pytest.fixture
