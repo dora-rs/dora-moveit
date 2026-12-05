@@ -67,7 +67,6 @@ set); the result satisfies the `RobotConfig` protocol the operators use.
 **Limitation until the simulation adapter carries its own layout:** a config built from a description has no
 simulation layout fields, so the operators use their defaults: the arm's joints start at `qpos[0]` and the model has
 exactly one actuator per joint (per chain for a dual arm). That holds for a hardware node that publishes only the arm's
-joints, and for MuJoCo models laid out that way. It does **not** hold for the in-tree MuJoCo examples whose config
-class sets `ARM_QPOS_START`, `NUM_ACTUATORS` or `ARM_ACTUATOR_START` (for example SO-101 and reBot, whose
-pick-and-place scenes put the object's free joint first, and the dual GEN72): run those with `ROBOT_CONFIG_MODULE`. Nothing detects the mismatch; the arm would read and command the
+joints, and for MuJoCo models laid out that way. It does **not** hold for a MuJoCo model whose config
+class sets `ARM_QPOS_START`, `NUM_ACTUATORS` or `ARM_ACTUATOR_START` (for example a scene that puts the object's free joint first, or a dual arm laid out differently): run those with `ROBOT_CONFIG_MODULE`. Nothing detects the mismatch; the arm would read and command the
 wrong joints.
