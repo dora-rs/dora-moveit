@@ -313,6 +313,48 @@ class ArmCollisionModel:
             out.extend((int(i), obj.name) for i in np.nonzero(self._env_hits(centers, obj, margin))[0])
         return out
 
+    def _signed_distances(self, centers: np.ndarray, obj) -> np.ndarray:
+        """Signed distance per sphere from its surface to one scene object (negative when overlapping).
+
+        Uses the same primitive conventions as ``_env_hits``; the model margin is not included.
+        """
+        kind = getattr(obj.obj_type, "value", obj.obj_type)
+        pos = np.asarray(obj.get_position(), dtype=float)
+        dims = np.asarray(obj.get_padded_dimensions(), dtype=float)
+        if kind == "box":
+            half = dims / 2
+            q = np.abs(centers - pos) - half
+            outside = np.linalg.norm(np.maximum(q, 0.0), axis=1)
+            inside = np.minimum(np.max(q, axis=1), 0.0)
+            return outside + inside - self.radii
+        if kind == "cylinder":
+            d_r = np.linalg.norm(centers[:, :2] - pos[:2], axis=1) - dims[0]
+            d_z = np.maximum(pos[2] - centers[:, 2], centers[:, 2] - (pos[2] + dims[1]))
+            outside = np.hypot(np.maximum(d_r, 0.0), np.maximum(d_z, 0.0))
+            inside = np.minimum(np.maximum(d_r, d_z), 0.0)
+            return outside + inside - self.radii
+        # a sphere object (and any other type, which is treated as one) reaches by its first dimension
+        return np.linalg.norm(centers - pos, axis=1) - dims[0] - self.radii
+
+    def env_clearance(
+        self, q: np.ndarray, obstacles: Sequence
+    ) -> Tuple[Optional[float], Optional[str], Optional[str]]:
+        """Smallest signed distance between any arm sphere surface and any scene object, in metres.
+
+        Negative when they overlap; the model margin is not included. Returns ``(distance, sphere label,
+        object name)``, or ``(None, None, None)`` when the scene is empty.
+        """
+        if not len(obstacles):
+            return None, None, None
+        centers = self.sphere_centers(q)
+        best = None
+        for obj in obstacles:
+            dist = self._signed_distances(centers, obj)
+            i = int(np.argmin(dist))
+            if best is None or dist[i] < best[0]:
+                best = (float(dist[i]), self.spheres[i].label, obj.name)
+        return best
+
     def first_collision(
         self,
         q: np.ndarray,
