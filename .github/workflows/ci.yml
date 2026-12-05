@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install -e dora_moveit -e dora-mujoco pytest
+      - name: Unit tests
+        run: |
+          . .venv/bin/activate
+          MUJOCO_HEADLESS=1 pytest dora_moveit/tests dora-mujoco/tests -m "not dora" -q
+
+  wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build the wheels
+        run: |
+          uv build --wheel --python 3.11 dora_moveit -o dist
+          uv build --wheel --python 3.11 dora-mujoco -o dist
+          ls -l dist
+      - name: Scan the wheels for forbidden words
+        run: python3 dora_moveit/tests/test_boundary.py --wheel dist/*.whl
+      - name: Check the wheel contents
+        run: |
+          python3 - dist/dora_moveit-*.whl <<'PY'
+          import sys, zipfile
+          names = zipfile.ZipFile(sys.argv[1]).namelist()
+          required = [
+              "dora_moveit/contracts/versions.yaml",
+              "dora_moveit/contracts/port_types.yaml",
+              "dora_moveit/conformance/ref_arm_package/dora_moveit_package.yaml",
+              "dora_moveit/conformance/arm_check/__init__.py",
+              "dora_moveit/conformance/arm_l1/__init__.py",
+              "dora_moveit/conformance/arm_l2/__init__.py",
+          ]
+          missing = [n for n in required if n not in names]
+          junk = [n for n in names if "__pycache__" in n or n.endswith(".pyc")]
+          assert not missing, f"missing from the wheel: {missing}"
+          assert not junk, f"compiled files in the wheel: {junk}"
+          print(f"{len(names)} files, all required present, no compiled files")
+          PY
+      - name: Install only the wheels in a clean environment
+        run: |
+          uv venv --python 3.11 "${{ runner.temp }}/venv"
+          uv pip install --python "${{ runner.temp }}/venv/bin/python" \
+            dist/*.whl dora-rs==1.1.0 dora-rs-cli==1.1.0
+      - name: List the renderable packages and reach level 2 from outside the repository
+        working-directory: ${{ runner.temp }}
+        env:
+          MUJOCO_HEADLESS: "1"
+        run: |
+          export PATH="${{ runner.temp }}/venv/bin:$PATH"
+          dora-moveit-render --list --package builtin:ref_arm
+          timeout 900 dora-moveit-check check --package builtin:ref_arm --arm ref_arm --level 2 --workspace ws | tee out.txt
+          grep -q "level: L2" out.txt
+
+  dora:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: |
+          uv venv --python 3.11
+          uv pip install -e dora_moveit -e dora-mujoco pytest dora-rs-cli==1.1.0
+      - name: Dataflow tests
+        run: |
+          . .venv/bin/activate
+          MUJOCO_HEADLESS=1 pytest dora_moveit/tests dora-mujoco/tests -m dora -q
