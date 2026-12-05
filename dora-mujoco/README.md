@@ -26,6 +26,17 @@ A MuJoCo physics simulation node for the Dora dataflow framework. This node prov
 
 ## Getting Started
 
+### Install
+
+From a source checkout: `pip install -e dora-mujoco -e dora_moveit`. Without one, install both from git at the same commit (the two must use the same one):
+
+```bash
+pip install "dora-moveit @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora_moveit"
+pip install "dora-mujoco @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora-mujoco"
+```
+
+The conformance check runs this node as the simulator of the reference arm: `dora-moveit-check check --package builtin:ref_arm --arm ref_arm --level 2 --workspace <dir>`.
+
 ### Quick Start
 
 1. **Run a simple simulation**:

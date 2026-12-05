@@ -461,8 +461,8 @@ What the generated file is like:
   `setpoint_expiry_s`, `start_limit_tolerance`: the ones the executor reads), the app's `vars` and the adapter's
   `env`, and `ROBOT_CONFIG_MODULE: ""` on a MoveGroup app. dora hands the shell's environment to every node; the
   explicit values override it. The one variable the renderer itself reads is `DORA_MOVEIT_CONTRACTS`: when set,
-  it chooses the contracts directory packages are checked against and the core nodes are given (unset: the core
-  checkout's `contracts/`); the compare tool and the conformance checks read it the same way. Rendering
+  it chooses the contracts directory packages are checked against and the core nodes are given (unset: the `contracts/`
+  directory inside the installed `dora_moveit`); the compare tool and the conformance checks read it the same way. Rendering
   `ref_read` with `REF_ENABLE=1` exported still gives `REF_ENABLE: '0'` in the `arm` env. For the same reason, a
   shell variable with the name of an app variable no longer changes it: use `--set`, and a separate workspace
   if you want two variants side by side.

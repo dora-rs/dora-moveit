@@ -4,6 +4,9 @@
 the one before: the level reached is the highest one whose checks all PASS with every level below it also PASS (a
 SKIP counts as not passed, exactly as a FAIL does).
 
+The old form, `python tools/conformance/run.py check ...`, still works in a source checkout (it forwards to the package).
+The reference arm is addressed as `--package builtin:ref_arm`.
+
 ```
 dora-moveit-check check --package DIR [--package DIR ...] --arm ARM --level 0|1|2 \
     --workspace DIR [--work DIR] [--report FILE] [--set NAME=VALUE ...]
@@ -27,7 +30,7 @@ also applied to the L0 renders.
 | `static.safety_wiring` | in every rendered flow: the arm's command inputs come only from `arm_gate`; no `arm` input comes from another core node (`planning_scene`, `planner`, `ik_solver`, `trajectory_executor`, `app`; timers, fragment nodes and the gate's other outputs are allowed); only `arm` reads the gate's command outputs; only the gate reads the executor's setpoint/trajectory; no non-core node feeds a core node; no command port in a `backbone: none` flow (`check_safety_wiring(dataflow)`, in `dora_moveit.render.wiring`; the renderer runs it too and refuses such a flow, so a package that wires one fails `static.render`) |
 | `static.ports` | every port the core backbone connects is in `dora_moveit/dora_moveit/contracts/port_types.yaml` and not deprecated |
 | `static.safety_env` | each variable an adapter lists in `pinned` is written, with a value, in the rendered `arm` env (`check_safety_env`); every `kind: read` adapter of the arm pins at least one variable (its enable); a `kind: real` adapter that pins nothing is a note in the PASS detail |
-| `static.core_untouched` | the core checkout is unchanged by the whole run (L0, and the dora runs of L1 and L2): `git status --porcelain --untracked-files=all` before L0 and after the last level (file mtimes when it is not a git checkout); printed last |
+| `static.core_untouched` | the core is unchanged by the whole run (L0, and the dora runs of L1 and L2): `git status --porcelain --untracked-files=all` before L0 and after the last level (file mtimes when it is not a git checkout); for an installed core it watches the installed `dora_moveit` and `dora_mujoco` package files; printed last |
 
 Known limit of `static.safety_wiring`: a fragment node may read core outputs (`planner/trajectory`, `app/...`) and
 re-emit them to an input the adapter declares; the check does not follow data through a fragment. Fragments are
@@ -69,12 +72,12 @@ reason.
 bad package in `dora_moveit/tests/conformance/fixtures/bad_packages/` fails its target L0 check; each bad sim stand-in in
 `dora_moveit/tests/conformance/fixtures/stand_ins/` (`sim_frozen`: never moves, `L2.reach`; `sim_no_stop_confirm`: a stop stays `issued`,
 `L2.stop`) replaces the sim adapter's node through `arm_l2.suite.run_l2(sim_override=...)` (not a `dora-moveit-check`
-option) and fails its target L2 check. L1's selftest stays `arm_l1/selftest.py`.
+option) and fails its target L2 check. L1's selftest stays `arm_l1/selftest.py`. Both selftests run only from a source checkout: their fixtures (bad packages, stand-in simulators) live in the test directory and are not in the installed package.
 
 ## Report
 
-`report.json`: `tool, core_commit, packages[{name, path, commit}], arm, requested_level, level,
-levels{L0{checks}, L1, L2}, renders{flow: render id}, overrides, work, workspace` (`commit` is null for a package
+`report.json`: `tool, core_commit, core_commit_source, core_version, packages[{name, path, commit}], arm, requested_level, level,
+levels{L0{checks}, L1, L2}, renders{flow: render id}, overrides, work, workspace` (`core_commit_source` is `git` for a checkout, `direct_url` when the core was installed from a git dependency and the commit is the one pip recorded, or null, in which case `core_version` identifies the core; `commit` is null for a package
 that is not a git checkout; a level that was not run is null). `levels.L1` is A2's L1 report plus
 `package_adapter`. `levels.L2`: `adapter, package, sim_override, defaults_overridden, flow, render_id, record,
 dora_log, wall_s, exit_code, stopped, checks` (without a usable sim adapter: `skipped, checks`); `renders` also holds

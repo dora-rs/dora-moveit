@@ -5,7 +5,7 @@ checks the checks themselves against the reference stand-ins. The adapter runs i
 probe node; the probe plays a scenario, records what it sends and gets, and the adapter (or the fake hardware
 behind it) writes the arm's actual joint positions to a truth log. The checks judge the record and the truth log.
 
-Run every command from the repository root with the repository's interpreter (`.venv/bin/python`). The runner
+Run every command from the repository root with the repository's interpreter (`.venv/bin/python`); with an installed `dora_moveit`, `python -m dora_moveit.conformance.arm_l1.run` works from any directory (the commands below that name files under `dora_moveit/` need a source checkout). The selftest runs only from a source checkout. The runner
 starts `dora` itself, with the interpreter's environment first on `PATH`, `VIRTUAL_ENV` set to it, and
 `PYTHONPATH` / `AMENT_PREFIX_PATH` removed, so a sourced ROS environment does not leak into the nodes. It needs
 dora 1.1.

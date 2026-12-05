@@ -19,11 +19,20 @@ The core contains no arm of its own. An arm comes as a separate package that des
 pip install -e dora_moveit -e dora-mujoco
 ```
 
+Without a source checkout, install both packages from git, at the same commit (the two must use the same one):
+
+```bash
+pip install "dora-moveit @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora_moveit"
+pip install "dora-mujoco @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora-mujoco"
+```
+
+The contracts (`versions.yaml`, `port_types.yaml`) and the reference arm package ship inside `dora_moveit`, so the two commands below work from any directory. `DORA_MOVEIT_CONTRACTS` can still point at another contracts directory.
+
 `dora_moveit` pulls `dora-rs` transitively. If the `dora` CLI is missing, install it with `pip install dora-rs` or `cargo install dora-cli`. The `dora-rs` Python package version must match the `dora` CLI version (`dora --version`), or nodes fail with `version mismatch: message format vX is not compatible with vY`. The MuJoCo viewer needs a display server (X11/Wayland); use headless mode otherwise.
 
 ## Check the core with the reference arm
 
-The repository ships `ref_arm`, a made-up arm, as a test package. This runs the conformance checks on it up to level 2 (end-to-end in MuJoCo):
+The package ships `ref_arm`, a made-up arm, as a test package, addressed as `--package builtin:ref_arm`. This runs the conformance checks on it up to level 2 (end-to-end in MuJoCo):
 
 ```bash
 dora-moveit-check check --package builtin:ref_arm --arm ref_arm --level 2 --workspace <dir>
@@ -57,11 +66,11 @@ dora_moveit/           # Library package (pip install -e dora_moveit)
     collision_detection/   # Collision checking
     workflow/          # MoveGroup API + motion commander
 dora-mujoco/           # MuJoCo simulation node
-contracts/             # The arm controller contract and its schemas
+contracts/             # README and CHANGELOG of the interface versions (the data files are in dora_moveit/dora_moveit/contracts/)
 docs/                  # Integration guide, arm description, contract
 tools/
   render/              # forwards to dora-moveit-render and the compare tool
-  conformance/         # run.py check: L0 static, L1 fake arm, L2 MuJoCo conformance of an arm package
+  conformance/         # forwards to dora-moveit-check (L0 static, L1 fake arm, L2 MuJoCo) and the L1 entry
 ```
 
 ## Usage

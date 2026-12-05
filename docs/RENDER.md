@@ -15,13 +15,13 @@ dora-moveit-render ... --check           # render in memory only, write nothing
 dora-moveit-render --list --package DIR  # arms, adapters, apps, fragments and flows of the packages
 ```
 
-The old form, `python tools/render/render.py ...`, still works (it forwards to the same command).
+The old form, `python tools/render/render.py ...`, still works in a source checkout (it forwards to the same command inside the package).
 
 Output, in `WS/flows/<name>/` (the core and package checkouts are only read):
 
 - `<name>.gen.yml`: the dataflow. Line 1 is `# render id: <16 hex digits>`, then a do-not-edit note and the command
   that regenerates it. Every node path is absolute, so it runs from any directory.
-- `render.json`: the record: render id, command, core commit (or version when not run from a git checkout), each
+- `render.json`: the record: render id, command, core commit (or version when it has none) and `commit_source` (`git` for a checkout, `direct_url` for the commit pip recorded for a git install, or null), each
   package's name, path, commit, manifest version and `requires`, the arm, adapter, app and fragments used, the
   `--set` values, planner, backbone, tolerances, the Python interpreter, and every node's env.
 
@@ -64,8 +64,8 @@ on stderr; 1 the files could not be written.
   tolerance is refused, because the executor does not read it. Nothing written into a node comes from the
   environment of the shell that renders, with one exception: `DORA_MOVEIT_CONTRACTS`, when set, chooses the
   contracts directory the renderer loads packages and versions against and writes into the core nodes
-  (`contracts_dir()`; the compare tool and the conformance checks read it the same way); unset, it is the core
-  checkout's `contracts/`. Dora hands the shell's environment to every node, so the values written in the file
+  (`contracts_dir()`; the compare tool and the conformance checks read it the same way); unset, it is the `contracts/`
+  directory inside the installed `dora_moveit`. Dora hands the shell's environment to every node, so the values written in the file
   are what override it (a read-only adapter's `ENABLE: "0"`, say). A variable an adapter lists in `pinned` must
   be in its `env`.
 - **Known hand-off (A4):** `ARM_CONTROLLER_TIMING` is always written as `exact`. The manifest has no key in A3 for
@@ -104,7 +104,7 @@ Every Python node runs with the rendering interpreter: core nodes and `module:` 
 `args: <absolute file> [args]`. Dora would otherwise choose the Python for a `.py` path itself, and its choice
 depends on the shell, for example on `VIRTUAL_ENV`. Other executables stay as they are.
 
-Tests: `dora_moveit/tests/render/` (the reference arm package `dora_moveit/dora_moveit/conformance/ref_arm_package` is the fixture).
+Tests: `dora_moveit/tests/render/` (the reference arm package, `--package builtin:ref_arm`, is the fixture). A package argument `builtin:<name>` names a package that ships inside `dora_moveit`; `ref_arm` is the only one.
 
 ## compare: is a hand-written flow the same as the rendered one?
 
