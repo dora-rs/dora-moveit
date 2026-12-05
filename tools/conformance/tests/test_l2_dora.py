@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import pytest
 
@@ -13,7 +14,7 @@ from arm_l1.run import dora_env, find_dora
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RUN = ROOT / "tools" / "conformance" / "run.py"
-REF = ROOT / "tools" / "conformance" / "ref_arm_package"
+REF = REF_ARM_PACKAGE
 
 
 def _dora_1_1() -> bool:

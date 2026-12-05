@@ -10,10 +10,10 @@ controller, rendering a dataflow and checking a package now; the manipulation AP
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
 | Package manifest | 1.1 | this document |
-| Port types | 2.0 | [`contracts/port_types.yaml`](../contracts/port_types.yaml) |
+| Port types | 2.0 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
 | Arm controller contract | 1.0 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
 
-The versions this dora-moveit has are in [`contracts/versions.yaml`](../contracts/versions.yaml); the rules for
+The versions this dora-moveit has are in [`dora_moveit/dora_moveit/contracts/versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml); the rules for
 changing them are in [`contracts/README.md`](../contracts/README.md).
 
 ## Package manifest
@@ -150,7 +150,7 @@ my-robot-dora-node/
   ...
 ```
 
-Each stack checks only its own manifest against its own `contracts/versions.yaml`; there is no shared version
+Each stack checks only its own manifest against its own `dora_moveit/dora_moveit/contracts/versions.yaml`; there is no shared version
 registry. A base-only robot has only `dora_nav_package.yaml`; an arm-only one has only `dora_moveit_package.yaml`.
 
 ## Connecting an arm controller
@@ -345,7 +345,7 @@ accepts, at least:
 
 Two tools in the core use the manifest 1.1 declarations. Both only read the core and package checkouts and write
 under a workspace directory you choose. The examples below run on the reference package
-[`tools/conformance/ref_arm_package`](../tools/conformance/ref_arm_package/dora_moveit_package.yaml), a made-up
+[`dora_moveit/dora_moveit/conformance/ref_arm_package`](../dora_moveit/dora_moveit/conformance/ref_arm_package/dora_moveit_package.yaml), a made-up
 arm; `PKG` stands for the package directory and `WS` for the workspace. Run them with the Python that has
 `dora_moveit` installed (and, for L2, `dora_mujoco`).
 

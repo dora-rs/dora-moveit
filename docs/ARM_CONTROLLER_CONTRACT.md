@@ -1,6 +1,6 @@
 # Arm controller contract
 
-**Interface version: `arm_controller_contract` 1.0** (`contracts/versions.yaml`; rules in `contracts/README.md`).
+**Interface version: `arm_controller_contract` 1.0** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
 
 dora-moveit does not know any particular arm. An arm joins a dataflow through an **adapter node** (role
 `arm[<name>]`) that keeps to the contract below. The core's trajectory executor and safety gate talk to the

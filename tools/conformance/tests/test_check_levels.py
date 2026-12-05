@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import pytest
 import yaml
@@ -13,7 +14,7 @@ from arm_check.report import Check
 from arm_l1.run import write_dataflow
 
 HERE = Path(__file__).resolve().parent
-REF = HERE.parents[0] / "ref_arm_package"
+REF = REF_ARM_PACKAGE
 
 
 def _main(tmp_path, level):

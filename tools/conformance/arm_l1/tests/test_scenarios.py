@@ -1,6 +1,7 @@
 """The probe's scripts, without dora: what is sent when, and how waits move the clock."""
 
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import numpy as np
 import pytest
@@ -23,7 +24,7 @@ from arm_l1.scenarios import (
     status_pred,
 )
 
-REF_ARM = Path(__file__).resolve().parents[2] / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 ARM = Arm.from_description(load_arm_description(REF_ARM))
 HOME = np.array([0.3, -0.4, 0.6, 0.0])
 

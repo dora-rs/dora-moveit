@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import numpy as np
 import pyarrow as pa
@@ -31,7 +32,7 @@ from dora_mujoco.arm_adapter import (
 from dora_mujoco.main import MuJoCoSimulator
 
 REPO = Path(__file__).resolve().parents[2]
-REF_PACKAGE = REPO / "tools" / "conformance" / "ref_arm_package"
+REF_PACKAGE = REF_ARM_PACKAGE
 REF_XML = REF_PACKAGE / "sim" / "ref_arm.xml"
 REF_DESC = REF_PACKAGE / "arms" / "ref_arm.arm.yaml"
 RENAMED_MAP = Path(__file__).parent / "renamed.sim_joints.yaml"

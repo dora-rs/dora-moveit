@@ -2,6 +2,7 @@ import copy
 import shutil
 import subprocess
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import pytest
 import yaml
@@ -14,7 +15,7 @@ from dora_moveit.render.render import render_flow, request_from_preset
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-REF = ROOT / "tools" / "conformance" / "ref_arm_package"
+REF = REF_ARM_PACKAGE
 BAD = HERE / "fixtures" / "bad_packages"
 
 BAD_CASES = [

@@ -27,9 +27,9 @@ Examples (the reference stand-ins on the reference arm):
 
 ```bash
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter dora_moveit/dora_moveit/controller/reference_setpoint.py \
-    --mode setpoint --description tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml --work /tmp/arm_l1_sp
+    --mode setpoint --description dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml --work /tmp/arm_l1_sp
 .venv/bin/python tools/conformance/arm_l1/run.py --adapter "python -m dora_moveit.controller.reference_trajectory" \
-    --mode trajectory --description tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml --work /tmp/arm_l1_tr
+    --mode trajectory --description dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml --work /tmp/arm_l1_tr
 ```
 
 A real arm that arrives within 0.04 rad instead of 0.02 checks against its own tolerance:
@@ -160,7 +160,7 @@ and truth log, the check did not fail for lack of data, and `A2.state_format` PA
 (for example on a renamed `REF_FAULT`) is reported as not caught.
 
 The faults common to both modes run in setpoint mode (one run each, to keep the selftest short). The reference
-arm `../ref_arm_package/arms/ref_arm.arm.yaml` (in the reference arm package) is invented test data, not any
+arm `dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml` (in the reference arm package) is invented test data, not any
 real hardware.
 
 ## Files

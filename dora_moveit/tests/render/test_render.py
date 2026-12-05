@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import pytest
 import yaml
@@ -24,7 +25,7 @@ from dora_moveit.render.render import (
 )
 
 REPO = Path(__file__).resolve().parents[3]
-REF_PKG_DIR = REPO / "tools" / "conformance" / "ref_arm_package"
+REF_PKG_DIR = REF_ARM_PACKAGE
 CLI = REPO / "tools" / "render" / "render.py"
 PKG_1_0 = REPO / "dora_moveit" / "tests" / "description" / "fixtures" / "pkg_ok"
 

@@ -1,4 +1,4 @@
-"""contracts/port_types.yaml registers every port the core operators send or receive."""
+"""dora_moveit/contracts/port_types.yaml registers every port the core operators send or receive."""
 
 import ast
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from dora_moveit.description.ports import PORT_TYPE_FIELDS, load_port_types
-from dora_moveit.description.versions import fingerprint, load_versions
+from dora_moveit.description.versions import PACKAGE_CONTRACTS, fingerprint, load_versions
 
 REPO = Path(__file__).resolve().parents[3]
 CORE = REPO / "dora_moveit" / "dora_moveit"
@@ -82,7 +82,7 @@ def test_port_type_entries_are_complete():
 
 
 def test_unknown_key_rejected(tmp_path):
-    data = yaml.safe_load((REPO / "contracts" / "port_types.yaml").read_text())
+    data = yaml.safe_load((PACKAGE_CONTRACTS / "port_types.yaml").read_text())
     data["types"][0]["unit_"] = "m"
     p = tmp_path / "port_types.yaml"
     p.write_text(yaml.safe_dump(data))

@@ -4,6 +4,7 @@ import dataclasses
 import json
 import shutil
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.arm import load_arm_description
 
 HERE = Path(__file__).resolve().parent
-REF = HERE.parents[0] / "ref_arm_package"
+REF = REF_ARM_PACKAGE
 DESC = load_arm_description(REF / "arms" / "ref_arm.arm.yaml")
 HOME = [0.3, -0.4, 0.6, 0.0]
 READY = [0.0, 0.5, -0.5, 1.0]

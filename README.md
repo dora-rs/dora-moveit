@@ -26,7 +26,7 @@ pip install -e dora_moveit -e dora-mujoco
 The repository ships `ref_arm`, a made-up arm, as a test package. This runs the conformance checks on it up to level 2 (end-to-end in MuJoCo):
 
 ```bash
-python tools/conformance/run.py check --package tools/conformance/ref_arm_package --arm ref_arm --level 2 --workspace <dir>
+python tools/conformance/run.py check --package dora_moveit/dora_moveit/conformance/ref_arm_package --arm ref_arm --level 2 --workspace <dir>
 ```
 
 ## Connect an arm

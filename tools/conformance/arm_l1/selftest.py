@@ -27,8 +27,9 @@ sys.path.insert(0, str(HERE.parent))
 
 from arm_l1.checks import CHECKS  # noqa: E402
 from arm_l1.run import UsageError, run_l1  # noqa: E402
+from dora_moveit.conformance import REF_ARM_PACKAGE  # noqa: E402
 
-REF_ARM = HERE.parent / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 STAND_INS = {
     "setpoint": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_setpoint.py",
     "trajectory": REPO / "dora_moveit" / "dora_moveit" / "controller" / "reference_trajectory.py",

@@ -3,7 +3,7 @@
 Same shape as Dora Nav's ``dora_nav_package.yaml``; a robot package may carry both. 1.1 adds the optional
 ``provides.adapters``, ``apps``, ``fragments`` and ``flows`` (the inputs of the dataflow renderer); a 1.0 manifest
 loads as before. ``requires`` is checked against
-``contracts/versions.yaml`` before any other file of the package is read; ``verified`` is a record of accepted
+``dora_moveit/contracts/versions.yaml`` before any other file of the package is read; ``verified`` is a record of accepted
 combinations and is not used for the check.
 """
 
@@ -29,7 +29,7 @@ from dora_moveit.description.versions import (
 
 MANIFEST_FILE = "dora_moveit_package.yaml"
 
-# Field paths of the manifest; its fingerprint is in contracts/versions.yaml.
+# Field paths of the manifest; its fingerprint is in dora_moveit/contracts/versions.yaml.
 PACKAGE_MANIFEST_FIELDS: Tuple[str, ...] = (
     "manifest_version",
     "package",

@@ -102,7 +102,7 @@ Every Python node runs with the rendering interpreter: core nodes and `module:` 
 `args: <absolute file> [args]`. Dora would otherwise choose the Python for a `.py` path itself, and its choice
 depends on the shell, for example on `VIRTUAL_ENV`. Other executables stay as they are.
 
-Tests: `dora_moveit/tests/render/` (the reference arm package `tools/conformance/ref_arm_package` is the fixture).
+Tests: `dora_moveit/tests/render/` (the reference arm package `dora_moveit/dora_moveit/conformance/ref_arm_package` is the fixture).
 
 ## compare.py: is a hand-written flow the same as the rendered one?
 

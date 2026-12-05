@@ -167,8 +167,8 @@ L1 (from the repository root; about 30 s):
 ```bash
 PATH=$PWD/.venv/bin:$PATH MUJOCO_HEADLESS=1 .venv/bin/python tools/conformance/arm_l1/run.py \
     --adapter dora-mujoco/dora_mujoco/main.py --mode setpoint \
-    --description tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml \
-    --env MODEL_NAME=$PWD/tools/conformance/ref_arm_package/sim/ref_arm.xml --work <dir>
+    --description dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml \
+    --env MODEL_NAME=$PWD/dora_moveit/dora_moveit/conformance/ref_arm_package/sim/ref_arm.xml --work <dir>
 ```
 
 With the default 10 ms tick no tuning was needed: `A2.state_rate` measured a 95th-percentile interval of about

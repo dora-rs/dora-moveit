@@ -7,6 +7,7 @@ halts the executor when it drops held-back motion, so the execution ends ``stopp
 """
 
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import numpy as np
 
@@ -15,7 +16,7 @@ from dora_moveit.description.arm import load_arm_description
 from dora_moveit.safety.arm_gate import ArmGate
 from dora_moveit.trajectory_execution.trajectory_executor import ExecutorConfig, TrajectoryExecutor
 
-REF = Path(__file__).resolve().parents[3] / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 Q0 = np.array([0.3, -0.4, 0.6, 0.0])   # ref arm "home"
 Q1 = np.array([0.0, 0.5, -0.5, 1.0])   # ref arm "ready"
 EXEC_DT = 0.02

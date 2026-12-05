@@ -20,10 +20,10 @@ interfaces:
     owner: dora-moveit
     doc: docs/INTEGRATION.md
     fingerprint: "114e901ced237dc0"
-  port_types:                      # contracts/port_types.yaml: the core's ports, their encoding and units
+  port_types:                      # dora_moveit/contracts/port_types.yaml: the core's ports, their encoding and units
     version: "2.0"
     owner: dora-moveit
-    doc: contracts/port_types.yaml
+    doc: dora_moveit/dora_moveit/contracts/port_types.yaml
     fingerprint: "459f8cf714eb84d8"
   arm_controller_contract:         # what an arm controller (adapter node) offers the core: messages, stop, estop
     version: "1.0"

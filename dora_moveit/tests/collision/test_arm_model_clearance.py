@@ -1,6 +1,7 @@
 """Signed clearance between the arm's spheres and scene objects."""
 
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from dora_moveit.description.arm import load_arm_description
 from dora_moveit.description.legacy import to_robot_config
 
 REPO = Path(__file__).resolve().parents[3]
-REF_ARM = REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 
 
 @pytest.fixture(scope="module")

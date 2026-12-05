@@ -1,4 +1,4 @@
-"""Interface version table (contracts/versions.yaml) and version-range checks."""
+"""Interface version table (dora_moveit/contracts/versions.yaml) and version-range checks."""
 
 import pytest
 

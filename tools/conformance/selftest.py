@@ -32,9 +32,10 @@ from arm_check.static_checks import run_static  # noqa: E402
 from arm_l1.run import UsageError  # noqa: E402
 from arm_l2.checks import load_record  # noqa: E402
 from arm_l2.suite import run_l2  # noqa: E402
+from dora_moveit.conformance import REF_ARM_PACKAGE  # noqa: E402
 
 CORE_ROOT = HERE.parents[1]
-REF = HERE / "ref_arm_package"
+REF = REF_ARM_PACKAGE
 ARM = "ref_arm"
 BAD = HERE / "tests" / "fixtures" / "bad_packages"
 STAND_INS = HERE / "tests" / "fixtures" / "stand_ins"

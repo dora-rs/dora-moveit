@@ -3,13 +3,14 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import yaml
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RUN = ROOT / "tools" / "conformance" / "run.py"
-REF = ROOT / "tools" / "conformance" / "ref_arm_package"
+REF = REF_ARM_PACKAGE
 BAD = HERE / "fixtures" / "bad_packages"
 
 

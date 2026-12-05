@@ -12,9 +12,10 @@ import pytest
 
 from arm_l1 import run
 from arm_l1.run import UsageError, parse_overrides
+from dora_moveit.conformance import REF_ARM_PACKAGE
 from dora_moveit.controller.messages import DEFAULTS
 
-REF_ARM = run.HERE.parent / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 
 
 def test_set_overrides_arrival_tolerance():

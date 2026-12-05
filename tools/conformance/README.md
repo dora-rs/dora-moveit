@@ -25,7 +25,7 @@ also applied to the L0 renders.
 | `static.apps` | app paths/modules exist, `uses` is legal, `vars` defaults are among their `values` |
 | `static.render` | every manifest flow, plus the arm's fake and sim adapters, renders in memory into a valid dataflow (sources and outputs exist, ids unique); FAIL when no flow can be rendered at all (for example a package that declares no app) |
 | `static.safety_wiring` | in every rendered flow: the arm's command inputs come only from `arm_gate`; no `arm` input comes from another core node (`planning_scene`, `planner`, `ik_solver`, `trajectory_executor`, `app`; timers, fragment nodes and the gate's other outputs are allowed); only `arm` reads the gate's command outputs; only the gate reads the executor's setpoint/trajectory; no non-core node feeds a core node; no command port in a `backbone: none` flow (`check_safety_wiring(dataflow)`, in `dora_moveit.render.wiring`; the renderer runs it too and refuses such a flow, so a package that wires one fails `static.render`) |
-| `static.ports` | every port the core backbone connects is in `contracts/port_types.yaml` and not deprecated |
+| `static.ports` | every port the core backbone connects is in `dora_moveit/dora_moveit/contracts/port_types.yaml` and not deprecated |
 | `static.safety_env` | each variable an adapter lists in `pinned` is written, with a value, in the rendered `arm` env (`check_safety_env`); every `kind: read` adapter of the arm pins at least one variable (its enable); a `kind: real` adapter that pins nothing is a note in the PASS detail |
 | `static.core_untouched` | the core checkout is unchanged by the whole run (L0, and the dora runs of L1 and L2): `git status --porcelain --untracked-files=all` before L0 and after the last level (file mtimes when it is not a git checkout); printed last |
 
@@ -82,6 +82,6 @@ the L2 flow (`l2_<arm>`).
 
 ## Test fixtures
 
-`ref_arm_package/` is a made-up arm packaged as a real one is; every check passes on it.
+`dora_moveit/dora_moveit/conformance/ref_arm_package/` is a made-up arm packaged as a real one is; every check passes on it.
 `tests/fixtures/bad_packages/<name>/` are copies of it with one change each, one target check per copy;
 `tests/fixtures/stand_ins/` are bad sim adapter nodes for L2.

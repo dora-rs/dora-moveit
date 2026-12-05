@@ -18,7 +18,7 @@ JOINT_TYPES = ("revolute",)  # the core models every joint as revolute
 MOUNT_PARENTS = ("world",)
 SHAPES = ("sphere",)
 
-# Field paths of the format; its fingerprint is in contracts/versions.yaml.
+# Field paths of the format; its fingerprint is in dora_moveit/contracts/versions.yaml.
 ARM_DESCRIPTION_FIELDS: Tuple[str, ...] = (
     "format",
     "version",
