@@ -117,8 +117,8 @@ def main():
     # =========================================================
     print("\n--- 5. Collision object ---")
     # Add a box obstacle in the workspace
-    scene.add_box("obstacle_box", [0.0, 0.0, 0.5], [0.1, 0.1, 0.5])
-    print("Added obstacle_box at [0, 0, 0.5], size [0.1, 0.1, 0.5]")
+    scene.add_box("obstacle_box", [-0.2, -0.15, 0.5], [0.1, 0.1, 0.5])
+    print("Added obstacle_box at [-0.2, -0.15, 0.5], size [0.1, 0.1, 0.5]")
     time.sleep(1)
 
     # Plan to home — planner will avoid the box

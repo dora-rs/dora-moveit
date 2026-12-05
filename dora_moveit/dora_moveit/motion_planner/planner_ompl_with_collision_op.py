@@ -11,7 +11,9 @@ collision checking. Supports multiple planning algorithms:
 - PRM (Probabilistic Roadmap)
 - RRT* (Optimal RRT)
 
-The planner uses collision_lib.py for validity checking during planning.
+The planner checks the arm against the planning scene objects and against itself with the
+collision spheres built from the arm description (arm_model.py). PLANNER_COLLISION=off
+disables the checks.
 
 Inputs:
     - plan_request: Planning request with start/goal configurations
@@ -25,10 +27,11 @@ Key Feature: is_state_valid() callback embeds collision checking
 """
 
 import json
+import os
 import time
 import numpy as np
 import pyarrow as pa
-from typing import List, Tuple, Optional, Dict, Any, Callable
+from typing import List, Tuple, Optional, Dict, Any
 from dataclasses import dataclass, field
 from enum import Enum
 from dora import Node
@@ -37,12 +40,11 @@ from dora import Node
 from dora_moveit.collision_detection.collision_lib import (
     CollisionChecker,
     CollisionObject,
-    CollisionObjectType,
     create_sphere,
     create_box,
-    create_cylinder,
-    create_robot_link
+    create_cylinder
 )
+from dora_moveit.collision_detection.arm_model import ArmCollisionModel
 from dora_moveit.config import load_config
 from dora_moveit.config import is_dual_arm
 
@@ -85,35 +87,6 @@ class TreeNode:
     cost: float = 0.0
 
 
-class SimpleFK:
-    """Simple forward kinematics for GEN72"""
-
-    def __init__(self, num_joints: int = 7):
-        self.num_joints = num_joints
-
-    def compute_link_transforms(self, joint_positions: np.ndarray) -> Dict[str, np.ndarray]:
-        """Compute link positions from joint angles (simplified)"""
-        q = joint_positions
-        transforms = {}
-
-        # Simplified FK - approximate link positions
-        transforms["link0"] = np.array([0.0, 0.0, 0.109])  # base
-        transforms["link1"] = np.array([0.0, 0.0, 0.218])  # joint1 height
-
-        # Approximate positions based on joint angles
-        c1, s1 = np.cos(q[0]), np.sin(q[0])
-        c2, s2 = np.cos(q[1]), np.sin(q[1])
-
-        transforms["link2"] = transforms["link1"] + np.array([0.14 * s2 * c1, 0.14 * s2 * s1, 0.14 * c2])
-        transforms["link3"] = transforms["link2"] + np.array([0.14 * c1, 0.14 * s1, 0.0])
-        transforms["link4"] = transforms["link3"] + np.array([0.126 * c1, 0.126 * s1, 0.0])
-        transforms["link5"] = transforms["link4"] + np.array([0.06 * c1, 0.06 * s1, 0.0])
-        transforms["link6"] = transforms["link5"] + np.array([0.04 * c1, 0.04 * s1, 0.0])
-        transforms["link7"] = transforms["link6"] + np.array([0.09 * c1, 0.09 * s1, 0.0])
-
-        return transforms
-
-
 class OMPLPlanner:
     """
     OMPL-like motion planner with embedded collision checking.
@@ -134,46 +107,45 @@ class OMPLPlanner:
         self.goal_bias = 0.1  # Probability of sampling goal
         self.max_iterations = 5000
         
-        # Collision checker
+        # Collision checker (the scene objects live in collision_checker.environment_objects)
         self.collision_checker = CollisionChecker()
-        self.fk = SimpleFK(num_joints)
-        
-        # Setup robot collision model
-        self._setup_robot()
+        self._collision_on = self._read_collision_switch()
+
+        # Arm collision model from the description; on a multi-chain description single-arm planning
+        # uses the first chain, dual-arm planning all chains
+        self._is_dual = is_dual_arm(self.config)
+        chains = [list(self.config.ARM_CHAINS)[0]] if self._is_dual else None
+        self.model = ArmCollisionModel.from_config(self.config, chains=chains)
+        self.dual_model = ArmCollisionModel.from_config(self.config) if self._is_dual else None
+        self._ignore_pairs = frozenset()
+        self._relaxed_env = frozenset()
 
         # Dual-arm support
-        self._is_dual = is_dual_arm(self.config)
         if self._is_dual:
             self._dual_num_joints = self.num_joints * len(self.config.ARM_CHAINS)
             self._dual_lower = np.tile(self.joint_limits_lower, len(self.config.ARM_CHAINS))
             self._dual_upper = np.tile(self.joint_limits_upper, len(self.config.ARM_CHAINS))
-            self._setup_dual_robot()
 
         # Statistics
         self.collision_checks = 0
-        
-    def _setup_robot(self):
-        """Set up robot collision model from robot config"""
-        links = []
-        for i, (geom_type, dims) in enumerate(self.config.COLLISION_GEOMETRY):
-            obj_type = CollisionObjectType.CYLINDER if geom_type == "cylinder" else CollisionObjectType.SPHERE
-            links.append(create_robot_link(f"link{i}", obj_type, np.array(dims), i))
-        self.collision_checker.set_robot_links(links)
 
-    def _setup_dual_robot(self):
-        """Set up collision models for both arms in dual-arm mode"""
-        self._arm_links = {}
-        for chain_name in self.config.ARM_CHAINS:
-            chain_geom = self.config.COLLISION_GEOMETRY_PER_CHAIN.get(
-                chain_name, self.config.COLLISION_GEOMETRY
-            )
-            links = []
-            for i, (geom_type, dims) in enumerate(chain_geom):
-                obj_type = CollisionObjectType.CYLINDER if geom_type == "cylinder" else CollisionObjectType.SPHERE
-                links.append(create_robot_link(
-                    f"{chain_name}_link{i}", obj_type, np.array(dims), i
-                ))
-            self._arm_links[chain_name] = links
+    @staticmethod
+    def _read_collision_switch() -> bool:
+        value = os.environ.get("PLANNER_COLLISION", "on")
+        if value.lower() not in ("on", "off"):
+            raise ValueError(f"PLANNER_COLLISION={value} is not valid; use on or off")
+        if value.lower() == "off":
+            print("[Planner] WARNING: PLANNER_COLLISION=off: collision checking is disabled")
+            return False
+        return True
+
+    def _model_for(self, config: np.ndarray) -> ArmCollisionModel:
+        if len(config) == self.model.num_joints:
+            return self.model
+        if self.dual_model is not None and len(config) == self.dual_model.num_joints:
+            return self.dual_model
+        raise ValueError(f"configuration has {len(config)} joints; expected {self.model.num_joints}"
+                         + (f" or {self.dual_model.num_joints}" if self.dual_model is not None else ""))
 
     def add_obstacle(self, obj: CollisionObject):
         """Add obstacle to planning scene"""
@@ -185,7 +157,8 @@ class OMPLPlanner:
         
     def is_state_valid(self, config: np.ndarray) -> bool:
         """
-        Check if a configuration is valid (collision-free and within limits).
+        Check if a configuration is collision-free: no arm sphere touches a scene object or another
+        arm sphere (pairs in the current ignore set aside).
 
         This is the key callback used by OMPL planners.
 
@@ -195,7 +168,12 @@ class OMPLPlanner:
         Returns:
             True if valid (collision-free), False otherwise
         """
-        return True  # Temporarily disable all collision checking
+        if not self._collision_on:
+            return True
+        self.collision_checks += 1
+        model = self._model_for(config)
+        return model.first_collision(
+            config, self.collision_checker.environment_objects, self._ignore_pairs, self._relaxed_env) is None
     
     def is_motion_valid(self, config1: np.ndarray, config2: np.ndarray, resolution: float = 0.05) -> bool:
         """
@@ -375,6 +353,7 @@ class OMPLPlanner:
         # Initialize two trees
         tree_a = [TreeNode(config=request.start_config, parent_idx=-1)]
         tree_b = [TreeNode(config=request.goal_config, parent_idx=-1)]
+        a_is_start = True  # tree_a is rooted at the start; flipped on every swap
         
         for iteration in range(self.max_iterations):
             # Check timeout
@@ -414,6 +393,8 @@ class OMPLPlanner:
                         
                         # Combine paths
                         path = path_a + list(reversed(path_b))[1:]
+                        if not a_is_start:
+                            path.reverse()  # the combined path runs goal to start
                         path = self.smooth_path(path)
 
                         # Interpolate for smoother visualization
@@ -439,6 +420,7 @@ class OMPLPlanner:
             
             # Swap trees
             tree_a, tree_b = tree_b, tree_a
+            a_is_start = not a_is_start
         
         return PlanResult(
             success=False,
@@ -457,26 +439,42 @@ class OMPLPlanner:
         Returns:
             PlanResult with trajectory or failure info
         """
-        # Validate start and goal if requested
-        if False:  # Temporarily disable collision checking
-            if not self.is_state_valid(request.start_config):
-                return PlanResult(
-                    success=False,
-                    message="Start configuration is in collision"
-                )
-            if not self.is_state_valid(request.goal_config):
-                return PlanResult(
-                    success=False,
-                    message="Goal configuration is in collision"
-                )
-        
+        self._ignore_pairs = frozenset()
+        self._relaxed_env = frozenset()
+        if self._collision_on and request.check_start_goal:
+            model = self._model_for(request.goal_config)
+            objects = self.collision_checker.environment_objects
+            hit = model.first_collision(request.goal_config, objects)
+            if hit is not None:
+                return PlanResult(success=False, message=f"goal in collision: {hit[0]} vs {hit[1]}")
+            touching = model.env_collisions(request.start_config, objects, margin=0.0)
+            if touching:
+                sphere, name = touching[0]
+                return PlanResult(success=False,
+                                  message=f"start in collision: {model.spheres[sphere].label} vs {name}")
+            band = model.env_collisions(request.start_config, objects)
+            if band:
+                self._relaxed_env = frozenset(band)
+                for name in dict.fromkeys(n for _, n in band):
+                    label = next(model.spheres[i].label for i, n in band if n == name)
+                    print(f"[Planner] WARNING: start within the collision margin of {name} ({label}): "
+                          "checked without margin for this plan")
+            pairs = model.self_collisions(request.start_config)
+            if pairs:
+                names = ", ".join(f"{model.spheres[i].label} vs {model.spheres[j].label}" for i, j in pairs)
+                print(f"[Planner] WARNING: start in self-collision ({names}): "
+                      "these pairs are ignored for this plan")
+                self._ignore_pairs = frozenset((int(i), int(j)) for i, j in pairs)
+
         # Select planner
-        if request.planner_type == PlannerType.RRT:
-            result = self.plan_rrt(request)
-        elif request.planner_type == PlannerType.RRT_CONNECT:
-            result = self.plan_rrt_connect(request)
-        else:
-            result = self.plan_rrt_connect(request)  # Default to RRT-Connect
+        try:
+            if request.planner_type == PlannerType.RRT:
+                result = self.plan_rrt(request)
+            else:
+                result = self.plan_rrt_connect(request)  # RRT-Connect is the default
+        finally:
+            self._ignore_pairs = frozenset()
+            self._relaxed_env = frozenset()
         
         print(f"  Collision checks: {self.collision_checks}")
         return result
@@ -493,29 +491,8 @@ class PlannerOperator:
         self.plan_count = 0
         self.last_scene_version = -1  # Track scene version to avoid redundant updates
 
-        # Set collision margin to 5mm (< 1cm)
-        self.planner.collision_checker.collision_margin = 0.01
-
-        # Add default obstacles
-        
-        self.planner.add_obstacle(create_box("ground", np.array([0.0, 0.0, -0.05]), np.array([2.0, 2.0, 0.02])))
-        '''
-        # Add pipe obstacles: 30cm diameter (0.15m radius), 2m height
-        self.planner.add_obstacle(create_cylinder("pipe1", np.array([0.1, 0.3, 0.0]), 0.05, 2.0))
-
-        # pipe2 is horizontal along X-axis (center at [0.6, -0.4, 0.8])
-        # Approximate with spheres since collision lib doesn't support rotated cylinders
-        num_spheres = 10
-        for i in range(num_spheres):
-            t = (i / (num_spheres - 1)) - 0.5  # -0.5 to 0.5
-            x = 0.6 + t * 2.0  # Extends 1m in each direction along X
-            self.planner.add_obstacle(create_sphere(f"pipe2_seg{i}", np.array([x, -0.4, 0.8]), 0.05))
-
-        self.planner.add_obstacle(create_cylinder("pipe3", np.array([-0.3, 0.3, -0.4]), 0.05, 2.0))
-        '''
-
         print("OMPL Planner operator initialized")
-        print(f"  Collision margin: {self.planner.collision_checker.collision_margin * 1000:.1f}mm")
+        print(f"  Collision margin: {self.planner.model.margin * 1000:.1f}mm")
         print(f"  Obstacles: {len(self.planner.collision_checker.environment_objects)}")
         
     def process_plan_request(self, request_data: dict) -> Tuple[List[np.ndarray], dict]:
@@ -556,13 +533,15 @@ class PlannerOperator:
         print(f"  Start: {start_config[:3]}...")
         print(f"  Goal:  {goal_config[:3]}...")
         
-        result = self.planner.plan(request)
+        try:
+            result = self.planner.plan(request)
+        finally:
+            # Restore single-arm dimensions
+            if dual_mode and self.planner._is_dual:
+                self.planner.num_joints = orig_num_joints
+                self.planner.joint_limits_lower = orig_lower
+                self.planner.joint_limits_upper = orig_upper
 
-        # Restore single-arm dimensions
-        if dual_mode and self.planner._is_dual:
-            self.planner.num_joints = orig_num_joints
-            self.planner.joint_limits_lower = orig_lower
-            self.planner.joint_limits_upper = orig_upper
 
         status = {
             "plan_id": self.plan_count,

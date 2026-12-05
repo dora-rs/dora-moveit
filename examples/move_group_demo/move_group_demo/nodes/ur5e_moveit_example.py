@@ -99,8 +99,8 @@ def main():
     # 5. Add a collision object and plan around it
     # =========================================================
     print("\n--- 5. Collision object ---")
-    scene.add_box("obstacle_box", [0.3, 0.0, 0.5], [0.1, 0.1, 0.5])
-    print("Added obstacle_box at [0.3, 0, 0.5], size [0.1, 0.1, 0.5]")
+    scene.add_box("obstacle_box", [0.5, 0.0, 0.5], [0.1, 0.1, 0.5])
+    print("Added obstacle_box at [0.5, 0, 0.5], size [0.1, 0.1, 0.5]")
     time.sleep(1)
 
     group.set_named_target("home")

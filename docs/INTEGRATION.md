@@ -399,6 +399,14 @@ package paths as `@PKG@/...`: a bare relative path in an adapter's or app's `env
 as written, and is relative to the generated flow's directory (`WS/flows/<name>`), where dora runs the nodes,
 not to the package.
 
+The `ompl` planner checks the arm against the planning scene's objects and against itself. The geometry comes
+from the description's `collision` (spheres in strings along each link; with a `tool`, out to the tool point) and
+`collision_margin`. A goal in collision is refused (`goal in collision: a vs b`), and so is a start that touches
+a scene object. A start that is only inside the margin of an object (not touching it) plans with a warning, checked
+without margin for that plan. A start that is only in self-collision plans anyway: those pairs are ignored for that plan. The
+planner adds no ground: a scene without objects has none. `PLANNER_COLLISION=off` turns the checks off, for a
+flow that is not adapted yet.
+
 The adapter reads the core only through `arm_gate`: an adapter `inputs` entry from `planning_scene`, `planner`,
 `ik_solver`, `trajectory_executor` or `app` is refused (timers, fragment outputs and the gate's `gate_status` are
 fine). Known limit: a fragment node may read core outputs and re-emit them to an input the adapter declares; the
