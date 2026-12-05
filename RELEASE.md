@@ -2,7 +2,7 @@
 
 ## 2026-12-05 — dora-moveit 0.2.0: installable without a source checkout
 
-- **Python 3.11 or newer.** dora-rs 1.1 does not install on older Pythons.
+- **Python 3.11 or newer.** dora-rs 1.1 does not install on older Pythons. Both packages now declare `requires-python >=3.11`.
 - **Install from git.** `pip install "dora-moveit @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora_moveit"` (and the same for `dora-mujoco`, at the same commit) gives a working core; no checkout is needed.
 - **The contracts ship in the package.** `versions.yaml` and `port_types.yaml` moved to `dora_moveit/dora_moveit/contracts/` (contents unchanged, apart from the path in `port_types`' `doc:`); `DORA_MOVEIT_CONTRACTS` still overrides, and an override directory without `versions.yaml` is an error. The repository's `contracts/` keeps the README and the CHANGELOG.
 - **Two commands.** `dora-moveit-render` (the former `tools/render/render.py`, same arguments) and `dora-moveit-check` (the former `tools/conformance/run.py`; only `check`). Module entries: `python -m dora_moveit.render.cli`, `python -m dora_moveit.render.compare_cli`, `python -m dora_moveit.conformance.cli`, `python -m dora_moveit.conformance.arm_l1.run`, `python -m dora_moveit.description.tools.from_config`, `python -m dora_moveit.description.tools.to_mjcf`.
