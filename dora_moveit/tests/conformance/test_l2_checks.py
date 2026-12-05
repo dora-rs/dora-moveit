@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import shutil
+import sys
 from pathlib import Path
 from dora_moveit.conformance import REF_ARM_PACKAGE
 
@@ -12,6 +13,7 @@ import yaml
 
 from dora_moveit.conformance.arm_l2.checks import L2_IDS, NOISE_MARGIN, judge_l2
 from dora_moveit.conformance.arm_l2 import suite
+from dora_moveit.conformance._dora_guard import GUARD_PATH
 from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.arm import load_arm_description
 
@@ -321,3 +323,18 @@ def test_l2_app_config_module_written_empty_by_the_renderer(tmp_path, monkeypatc
     monkeypatch.setenv("ROBOT_CONFIG_MODULE", "some.robot.config")
     r = suite.render_l2([load_package(REF)], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
     assert next(n for n in r.dataflow["nodes"] if n["id"] == "app")["env"]["ROBOT_CONFIG_MODULE"] == ""
+
+
+def test_run_dataflow_starts_dora_under_the_guard(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_popen(*args, **kwargs):
+        seen["args"], seen["kwargs"] = args, kwargs
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(suite.subprocess, "Popen", fake_popen)
+    yml = tmp_path / "flow.yml"
+    with pytest.raises(RuntimeError, match="stop"):
+        suite.run_dataflow("dora", yml, tmp_path / "rec.jsonl", tmp_path / "dora.log", {})
+    assert seen["args"][0] == [sys.executable, "-I", str(GUARD_PATH), "--", "dora", "run", str(yml)]
+    assert seen["kwargs"]["start_new_session"] is True

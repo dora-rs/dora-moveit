@@ -79,8 +79,9 @@ and SIGHUP (the terminal closed) take the same path. From the first of these sig
 ones, and waits up to 15 s for `dora run` to exit, killing nothing in that time. Only after 15 s it sends SIGTERM
 to `dora run` and its nodes, and SIGKILL 5 s later. Then it stops: no further scenario starts, no `report.json` is
 written (one left from an earlier run in the same `--work` is removed at the start of every run), and it exits
-with code 130. On Linux `dora run` is also started with `PR_SET_PDEATHSIG` = SIGINT, so it gets the same SIGINT
-if `run.py` itself is killed (even by SIGKILL); then nothing escalates after it. A hardware cut-off (the arm's
+with code 130. `dora run` runs under a small forwarding-only guard process. On Linux the guard is started with
+`PR_SET_PDEATHSIG` = SIGINT, so if `run.py` itself is killed (even by SIGKILL) dora still gets exactly one SIGINT (the
+guard drops repeated signals); nothing escalates after it. A hardware cut-off (the arm's
 power switch) is the operator's means when the node does not stop the arm; the runner's escalation is not one.
 
 The probe starts its script at the first `arm_joint_state` it receives and builds the motion from that measured

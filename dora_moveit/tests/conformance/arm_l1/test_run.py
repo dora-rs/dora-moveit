@@ -207,6 +207,45 @@ with open(sys.argv[2], "w") as log:
     run.run_dora(sys.argv[3:], os.getcwd(), dict(os.environ), log)
 '''
 
+THREADED_WRAPPER = WRAPPER.replace(
+    "import os, sys\n",
+    "import os, sys, threading, time\n"
+    "for _ in range(4):\n"
+    "    threading.Thread(target=time.sleep, args=(60,), daemon=True).start()\n", 1)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+def test_run_dora_runs_the_command_under_the_guard(tmp_path):
+    code = ("import os; p = os.getppid(); print(p); "
+            "print(open(f'/proc/{p}/cmdline', 'rb').read().replace(b'\\0', b' ').decode())")
+    log_path = tmp_path / "dora.log"
+    with log_path.open("w") as log:
+        rc = run.run_dora([sys.executable, "-c", code], tmp_path, dict(os.environ), log)
+    assert rc == 0
+    lines = log_path.read_text().splitlines()
+    assert int(lines[0]) != os.getpid()
+    assert "_dora_guard.py" in lines[1]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
+def test_dora_run_gets_sigint_when_a_threaded_runner_is_killed(tmp_path):
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(THREADED_WRAPPER)
+    parent = subprocess.Popen([sys.executable, str(wrapper), str(Path(run.__file__).resolve().parents[3]),
+                              str(tmp_path / "dora.log")]
+                              + _stub_cmd(tmp_path, "graceful"), cwd=tmp_path)
+    deadline = time.monotonic() + 10
+    while "ready" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "ready" in _signals(tmp_path)
+    parent.kill()
+    parent.wait()
+    deadline = time.monotonic() + 5
+    while "exit" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.3)                                              # room for a second SIGINT to show up
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
 def test_dora_run_gets_sigint_when_the_runner_is_killed(tmp_path):

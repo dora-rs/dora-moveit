@@ -16,7 +16,6 @@ starts and no report is written. On Linux ``dora run`` also gets SIGINT if this 
 from __future__ import annotations
 
 import argparse
-import ctypes
 import dataclasses
 import json
 import math
@@ -34,6 +33,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 import numpy as np
 import yaml
 
+from dora_moveit.conformance._dora_guard import guarded, pdeathsig_preexec  # noqa: E402
 from dora_moveit.conformance.arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
 from dora_moveit.conformance.arm_l1.scenarios import MODE_SCENARIOS, SCENARIOS, Arm, planned_duration  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
@@ -124,7 +124,6 @@ def _say(text: str) -> None:
 
 # Ctrl-C, a closed terminal and a plain kill all take the same graceful path while a scenario runs.
 GRACEFUL_SIGNALS = tuple(getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n))
-_PR_SET_PDEATHSIG = 1
 
 
 def _ignore_graceful_signals() -> None:
@@ -135,23 +134,6 @@ def _ignore_graceful_signals() -> None:
 def _interrupted(signum, frame) -> None:
     _ignore_graceful_signals()  # first thing: a fast second signal cannot escape the forward and the wait
     raise KeyboardInterrupt
-
-
-def _pdeathsig_preexec() -> Optional[Callable[[], None]]:
-    """Linux: ``dora run`` gets SIGINT when this process dies, even by SIGKILL (prctl PR_SET_PDEATHSIG)."""
-    if not sys.platform.startswith("linux"):
-        return None
-    try:
-        prctl = ctypes.CDLL(None, use_errno=True).prctl
-    except (OSError, AttributeError):
-        return None
-    parent = os.getpid()
-
-    def preexec() -> None:
-        prctl(_PR_SET_PDEATHSIG, int(signal.SIGINT), 0, 0, 0)
-        if os.getppid() != parent:  # the runner died before prctl took effect: do not start dora at all
-            os._exit(1)
-    return preexec
 
 
 def _wait(proc: subprocess.Popen, timeout: float) -> bool:
@@ -181,14 +163,17 @@ def run_dora(cmd: Sequence[str], cwd: Path, env: Dict[str, str], log, grace_s: f
     ones are ignored. The runner waits up to ``grace_s`` without killing; only after that SIGTERM, and SIGKILL
     ``term_grace_s`` later. Then the handlers are restored and KeyboardInterrupt is raised again, so no further
     scenario starts and no report is written.
+
+    The command runs under a small single-threaded guard (``_dora_guard``) that forwards that one SIGINT and drops
+    repeats, so a killed runner cannot give dora two.
     """
     main_thread = threading.current_thread() is threading.main_thread()
     saved = {s: signal.getsignal(s) for s in GRACEFUL_SIGNALS} if main_thread else {}
     try:
         for s in saved:
             signal.signal(s, _interrupted)
-        proc = subprocess.Popen(list(cmd), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=_pdeathsig_preexec())
+        proc = subprocess.Popen(guarded(cmd), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=pdeathsig_preexec())
         try:
             return proc.wait()
         except KeyboardInterrupt:

@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from dora_moveit.conformance.arm_check.report import Check
-from dora_moveit.conformance.arm_l1.run import UsageError, _pdeathsig_preexec, _signal_group, _wait, dora_env, find_dora
+from dora_moveit.conformance._dora_guard import guarded, pdeathsig_preexec
+from dora_moveit.conformance.arm_l1.run import UsageError, _signal_group, _wait, dora_env, find_dora
 from dora_moveit.conformance.arm_l2.checks import L2_IDS, judge_l2, load_record, skip_all
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults
 from dora_moveit.description.arm import DescriptionError
@@ -107,9 +108,9 @@ def run_dataflow(dora: str, yml: Path, record: Path, log_path: Path, denv: Dict[
     t_start = time.time()
     offset, app_done_t, stopped, sigint_t = 0, None, "self", None
     with log_path.open("w", encoding="utf-8") as log:
-        proc = subprocess.Popen([dora, "run", str(yml)], cwd=yml.parent, env=denv, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(guarded([dora, "run", str(yml)]), cwd=yml.parent, env=denv, stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-                                preexec_fn=_pdeathsig_preexec())
+                                preexec_fn=pdeathsig_preexec())
         try:
             while proc.poll() is None:
                 time.sleep(POLL_S)
