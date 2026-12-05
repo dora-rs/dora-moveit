@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from dora_moveit.conformance.arm_check.report import Check, git_commit, level_of, write_report  # noqa: E402
+from dora_moveit.conformance.arm_check.report import Check, level_of, write_report  # noqa: E402
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import UsageError as L1UsageError  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import run_l1  # noqa: E402
@@ -46,8 +46,8 @@ from dora_moveit.conformance.arm_l2.checks import L2_IDS  # noqa: E402
 from dora_moveit.conformance.arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
 from dora_moveit.description.package import (  # noqa: E402
-    Adapter, BUILTIN_PACKAGES, Package, PackageError, load_package, resolve_package_arg)
-from dora_moveit.identity import core_identity  # noqa: E402
+    Adapter, Package, PackageError, load_package, resolve_package_arg)
+from dora_moveit.identity import core_identity, package_commit  # noqa: E402
 from dora_moveit.render.render import RenderError, _Expander  # noqa: E402
 
 class UsageError(Exception):
@@ -173,14 +173,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"level: {level}", flush=True)
 
     core = core_identity()
-    builtin = {Path(d).resolve() for d in BUILTIN_PACKAGES.values()}
     payload = {
         "tool": "dora-moveit conformance check",
         "core_commit": core["commit"],
         "core_commit_source": core["commit_source"],
         "core_version": core["version"],
         "packages": [{"name": _package_name(p), "path": str(p.resolve()),
-                      "commit": core["commit"] if p.resolve() in builtin else git_commit(p)} for p in packages],
+                      "commit": package_commit(p)} for p in packages],
         "arm": args.arm,
         "requested_level": args.level,
         "level": level,

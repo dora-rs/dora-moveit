@@ -40,7 +40,7 @@ import dora_moveit
 from dora_moveit.description.arm import DescriptionError
 from dora_moveit.description.package import MANIFEST_FILE, App, Package, PackageError
 from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contracts_dir
-from dora_moveit.identity import core_identity, git_head
+from dora_moveit.identity import core_identity, package_commit
 from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
 from dora_moveit.nodes import NODE_MODULES
 from dora_moveit.render.merge import BACKBONE_IDS, CONTRACT_COMMAND_PORTS, MergeError, check_fragment, merge_nodes
@@ -565,7 +565,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
 
     pkg_records = []
     for p in packages:
-        commit, _ = git_head(p.root)
+        commit = package_commit(p.root)
         pkg_records.append({"name": p.name, "path": str(p.root), "commit": commit,
                             "manifest_version": f"{p.manifest_version[0]}.{p.manifest_version[1]}",
                             "requires": dict(p.requires), "requires_ok": True})  # load_package checked them

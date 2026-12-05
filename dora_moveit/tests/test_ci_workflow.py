@@ -32,7 +32,7 @@ def test_ci_workflow_shape():
     assert wf["defaults"]["run"]["shell"] == "bash"  # explicit bash adds -eo pipefail
     jobs = wf["jobs"]
     assert {"test", "wheel", "dora"} <= set(jobs)
-    assert {"3.10", "3.11"} <= set(jobs["test"]["strategy"]["matrix"]["python"])
+    assert sorted(jobs["test"]["strategy"]["matrix"]["python"]) == ["3.11", "3.12"]
     outside = [
         s for s in jobs["wheel"]["steps"]
         if "runner.temp" in str(s.get("working-directory", ""))
@@ -40,6 +40,10 @@ def test_ci_workflow_shape():
     ]
     assert outside, "the wheel job never leaves the repository"
     assert "dora-rs==1.1.0" in text and "dora-rs-cli==1.1.0" in text
+    for name, job in jobs.items():
+        runs = "\n".join(str(s.get("run", "")) for s in job["steps"])
+        if "dora-rs-cli" in runs:
+            assert "dora-rs==1.1.0" in runs and "dora-rs-cli==1.1.0" in runs, f"job {name} does not pin both"
     assert "secrets." not in text
     for job in jobs.values():
         assert "timeout-minutes" in job

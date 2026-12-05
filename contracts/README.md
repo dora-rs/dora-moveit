@@ -4,7 +4,7 @@ The two data files, `versions.yaml` and `port_types.yaml`, live in [`dora_moveit
 so that they ship inside the installed package. This directory keeps the rules and the change history.
 
 Every interface between dora-moveit's core and what plugs into it has a version, declared once in
-[`versions.yaml`](versions.yaml). Each interface is owned by dora-moveit.
+[`versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml). Each interface is owned by dora-moveit.
 
 ## Version rules
 

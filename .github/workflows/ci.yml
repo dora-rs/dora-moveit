@@ -18,14 +18,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11"]
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Install
         run: |
           uv venv --python ${{ matrix.python }}
-          uv pip install -e dora_moveit -e dora-mujoco pytest
+          uv pip install -e dora_moveit -e dora-mujoco pytest dora-rs==1.1.0 dora-rs-cli==1.1.0
       - name: Unit tests
         run: |
           . .venv/bin/activate
@@ -92,7 +92,7 @@ jobs:
       - name: Install
         run: |
           uv venv --python 3.11
-          uv pip install -e dora_moveit -e dora-mujoco pytest dora-rs-cli==1.1.0
+          uv pip install -e dora_moveit -e dora-mujoco pytest dora-rs==1.1.0 dora-rs-cli==1.1.0
       - name: Dataflow tests
         run: |
           . .venv/bin/activate

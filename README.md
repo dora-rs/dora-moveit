@@ -15,6 +15,8 @@ The core contains no arm of its own. An arm comes as a separate package that des
 
 ## Install
 
+Python 3.11 or newer is required (dora-rs 1.1).
+
 ```bash
 pip install -e dora_moveit -e dora-mujoco
 ```

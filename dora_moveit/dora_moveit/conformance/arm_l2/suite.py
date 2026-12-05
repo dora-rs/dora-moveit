@@ -13,7 +13,7 @@ Tolerances: the executor runs with the sim adapter's ``tolerances`` and the ``--
 the contract defaults with only the ``--set`` overrides applied, so a package cannot loosen its own L2 bar.
 
 ``sim_override`` (selftest only, not a command line option): a node file that replaces the sim adapter's
-``path``/``module`` (its env, inputs and outputs stay), e.g. ``tests/fixtures/stand_ins/sim_frozen.py``; the
+``path``/``module`` (its env, inputs and outputs stay), e.g. ``dora_moveit/tests/conformance/fixtures/stand_ins/sim_frozen.py``; the
 result and the rendered ``render.json`` name it.
 """
 

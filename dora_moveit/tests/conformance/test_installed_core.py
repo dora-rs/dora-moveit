@@ -5,6 +5,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from dora_moveit import identity
 from dora_moveit.conformance import REF_ARM_PACKAGE, cli
 from dora_moveit.conformance.arm_check import static_checks
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched
@@ -51,8 +52,10 @@ def test_report_core_fields(tmp_path):
 
 
 def test_builtin_package_commit_is_core(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "core_identity", lambda pkg_dir=None: {
-        "commit": "c" * 40, "commit_source": "direct_url", "version": "9.9", "path": None})
+    fake = lambda pkg_dir=None: {  # noqa: E731
+        "commit": "c" * 40, "commit_source": "direct_url", "version": "9.9", "path": None}
+    monkeypatch.setattr(cli, "core_identity", fake)
+    monkeypatch.setattr(identity, "core_identity", fake)  # package_commit reads it from there
     rep = _report(tmp_path)
     assert rep["core_commit"] == "c" * 40 and rep["core_commit_source"] == "direct_url"
     assert rep["packages"][0]["commit"] == rep["core_commit"]
