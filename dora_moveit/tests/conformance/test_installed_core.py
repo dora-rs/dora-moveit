@@ -5,7 +5,6 @@ import json
 import subprocess
 from pathlib import Path
 
-from dora_moveit import identity
 from dora_moveit.conformance import REF_ARM_PACKAGE, cli
 from dora_moveit.conformance.arm_check import static_checks
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched
@@ -38,7 +37,7 @@ def test_core_untouched_installed_core(tmp_path, monkeypatch):
     assert got.status == "FAIL" and "mod.py" in got.detail
 
 
-def _report(tmp_path, monkeypatch=None):
+def _report(tmp_path):
     assert cli.main(["check", "--package", "builtin:ref_arm", "--arm", "ref_arm", "--level", "0",
                      "--workspace", str(tmp_path / "ws")]) == 0
     return json.loads((tmp_path / "ws" / "conformance" / "ref_arm" / "report.json").read_text())
@@ -52,10 +51,8 @@ def test_report_core_fields(tmp_path):
 
 
 def test_builtin_package_commit_is_core(tmp_path, monkeypatch):
-    fake = lambda pkg_dir=None: {  # noqa: E731
-        "commit": "c" * 40, "commit_source": "direct_url", "version": "9.9", "path": None}
-    monkeypatch.setattr(cli, "core_identity", fake)
-    monkeypatch.setattr(identity, "core_identity", fake)  # package_commit reads it from there
+    monkeypatch.setattr(cli, "core_identity", lambda pkg_dir=None: {
+        "commit": "c" * 40, "commit_source": "direct_url", "version": "9.9", "path": None})
     rep = _report(tmp_path)
     assert rep["core_commit"] == "c" * 40 and rep["core_commit_source"] == "direct_url"
     assert rep["packages"][0]["commit"] == rep["core_commit"]

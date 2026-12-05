@@ -565,7 +565,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
 
     pkg_records = []
     for p in packages:
-        commit = package_commit(p.root)
+        commit = package_commit(p.root, core_id["commit"])
         pkg_records.append({"name": p.name, "path": str(p.root), "commit": commit,
                             "manifest_version": f"{p.manifest_version[0]}.{p.manifest_version[1]}",
                             "requires": dict(p.requires), "requires_ok": True})  # load_package checked them

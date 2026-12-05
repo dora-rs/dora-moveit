@@ -60,16 +60,17 @@ def core_identity(pkg_dir: Optional[Path] = None) -> Dict[str, Optional[str]]:
     return {"commit": None, "commit_source": None, "version": version, "path": None}
 
 
-def package_commit(root: Path) -> Optional[str]:
+def package_commit(root: Path, core_commit: Optional[str] = None) -> Optional[str]:
     """The commit to record for the package at ``root``.
 
     A builtin package (one that ships inside the core) takes the core's commit, never that of whatever git
-    repository the installed core happens to sit in; any other package takes the HEAD of its own checkout."""
+    repository the installed core happens to sit in; any other package takes the HEAD of its own checkout.
+    ``core_commit`` is the core's commit when the caller already holds it; otherwise it is looked up."""
     from dora_moveit.description.package import BUILTIN_PACKAGES  # late: that module imports the conformance package
 
     resolved = Path(root).resolve()
     if resolved in {Path(d).resolve() for d in BUILTIN_PACKAGES.values()}:
-        return core_identity()["commit"]
+        return core_commit if core_commit is not None else core_identity()["commit"]
     return git_head(root)[0]
 
 

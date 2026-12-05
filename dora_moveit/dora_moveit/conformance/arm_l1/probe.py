@@ -19,16 +19,15 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 from pathlib import Path
 from typing import Optional
 
 import pyarrow as pa
 
-from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS, Arm, Ctx, Player, build  # noqa: E402
-from dora_moveit.controller.messages import DEFAULTS  # noqa: E402
-from dora_moveit.description.arm import load_arm_description  # noqa: E402
+from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS, Arm, Ctx, Player, build
+from dora_moveit.controller.messages import DEFAULTS
+from dora_moveit.description.arm import load_arm_description
 
 FIRST_STATE_TIMEOUT_S = 10.0
 

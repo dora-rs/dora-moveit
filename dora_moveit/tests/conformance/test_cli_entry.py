@@ -29,6 +29,7 @@ def test_probe_and_app_run_as_modules(tmp_path):
     assert probe["args"].startswith("-m dora_moveit.conformance.arm_l1.probe")
     rendered = suite.render_l2([REF_ARM_PACKAGE], "ref_arm", tmp_path / "ws", tmp_path)
     app = next(n for n in yaml.safe_load(rendered.text)["nodes"] if n["id"] == "app")
+    assert app["path"] == sys.executable
     assert app["args"].startswith("-m dora_moveit.conformance.arm_l2.app")
 
 

@@ -179,7 +179,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         "core_commit_source": core["commit_source"],
         "core_version": core["version"],
         "packages": [{"name": _package_name(p), "path": str(p.resolve()),
-                      "commit": package_commit(p)} for p in packages],
+                      "commit": package_commit(p, core["commit"])} for p in packages],
         "arm": args.arm,
         "requested_level": args.level,
         "level": level,

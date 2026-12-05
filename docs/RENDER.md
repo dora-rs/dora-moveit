@@ -114,7 +114,6 @@ python -m dora_moveit.render.compare_cli HAND.yml RENDERED.yml [--no-ignore-pinn
 
 `python tools/render/compare.py ...` still works too.
 
-
 Nodes are matched by id; paths are resolved against each file's directory; a thin wrapper of a core node equals
 `-m dora_moveit.nodes.<node>`; `path: X.py` equals `path: <python>, args: X.py`; inputs, outputs and env are
 compared (`ROBOT_DESCRIPTION` by parsed content); order and comments are ignored. Each difference is one line,

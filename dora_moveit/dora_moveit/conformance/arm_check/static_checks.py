@@ -115,7 +115,8 @@ class CoreSnapshot:
         if self.git is not None and after.git is not None:
             before, now = set(self.git.splitlines()), set(after.git.splitlines())
             return sorted(f"git status: {line}" for line in (before ^ now))
-        a, b = self.files or self._scan(), after.files or self._scan()
+        a = self.files if self.files is not None else self._scan()
+        b = after.files if after.files is not None else self._scan()
         return sorted([f"new file: {k}" for k in b.keys() - a.keys()] + [f"removed file: {k}" for k in a.keys() - b.keys()]
                       + [f"modified file: {k}" for k in a.keys() & b.keys() if a[k] != b[k]])
 

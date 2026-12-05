@@ -101,13 +101,12 @@ def test_package_commit_builtin_in_foreign_repo_agrees_in_render_and_report(tmp_
                              check=True).stdout.strip()
     core_commit = "cd" * 20
     monkeypatch.setitem(package_mod.BUILTIN_PACKAGES, "ref_arm", pkg)
-    monkeypatch.setattr(identity, "core_identity",
-                        lambda pkg_dir=None: {"commit": core_commit, "commit_source": "direct_url",
-                                              "version": "0", "path": None})
-    monkeypatch.setattr(render_mod, "core_identity", identity.core_identity)
-    monkeypatch.setattr(check_cli, "core_identity", identity.core_identity)
+    fake = lambda pkg_dir=None: {"commit": core_commit, "commit_source": "direct_url",  # noqa: E731
+                                 "version": "0", "path": None}
+    monkeypatch.setattr(render_mod, "core_identity", fake)
+    monkeypatch.setattr(check_cli, "core_identity", fake)
 
-    assert identity.package_commit(pkg) == core_commit
+    assert identity.package_commit(pkg, core_commit) == core_commit
     assert identity.package_commit(repo) == foreign  # not a builtin package: its own checkout
 
     ws = tmp_path / "ws"
