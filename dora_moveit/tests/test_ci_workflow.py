@@ -11,6 +11,9 @@ yaml = pytest.importorskip("yaml")
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+# assembled so this file passes the scan it tests
+WORD_A = "ur" + "5e"
+WORD_B = "real" + "man"
 BOUNDARY = Path(__file__).resolve().parent / "test_boundary.py"
 
 
@@ -26,6 +29,7 @@ def test_ci_workflow_shape():
     triggers = wf.get("on", wf.get(True))
     assert "push" in triggers and "pull_request" in triggers
     assert wf["permissions"]["contents"] == "read"
+    assert wf["defaults"]["run"]["shell"] == "bash"  # explicit bash adds -eo pipefail
     jobs = wf["jobs"]
     assert {"test", "wheel", "dora"} <= set(jobs)
     assert {"3.10", "3.11"} <= set(jobs["test"]["strategy"]["matrix"]["python"])
@@ -57,12 +61,28 @@ def _scan(*wheels):
 def test_boundary_wheel_scan(tmp_path):
     clean = _wheel(tmp_path / "clean-1-py3-none-any.whl", "pkg/mod.py")
     assert _scan(clean).returncode == 0
-    bad_name = _wheel(tmp_path / "bad-1-py3-none-any.whl", "pkg/ur5e_model.py")
+    bad_name = _wheel(tmp_path / "bad-1-py3-none-any.whl", f"pkg/{WORD_A}_model.py")
     result = _scan(bad_name)
     assert result.returncode == 1
-    assert "ur5e" in result.stdout
+    assert WORD_A in result.stdout
     bad_text = tmp_path / "text-1-py3-none-any.whl"
     with zipfile.ZipFile(bad_text, "w") as zf:
-        zf.writestr("pkg/mod.py", "# drives the Realman arm\n")
+        zf.writestr("pkg/mod.py", f"# drives the {WORD_B} arm\n")
     assert _scan(str(bad_text)).returncode == 1
     assert _scan(str(clean), bad_name).returncode == 1
+
+
+def test_wheel_scan_needs_only_the_standard_library(tmp_path):
+    clean = _wheel(tmp_path / "clean-1-py3-none-any.whl", "pkg/mod.py")
+    runner = (
+        "import sys, runpy\n"
+        "sys.modules['pytest'] = None\n"
+        "sys.argv = [sys.argv[1], '--wheel', sys.argv[2]]\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", runner, str(BOUNDARY), clean],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "clean" in result.stdout

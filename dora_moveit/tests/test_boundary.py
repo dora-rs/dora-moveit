@@ -6,8 +6,6 @@ import sys
 import zipfile
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[2]
 
 FORBIDDEN = (
@@ -27,6 +25,7 @@ README_END = "<!-- arm-packages:end -->"
 
 
 def _tracked_files():
+    import pytest
     if shutil.which("git") is None:
         pytest.skip("git is not available")
     try:
@@ -99,6 +98,8 @@ def test_no_arm_names_in_the_core():
 
 
 def test_no_vendor_sdk_dependency():
+    import pytest
+
     try:
         import tomllib
     except ModuleNotFoundError:
