@@ -50,9 +50,25 @@ def test_detour_around_box(gen72_op):
     assert not op.planner.is_motion_valid(start, goal)
     traj, status = op.process_plan_request(request(start, goal))
     assert status["success"], status["message"]
+    assert np.allclose(traj[0], start) and np.allclose(traj[-1], goal)
     for a, b in zip(traj[:-1], traj[1:]):
         for q in np.linspace(a, b, max(2, int(np.linalg.norm(b - a) / 0.05) + 1)):
             assert op.planner.is_state_valid(q)
+
+
+@pytest.mark.parametrize("planner", ["rrt_connect", "rrt"])
+def test_path_runs_from_start_to_goal(gen72_op, planner):
+    op, start, goal = gen72_op, home(gen72_op), np.array(GOAL)
+    add(op, BLOCKER)
+    # plain RRT explores poorly in this scene (seeds 1, 2, 9, 11, 13, 17 need seconds or fail), so it runs
+    # the seeds that find a path quickly; RRT-Connect runs all 20
+    seeds = range(20) if planner == "rrt_connect" else (0, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 19)
+    for seed in seeds:
+        np.random.seed(seed)
+        traj, status = op.process_plan_request(request(start, goal, planner=planner))
+        assert status["success"], (seed, status["message"])
+        assert np.allclose(traj[0], start) and np.allclose(traj[-1], goal), seed
+        assert op.planner.is_motion_valid(start, traj[1]), seed
 
 
 def test_goal_in_collision_refused(gen72_op):

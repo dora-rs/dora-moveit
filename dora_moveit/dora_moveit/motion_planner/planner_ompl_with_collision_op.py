@@ -354,6 +354,7 @@ class OMPLPlanner:
         # Initialize two trees
         tree_a = [TreeNode(config=request.start_config, parent_idx=-1)]
         tree_b = [TreeNode(config=request.goal_config, parent_idx=-1)]
+        a_is_start = True  # tree_a is rooted at the start; flipped on every swap
         
         for iteration in range(self.max_iterations):
             # Check timeout
@@ -393,6 +394,8 @@ class OMPLPlanner:
                         
                         # Combine paths
                         path = path_a + list(reversed(path_b))[1:]
+                        if not a_is_start:
+                            path.reverse()  # the combined path runs goal to start
                         path = self.smooth_path(path)
 
                         # Interpolate for smoother visualization
@@ -418,6 +421,7 @@ class OMPLPlanner:
             
             # Swap trees
             tree_a, tree_b = tree_b, tree_a
+            a_is_start = not a_is_start
         
         return PlanResult(
             success=False,
