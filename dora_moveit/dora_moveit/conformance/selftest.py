@@ -25,19 +25,20 @@ import time
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Sequence
 
-import dora_moveit
 
+from dora_moveit.identity import core_identity  # noqa: E402
 from dora_moveit.conformance.arm_check.static_checks import run_static  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import UsageError  # noqa: E402
 from dora_moveit.conformance.arm_l2.checks import load_record  # noqa: E402
 from dora_moveit.conformance.arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.conformance import REF_ARM_PACKAGE  # noqa: E402
 
-CORE_ROOT = Path(dora_moveit.__file__).resolve().parents[2]  # a later change replaces this with the core's identity
+_CHECKOUT = core_identity()["path"]  # None unless this is a source checkout
+CORE_ROOT = Path(_CHECKOUT) if _CHECKOUT else None
 REF = REF_ARM_PACKAGE
 ARM = "ref_arm"
 # the fixtures (bad packages, stand-in simulators) live with the tests, in a source checkout only
-FIXTURES = CORE_ROOT / "dora_moveit" / "tests" / "conformance" / "fixtures"
+FIXTURES = (CORE_ROOT / "dora_moveit" / "tests" / "conformance" / "fixtures" if CORE_ROOT else Path("fixtures"))
 BAD = FIXTURES / "bad_packages"
 STAND_INS = FIXTURES / "stand_ins"
 
@@ -117,7 +118,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--level", action="append", type=int, choices=(0, 2), help="only the cases of these levels")
     p.add_argument("--case", action="append", choices=[c.name for c in CASES], help="only these cases")
     args = p.parse_args(argv)
-    if not BAD.is_dir() or not STAND_INS.is_dir():
+    if CORE_ROOT is None or not BAD.is_dir() or not STAND_INS.is_dir():
         print("error: the selftest needs the bad-package and stand-in fixtures, which are in a source checkout "
               f"of the core only (not found: {FIXTURES}); run it from a source checkout", file=sys.stderr)
         return 2

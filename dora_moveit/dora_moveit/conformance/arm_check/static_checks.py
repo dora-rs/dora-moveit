@@ -28,6 +28,7 @@ from dora_moveit.render.render import (
 from dora_moveit.render.wiring import SKELETON, check_safety_wiring, dataflow_problems, edges
 
 from dora_moveit.conformance.arm_check.report import Check
+from dora_moveit.identity import core_identity, core_package_dirs
 
 # The wiring checks (check_safety_wiring, dataflow_problems) are the renderer's: render_flow refuses a flow that fails
 # them, and L0 runs them again on every flow it renders.
@@ -79,19 +80,42 @@ def _mtimes(root: Path) -> Dict[str, Tuple[int, int]]:
 
 
 class CoreSnapshot:
-    """The core checkout as it is now: ``git status --porcelain --untracked-files=all`` (ignored files do not
-    count), or, when it is not a git checkout, the modification times of its files outside ``__pycache__``."""
+    """The core as it is now. A source checkout: ``git status --porcelain --untracked-files=all`` (ignored files do
+    not count), or, when it is not a git checkout, the modification times of its files outside ``__pycache__``.
+    An installed core (``of_core()`` without a checkout): the modification times of the files of the installed
+    packages, never git (the environment may sit inside some other repository)."""
 
-    def __init__(self, root: Path):
-        self.root = Path(root)
-        self.git = _git_status(self.root)
-        self.files = None if self.git is not None else _mtimes(self.root)
+    def __init__(self, root: Optional[Path] = None, package_dirs: Optional[Sequence[Path]] = None):
+        self.package_dirs = [Path(d) for d in package_dirs] if package_dirs is not None else None
+        self.root = Path(root) if root is not None else (self.package_dirs[0] if self.package_dirs else Path("."))
+        self.git = None if self.package_dirs is not None else _git_status(self.root)
+        self.files = self._scan() if self.git is None else None
+
+    @classmethod
+    def of_core(cls) -> "CoreSnapshot":
+        """The core running now: its checkout when it is one, else its installed package directories."""
+        path = core_identity()["path"]
+        if path is not None:
+            return cls(Path(path))
+        return cls(package_dirs=core_package_dirs())
+
+    @property
+    def label(self) -> str:
+        return ", ".join(str(d) for d in self.package_dirs) if self.package_dirs is not None else str(self.root)
+
+    def _scan(self) -> Dict[str, Tuple[int, int]]:
+        if self.package_dirs is None:
+            return _mtimes(self.root)
+        snap: Dict[str, Tuple[int, int]] = {}
+        for d in self.package_dirs:
+            snap.update({f"{d.name}/{k}": v for k, v in _mtimes(d).items()})
+        return snap
 
     def diff(self, after: "CoreSnapshot") -> List[str]:
         if self.git is not None and after.git is not None:
             before, now = set(self.git.splitlines()), set(after.git.splitlines())
             return sorted(f"git status: {line}" for line in (before ^ now))
-        a, b = self.files or _mtimes(self.root), after.files or _mtimes(self.root)
+        a, b = self.files or self._scan(), after.files or self._scan()
         return sorted([f"new file: {k}" for k in b.keys() - a.keys()] + [f"removed file: {k}" for k in a.keys() - b.keys()]
                       + [f"modified file: {k}" for k in a.keys() & b.keys() if a[k] != b[k]])
 
@@ -254,20 +278,21 @@ def check_ports(flows: Mapping[str, Rendered]) -> Check:
 
 
 def core_untouched(before: CoreSnapshot, after: CoreSnapshot) -> Check:
-    """``static.core_untouched`` from two snapshots of the core checkout."""
+    """``static.core_untouched`` from two snapshots of the core (checkout or installed packages)."""
     changed = before.diff(after)
     mode = "git status" if before.git is not None else "file modification times"
     return (Check("static.core_untouched", "FAIL", "the core checkout changed during the checks: "
                   + "; ".join(changed[:10]))
-            if changed else Check("static.core_untouched", "PASS", f"{before.root} unchanged ({mode})"))
+            if changed else Check("static.core_untouched", "PASS", f"{before.label} unchanged ({mode})"))
 
 
-def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_root: Path,
+def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_root: Optional[Path],
                         overrides: Optional[Mapping[str, float]] = None,
                         core_check: bool = True) -> Tuple[List[Check], Dict[str, str]]:
-    """The checks and ``{flow: render id}`` of the flows rendered. ``core_check=False``: no
+    """The checks and ``{flow: render id}`` of the flows rendered. ``core_root`` None: the core running now (``CoreSnapshot.of_core``). ``core_check=False``: no
     ``static.core_untouched`` (the caller snapshots the core around a longer run, as ``cli.py`` does for L1/L2)."""
-    before = CoreSnapshot(core_root)
+    snapshot = (lambda: CoreSnapshot(core_root)) if core_root is not None else CoreSnapshot.of_core
+    before = snapshot()
     checks: List[Check] = []
     renders: Dict[str, str] = {}
     rest = ["static.description", "static.adapters", "static.apps", "static.render", "static.safety_wiring",
@@ -324,13 +349,13 @@ def run_static_detailed(paths: Sequence[Path], arm: str, workspace: Path, core_r
                                                               f"in {len(flows)} flow(s)"
                                    + "".join(f"; note: {x}" for x in notes)))
     if core_check:
-        checks.append(core_untouched(before, CoreSnapshot(core_root)))
+        checks.append(core_untouched(before, snapshot()))
     order = ["static.manifest", "static.description", "static.adapters", "static.apps", "static.render",
              "static.safety_wiring", "static.ports", "static.safety_env", "static.core_untouched"]
     checks.sort(key=lambda c: order.index(c.id))
     return checks, renders
 
 
-def run_static(packages: Sequence[Path], arm: str, workspace: Path, core_root: Path,
+def run_static(packages: Sequence[Path], arm: str, workspace: Path, core_root: Optional[Path],
                overrides: Optional[Mapping[str, float]] = None) -> List[Check]:
     return run_static_detailed(packages, arm, workspace, core_root, overrides)[0]

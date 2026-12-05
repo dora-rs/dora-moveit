@@ -34,7 +34,7 @@ def test_core_untouched_covers_l1_and_l2(tmp_path, monkeypatch, capsys):
     core = tmp_path / "core"
     core.mkdir()
     subprocess.run(["git", "-C", str(core), "init", "-q"], check=True)
-    monkeypatch.setattr(run, "CORE_ROOT", core)
+    monkeypatch.setattr(run.CoreSnapshot, "of_core", classmethod(lambda cls: cls(core)))
 
     def writing_l2(*args, **kwargs):
         (core / "stray_from_l2.txt").write_text("x")
@@ -55,7 +55,7 @@ def test_core_untouched_passes_a_clean_run(tmp_path, monkeypatch):
     core = tmp_path / "core"
     core.mkdir()
     subprocess.run(["git", "-C", str(core), "init", "-q"], check=True)
-    monkeypatch.setattr(run, "CORE_ROOT", core)
+    monkeypatch.setattr(run.CoreSnapshot, "of_core", classmethod(lambda cls: cls(core)))
     monkeypatch.setattr(run, "run_level1", _pass_l1)
     assert _main(tmp_path, 1) == 0
     assert _report(tmp_path)["level"] == "L1"

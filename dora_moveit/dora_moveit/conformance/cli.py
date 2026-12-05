@@ -22,7 +22,7 @@ reached is the last of an unbroken run of levels with every check PASS.
 reads and L2 judges with it. Both judge with the contract defaults + ``--set`` only: an adapter's own
 ``tolerances`` go into the executor's env, never into a judge.
 
-``static.core_untouched`` compares the core checkout before L0 and after the last level, so it covers the dora runs
+``static.core_untouched`` compares the core (its checkout, or the installed packages' files) before L0 and after the last level, so it covers the dora runs
 of L1 and L2 too. An unexpected error inside L1 or L2 makes that level FAIL with the error as detail; the report
 is still written.
 """
@@ -38,8 +38,6 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import dora_moveit
-
 from dora_moveit.conformance.arm_check.report import Check, git_commit, level_of, write_report  # noqa: E402
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import UsageError as L1UsageError  # noqa: E402
@@ -48,12 +46,9 @@ from dora_moveit.conformance.arm_l2.checks import L2_IDS  # noqa: E402
 from dora_moveit.conformance.arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
 from dora_moveit.description.package import (  # noqa: E402
-    Adapter, Package, PackageError, load_package, resolve_package_arg)
+    Adapter, BUILTIN_PACKAGES, Package, PackageError, load_package, resolve_package_arg)
+from dora_moveit.identity import core_identity  # noqa: E402
 from dora_moveit.render.render import RenderError, _Expander  # noqa: E402
-
-# the core checkout's root; a later change replaces this with the installed core's identity
-CORE_ROOT = Path(dora_moveit.__file__).resolve().parents[2]
-
 
 class UsageError(Exception):
     pass
@@ -137,8 +132,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     packages: List[Path] = [resolve_package_arg(p) for p in args.package]
 
     # static.core_untouched covers the whole run: L0, and the dora runs of L1 and L2 (incl. the core's L2 app)
-    core_before = CoreSnapshot(CORE_ROOT)
-    l0, renders = run_static_detailed(packages, args.arm, workspace, CORE_ROOT, overrides, core_check=False)
+    core_before = CoreSnapshot.of_core()
+    l0, renders = run_static_detailed(packages, args.arm, workspace, None, overrides, core_check=False)
     for c in l0:
         _say(c)
     by_level: Dict[int, List[Check]] = {0: l0}
@@ -171,16 +166,21 @@ def cmd_check(args: argparse.Namespace) -> int:
             _say(c)
         if l2_report.get("render_id"):
             renders[f"l2_{args.arm}"] = l2_report["render_id"]
-    core_check = core_untouched(core_before, CoreSnapshot(CORE_ROOT))
+    core_check = core_untouched(core_before, CoreSnapshot.of_core())
     l0.append(core_check)
     _say(core_check)
     level = level_of(by_level)
     print(f"level: {level}", flush=True)
 
+    core = core_identity()
+    builtin = {Path(d).resolve() for d in BUILTIN_PACKAGES.values()}
     payload = {
         "tool": "dora-moveit conformance check",
-        "core_commit": git_commit(CORE_ROOT),
-        "packages": [{"name": _package_name(p), "path": str(p.resolve()), "commit": git_commit(p)} for p in packages],
+        "core_commit": core["commit"],
+        "core_commit_source": core["commit_source"],
+        "core_version": core["version"],
+        "packages": [{"name": _package_name(p), "path": str(p.resolve()),
+                      "commit": core["commit"] if p.resolve() in builtin else git_commit(p)} for p in packages],
         "arm": args.arm,
         "requested_level": args.level,
         "level": level,
