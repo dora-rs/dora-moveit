@@ -27,11 +27,8 @@ def test_plain_path_unchanged(tmp_path, monkeypatch):
 
 
 def test_render_cli_unknown_builtin_exits_2(capsys):
-    import importlib.util
-    root = Path(__file__).resolve().parents[3]
-    spec = importlib.util.spec_from_file_location("render_cli", root / "tools" / "render" / "render.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    from dora_moveit.render import cli as mod
+
     assert mod.main(["--package", "builtin:foo", "--list"]) == 2
     err = capsys.readouterr().err
     assert err.strip().count("\n") == 0 and "known: ref_arm" in err

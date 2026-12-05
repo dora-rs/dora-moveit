@@ -1,10 +1,10 @@
-"""Render a dora dataflow from robot packages (manifest 1.1); see README.md here and docs/INTEGRATION.md.
+"""Render a dora dataflow from robot packages (manifest 1.1); see docs/RENDER.md and docs/INTEGRATION.md.
 
-    python tools/render/render.py --package DIR [--package DIR ...] --workspace DIR --flow NAME [--set NAME=VALUE ...]
-    python tools/render/render.py --package DIR ... --workspace DIR [--arm ARM] --adapter ADAPTER --app APP
-                                  [--fragment NAME ...] [--planner simple|ompl] [--name NAME] [--set ...]
-    python tools/render/render.py ... --check              # render in memory only, write nothing
-    python tools/render/render.py --list --package DIR     # what the packages provide
+    dora-moveit-render --package DIR [--package DIR ...] --workspace DIR --flow NAME [--set NAME=VALUE ...]
+    dora-moveit-render --package DIR ... --workspace DIR [--arm ARM] --adapter ADAPTER --app APP
+                       [--fragment NAME ...] [--planner simple|ompl] [--name NAME] [--set ...]
+    dora-moveit-render ... --check              # render in memory only, write nothing
+    dora-moveit-render --list --package DIR     # what the packages provide
 
 Writes <workspace>/flows/<name>/<name>.gen.yml and render.json. Exit 0: written (or checked / listed);
 2: package or argument error, one line on stderr; 1: the files could not be written.
@@ -27,7 +27,7 @@ from dora_moveit.render.render import (
     write_rendered,
 )
 
-PROG = "render.py"
+PROG = "dora-moveit-render"
 
 
 class UsageError(Exception):

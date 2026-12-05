@@ -17,7 +17,6 @@ from dora_moveit.render.render import FlowRequest, find, render_flow, request_fr
 
 REPO = Path(__file__).resolve().parents[3]
 REF_PKG_DIR = REF_ARM_PACKAGE
-CLI = REPO / "tools" / "render" / "compare.py"
 
 PLANNER_WRAPPER = textwrap.dedent("""\
     import os
@@ -42,9 +41,8 @@ def flow(path: Path, nodes) -> Path:
 
 
 def cli():
-    spec = importlib.util.spec_from_file_location("compare_cli_under_test", CLI)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    from dora_moveit.render import compare_cli as mod
+
     return mod
 
 

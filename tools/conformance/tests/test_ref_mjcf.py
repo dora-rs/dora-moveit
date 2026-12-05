@@ -6,10 +6,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 PKG = REF_ARM_PACKAGE
-sys.path.insert(0, str(ROOT / "tools" / "description"))
 
 from dora_moveit.description.arm import load_arm_description  # noqa: E402
-from to_mjcf import arm_to_mjcf  # noqa: E402
+from dora_moveit.description.tools.to_mjcf import arm_to_mjcf  # noqa: E402
 
 try:
     import mujoco

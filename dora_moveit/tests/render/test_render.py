@@ -26,7 +26,6 @@ from dora_moveit.render.render import (
 
 REPO = Path(__file__).resolve().parents[3]
 REF_PKG_DIR = REF_ARM_PACKAGE
-CLI = REPO / "tools" / "render" / "render.py"
 PKG_1_0 = REPO / "dora_moveit" / "tests" / "description" / "fixtures" / "pkg_ok"
 
 MOVES = {"path": "apps/moves.py", "uses": ["move_group"],
@@ -34,9 +33,8 @@ MOVES = {"path": "apps/moves.py", "uses": ["move_group"],
 
 
 def cli():
-    spec = importlib.util.spec_from_file_location("render_cli_under_test", CLI)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    from dora_moveit.render import cli as mod
+
     return mod
 
 
@@ -572,7 +570,7 @@ def test_cli_usage_errors_exit_2(tmp_path, capsys):
                    "--set", "NOEQUALS"]) == 2
     assert m.main(["--package", str(tmp_path / "nowhere"), "--workspace", str(tmp_path), "--flow", "x"]) == 2
     for line in capsys.readouterr().err.strip().splitlines():
-        assert line.startswith(("render.py: ", "/"))
+        assert line.startswith(("dora-moveit-render: ", "/"))
 
 
 def test_cli_explicit_form_matches_preset(tmp_path):

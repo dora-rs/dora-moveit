@@ -1,6 +1,6 @@
 """Compare two dora dataflows by meaning (a hand-written one against a rendered one).
 
-    python tools/render/compare.py A.yml B.yml [--no-ignore-pinned-defaults]
+    python -m dora_moveit.render.compare_cli A.yml B.yml [--no-ignore-pinned-defaults]
 
 One line per difference on stdout: ``<node id>: <field>: <a's value> != <b's value>``. Pinned defaults (a core
 variable only the renderer writes, with the value the node uses anyway) are printed as ``pinned default: ...``

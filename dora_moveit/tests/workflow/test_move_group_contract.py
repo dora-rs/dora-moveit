@@ -291,7 +291,7 @@ def test_planning_scene_single_chain(ref_arm_description_env):
 # ------------------------------------------------------------------ boundary
 
 LAYOUT_TOKENS = ("ARM_QPOS_START", "NUM_ACTUATORS", "ARM_ACTUATOR_START", "joints[13")
-LAYOUT_EXEMPT = {CORE / "description" / "legacy.py"}  # its docstring says these fields are dropped
+LAYOUT_EXEMPT = {CORE / "description" / "legacy.py", CORE / "description" / "tools" / "from_config.py"}  # docstrings say these fields are dropped
 
 
 def test_no_layout_fields_in_core():

@@ -13,6 +13,9 @@ dependencies = [
     "scipy >= 1.7.0",
 ]
 
+[project.scripts]
+dora-moveit-render = "dora_moveit.render.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest >= 7.0", "ruff >= 0.9.0"]
 

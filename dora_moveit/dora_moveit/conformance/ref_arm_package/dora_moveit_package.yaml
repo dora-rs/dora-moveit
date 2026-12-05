@@ -25,7 +25,7 @@ provides:
       env: {REF_ENABLE: "0"}
       module: dora_moveit.controller.reference_setpoint
       inputs: {tick: dora/timer/millis/20}
-    ref_sim:                        # MuJoCo model generated from the arm description (tools/description/to_mjcf.py)
+    ref_sim:                        # MuJoCo model generated from the arm description (dora_moveit.description.tools.to_mjcf)
       arm: ref_arm
       kind: sim
       mode: setpoint

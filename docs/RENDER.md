@@ -1,18 +1,18 @@
-# tools/render: render a dataflow from robot packages
+# dora-moveit-render: render a dataflow from robot packages
 
-`render.py` turns a package's manifest 1.1 declarations (`provides.adapters`, `apps`, `fragments`, `flows`; see
-[`docs/INTEGRATION.md`](../../docs/INTEGRATION.md)) into a dora dataflow: the package's adapter node (`arm`) and
+`dora-moveit-render` turns a package's manifest 1.1 declarations (`provides.adapters`, `apps`, `fragments`, `flows`; see
+[`INTEGRATION.md`](INTEGRATION.md)) into a dora dataflow: the package's adapter node (`arm`) and
 application (`app`), and the core's backbone behind the safety gate. It is a thin command line around
 `dora_moveit.render.render` (the library, also used by the conformance checks).
 
 ```bash
 # a preset from provides.flows
-python tools/render/render.py --package DIR [--package DIR ...] --workspace WS --flow NAME [--set NAME=VALUE ...]
+dora-moveit-render --package DIR [--package DIR ...] --workspace WS --flow NAME [--set NAME=VALUE ...]
 # the same, field by field (the result is the same as the preset's)
-python tools/render/render.py --package DIR ... --workspace WS [--arm ARM] --adapter ADAPTER --app APP \
+dora-moveit-render --package DIR ... --workspace WS [--arm ARM] --adapter ADAPTER --app APP \
     [--fragment NAME ...] [--planner simple|ompl] [--name NAME] [--set NAME=VALUE ...]
-python tools/render/render.py ... --check           # render in memory only, write nothing
-python tools/render/render.py --list --package DIR  # arms, adapters, apps, fragments and flows of the packages
+dora-moveit-render ... --check           # render in memory only, write nothing
+dora-moveit-render --list --package DIR  # arms, adapters, apps, fragments and flows of the packages
 ```
 
 Output, in `WS/flows/<name>/` (the core and package checkouts are only read):
@@ -62,7 +62,7 @@ on stderr; 1 the files could not be written.
   tolerance is refused, because the executor does not read it. Nothing written into a node comes from the
   environment of the shell that renders, with one exception: `DORA_MOVEIT_CONTRACTS`, when set, chooses the
   contracts directory the renderer loads packages and versions against and writes into the core nodes
-  (`contracts_dir()`; `compare.py` and the conformance checks read it the same way); unset, it is the core
+  (`contracts_dir()`; the compare tool and the conformance checks read it the same way); unset, it is the core
   checkout's `contracts/`. Dora hands the shell's environment to every node, so the values written in the file
   are what override it (a read-only adapter's `ENABLE: "0"`, say). A variable an adapter lists in `pinned` must
   be in its `env`.
@@ -104,11 +104,12 @@ depends on the shell, for example on `VIRTUAL_ENV`. Other executables stay as th
 
 Tests: `dora_moveit/tests/render/` (the reference arm package `dora_moveit/dora_moveit/conformance/ref_arm_package` is the fixture).
 
-## compare.py: is a hand-written flow the same as the rendered one?
+## compare: is a hand-written flow the same as the rendered one?
 
 ```bash
-python tools/render/compare.py HAND.yml RENDERED.yml [--no-ignore-pinned-defaults]
+python -m dora_moveit.render.compare_cli HAND.yml RENDERED.yml [--no-ignore-pinned-defaults]
 ```
+
 
 Nodes are matched by id; paths are resolved against each file's directory; a thin wrapper of a core node equals
 `-m dora_moveit.nodes.<node>`; `path: X.py` equals `path: <python>, args: X.py`; inputs, outputs and env are

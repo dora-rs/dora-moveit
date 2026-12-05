@@ -414,7 +414,7 @@ adapter.
 ### Render a flow
 
 ```bash
-python tools/render/render.py --list --package PKG
+dora-moveit-render --list --package PKG
 ```
 ```
 package ref-arm-package (PKG), manifest 1.1
@@ -426,7 +426,7 @@ package ref-arm-package (PKG), manifest 1.1
 ```
 
 ```bash
-python tools/render/render.py --package PKG --workspace WS --flow ref_sim
+dora-moveit-render --package PKG --workspace WS --flow ref_sim
 ```
 ```
 render id: <16 hex digits>  wrote WS/flows/ref_sim/ref_sim.gen.yml
@@ -436,7 +436,7 @@ This writes `WS/flows/ref_sim/ref_sim.gen.yml` and `render.json` next to it; run
 (it works from any directory: every node path is absolute). `--check` renders in memory and writes nothing:
 
 ```bash
-python tools/render/render.py --package PKG --workspace WS --check --flow ref_fake
+dora-moveit-render --package PKG --workspace WS --check --flow ref_fake
 ```
 ```
 render id: <16 hex digits>  flow: ref_fake  (checked, not written)
@@ -462,7 +462,7 @@ What the generated file is like:
   `env`, and `ROBOT_CONFIG_MODULE: ""` on a MoveGroup app. dora hands the shell's environment to every node; the
   explicit values override it. The one variable the renderer itself reads is `DORA_MOVEIT_CONTRACTS`: when set,
   it chooses the contracts directory packages are checked against and the core nodes are given (unset: the core
-  checkout's `contracts/`); `compare.py` and the conformance checks read it the same way. Rendering
+  checkout's `contracts/`); the compare tool and the conformance checks read it the same way. Rendering
   `ref_read` with `REF_ENABLE=1` exported still gives `REF_ENABLE: '0'` in the `arm` env. For the same reason, a
   shell variable with the name of an app variable no longer changes it: use `--set`, and a separate workspace
   if you want two variants side by side.
@@ -477,9 +477,9 @@ What the generated file is like:
   different Python.
 - A package with a 1.0 manifest (no `provides.adapters`) is refused with "declares no adapter nodes".
 
-A hand-written dataflow can be compared with a rendered one: `python tools/render/compare.py HAND.yml
+A hand-written dataflow can be compared with a rendered one: `python -m dora_moveit.render.compare_cli HAND.yml
 RENDERED.yml` prints one line per difference and exits 1 if there are any. More in
-[`tools/render/README.md`](../tools/render/README.md).
+[`docs/RENDER.md`](RENDER.md).
 
 ### Check a package
 

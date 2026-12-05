@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a MuJoCo model (MJCF) from an arm description.
 
-Usage: python tools/description/to_mjcf.py <arm.yaml> -o <out.xml>
+Usage: python -m dora_moveit.description.tools.to_mjcf <arm.yaml> -o <out.xml>
 
 One hinge per joint (axis from the description, local Z when it has none, range from the limits), one capsule per
 link (from the joint's origin to the next joint's origin; the last link ends at the tool), one position actuator per
