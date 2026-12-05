@@ -60,6 +60,7 @@ dora-mujoco/           # MuJoCo simulation node
 contracts/             # The arm controller contract and its schemas
 docs/                  # Integration guide, arm description, contract
 tools/
+  render/              # forwards to dora-moveit-render and the compare tool
   conformance/         # run.py check: L0 static, L1 fake arm, L2 MuJoCo conformance of an arm package
 ```
 
@@ -130,7 +131,7 @@ See [`dora_moveit/dora_moveit/config.py`](dora_moveit/dora_moveit/config.py) for
 
 ## Tools for robot packages
 
-- [`dora-moveit-render`](docs/RENDER.md) renders a dataflow (`.gen.yml` plus a `render.json` record)
+- [`dora-moveit-render`](docs/RENDER.md) (`tools/render/render.py` forwards to it) renders a dataflow (`.gen.yml` plus a `render.json` record)
   from a package's manifest 1.1: the package's adapter node and app, and the core backbone behind the safety gate.
 - [`tools/conformance/run.py check`](tools/conformance/README.md) checks that an arm package fits the core:
   L0 static checks, L1 the adapter against the arm controller contract on fake hardware, L2 an end-to-end run in

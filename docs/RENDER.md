@@ -15,6 +15,8 @@ dora-moveit-render ... --check           # render in memory only, write nothing
 dora-moveit-render --list --package DIR  # arms, adapters, apps, fragments and flows of the packages
 ```
 
+The old form, `python tools/render/render.py ...`, still works (it forwards to the same command).
+
 Output, in `WS/flows/<name>/` (the core and package checkouts are only read):
 
 - `<name>.gen.yml`: the dataflow. Line 1 is `# render id: <16 hex digits>`, then a do-not-edit note and the command
@@ -109,6 +111,8 @@ Tests: `dora_moveit/tests/render/` (the reference arm package `dora_moveit/dora_
 ```bash
 python -m dora_moveit.render.compare_cli HAND.yml RENDERED.yml [--no-ignore-pinned-defaults]
 ```
+
+`python tools/render/compare.py ...` still works too.
 
 
 Nodes are matched by id; paths are resolved against each file's directory; a thin wrapper of a core node equals
