@@ -19,7 +19,7 @@ How the core's commands are carried out:
   and ``kv`` are put back and ``ctrl`` stays at that position. Holding the position measured when the hold began
   would make a moving arm overshoot and come back, and it would still move after its stop was confirmed.
   Why ``kv`` is off: with ``ctrl`` at the measured position the servo's force is ``-kv * qvel``, which on a stiff
-  servo (LM3's wrist: kv 250 against a 20 N*m force limit) is clamped to the force limit. MuJoCo integrates a
+  servo (e.g. a wrist joint: kv 250 against a 20 N*m force limit) is clamped to the force limit. MuJoCo integrates a
   clamped force explicitly (no velocity derivative), and on a light joint (inertia far below ``timestep * kv``) it
   turns the velocity around every physics step: a cycle of a few rad/s that outlasts the brake and the hold. The
   joint damping is never clamped and always integrated implicitly.

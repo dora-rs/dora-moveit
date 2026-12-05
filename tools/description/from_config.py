@@ -2,7 +2,7 @@
 """Write an arm description (YAML) from an existing RobotConfig class.
 
 Usage: python tools/description/from_config.py <config module> <arm name> <out.arm.yaml>
-Example: python tools/description/from_config.py move_group_demo.config.gen72 gen72 gen72.arm.yaml
+Example: python tools/description/from_config.py my_robot.config.my_arm my_arm my_arm.arm.yaml
 
 The module must be importable (pip install -e the example). The result is checked by loading it back;
 simulation layout fields (ARM_QPOS_START, NUM_ACTUATORS, ...) are not part of a description and are dropped.

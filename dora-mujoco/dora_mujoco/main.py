@@ -129,13 +129,16 @@ class IMUSensor:
 
         # Find robot body for IMU
         self.body_id = -1
-        robot_name = os.getenv("ROBOT_BODY_NAME", "hunter_base")
-        for i in range(model.nbody):
-            name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i)
-            if name and (robot_name in name or "chassis" in (name or "") or "base" in (name or "")):
-                self.body_id = i
-                print(f"  [IMU] Found body '{name}' (id={i})")
-                break
+        # ROBOT_BODY_NAME (if set) is tried first; otherwise a body named like a chassis or base.
+        robot_name = os.getenv("ROBOT_BODY_NAME")
+        names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i) or "" for i in range(model.nbody)]
+        candidates = []
+        if robot_name:
+            candidates += [i for i, n in enumerate(names) if robot_name in n]
+        candidates += [i for i, n in enumerate(names) if "chassis" in n or "base" in n]
+        if candidates:
+            self.body_id = candidates[0]
+            print(f"  [IMU] Found body '{names[self.body_id]}' (id={self.body_id})")
         if self.body_id < 0:
             self.body_id = 1
             print(f"  [IMU] WARNING: body not found, using body 1")
@@ -217,7 +220,7 @@ class GraspWeld:
         # GRASP_SNAP_AXIAL=1: on latch, snap the object onto the gripper's approach axis
         # (zero the two lateral components of the captured relative offset, keep the axial
         # one). Use when the arm grasps slightly off-centre and that lateral error would
-        # otherwise be frozen into the carry, throwing off the place (e.g. ur5e ~8 cm).
+        # otherwise be frozen into the carry, throwing off the place (several cm).
         self.snap_axial = os.getenv("GRASP_SNAP_AXIAL", "0") == "1"
         # midpoint decides closed vs open regardless of which extreme is "closed"
         self._mid = 0.5 * (self.close_ctrl + self.open_ctrl)
@@ -356,15 +359,6 @@ class MuJoCoSimulator:
         else:
             mujoco.mj_resetData(self.model, self.data)
 
-            # Set initial safe configuration for LM3 (6-DOF)
-            if self.num_joints == 6:
-                safe_config = np.array([0.0, -1.57, 1.57, 0.0, 0.0, 0.0])
-                for i in range(self.num_joints):
-                    self.data.qpos[i] = safe_config[i]
-                    self.data.ctrl[i] = safe_config[i]
-                print("  Initialized with LM3 SAFE_CONFIG")
-            # For other robots, keep zero configuration
-
         # Forward kinematics to update positions
         mujoco.mj_forward(self.model, self.data)
         
@@ -447,11 +441,11 @@ class MuJoCoSimulator:
         # Virtual spring on freejoint yaw to keep a mobile CAR BASE facing straight.
         # Disabled in NAV_MODE (dora-nav lateral controller handles path following).
         # Set DISABLE_BASE_SPRING=1 when the first freejoint is a LIGHT free object that
-        # the spring would destabilize: e.g. the ur5e scene's free ball, where -2000*yaw
+        # the spring would destabilize: e.g. a scene whose first freejoint is a free ball, where -2000*yaw
         # explodes its rotational DOF ("Nan/Inf/huge value in QACC at DOF 3") so MuJoCo
         # auto-resets the whole sim to qpos0 every few ms — silently pinning the arm at
-        # zero config so it never reaches the object. (The so101/rebot cube/box sit at
-        # y=0 with ~zero spring force, so they leave the spring on.)
+        # zero config so it never reaches the object. (A free cube or box at
+        # y=0 has ~zero spring force, so such scenes can leave the spring on.)
         if (os.getenv("DISABLE_BASE_SPRING", "0") != "1"
                 and not self.nav_mode and self.model.njnt > 0 and self.model.jnt_type[0] == 0):
             # Yaw spring: extract yaw from quaternion (qpos[3:7])

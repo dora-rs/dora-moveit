@@ -36,7 +36,7 @@ class RobotConfig(Protocol):
     """Protocol that all robot configurations must satisfy.
 
     Library operators access the config through this interface.
-    Implement this for your specific robot (GEN72, LM3, UR5, etc.).
+    Implement this for your specific robot (a 6-DOF arm, a 7-DOF arm, etc.).
     """
 
     NUM_JOINTS: int
@@ -136,12 +136,11 @@ def load_config(env_var: str = "ROBOT_CONFIG_MODULE"):
     is an error.
 
     The env var should point to a Python module containing a class whose name
-    ends with 'Config' (e.g., 'GEN72Config', 'LM3Config'). The module must
+    ends with 'Config' (e.g., 'MyArmConfig'). The module must
     be importable from the current Python environment (pip install -e).
 
     Examples:
-        ROBOT_CONFIG_MODULE=hunter_arm_demo.config.gen72
-        ROBOT_CONFIG_MODULE=lebai_demo.config.lm3
+        ROBOT_CONFIG_MODULE=my_robot.config.my_arm
 
     Caches the result per-process — subsequent calls return the same class.
 
@@ -203,7 +202,7 @@ def load_config(env_var: str = "ROBOT_CONFIG_MODULE"):
     if config_class is None:
         raise RuntimeError(
             f"No class ending with 'Config' found in module '{module_path}'. "
-            f"Expected a class like GEN72Config, LM3Config, etc."
+            f"Expected a class like MyArmConfig, etc."
         )
 
     _cached_config = config_class
