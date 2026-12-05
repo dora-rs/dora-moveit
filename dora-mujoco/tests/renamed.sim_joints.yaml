@@ -1,0 +1,7 @@
+# Test fixture for the renamed copy of the reference model (test_arm_adapter.py writes it: joints j1..j4 renamed to
+# axis_a..axis_d): the reference arm description's joint names to the copy's joint names.
+main:
+  j1: axis_a
+  j2: axis_b
+  j3: axis_c
+  j4: axis_d

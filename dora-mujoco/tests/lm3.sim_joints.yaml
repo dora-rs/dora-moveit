@@ -1,8 +1,0 @@
-# Test fixture: the LM3 description's joint names (joint1..joint6) to the names in examples/lebai_lm3/models/lm3.xml.
-main:
-  joint1: joint_1
-  joint2: joint_2
-  joint3: joint_3
-  joint4: joint_4
-  joint5: joint_5
-  joint6: joint_6
