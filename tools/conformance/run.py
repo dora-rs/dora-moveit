@@ -48,7 +48,8 @@ from arm_l1.run import run_l1  # noqa: E402
 from arm_l2.checks import L2_IDS  # noqa: E402
 from arm_l2.suite import run_l2  # noqa: E402
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
-from dora_moveit.description.package import Adapter, Package, load_package  # noqa: E402
+from dora_moveit.description.package import (  # noqa: E402
+    Adapter, Package, PackageError, load_package, resolve_package_arg)
 from dora_moveit.render.render import RenderError, _Expander  # noqa: E402
 
 CORE_ROOT = HERE.parents[1]
@@ -133,7 +134,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     overrides = parse_overrides(args.overrides)
     workspace = Path(args.workspace).resolve()
     work = Path(args.work).resolve() if args.work else workspace / "conformance" / args.arm
-    packages: List[Path] = [Path(p) for p in args.package]
+    packages: List[Path] = [resolve_package_arg(p) for p in args.package]
 
     # static.core_untouched covers the whole run: L0, and the dora runs of L1 and L2 (incl. the core's L2 app)
     core_before = CoreSnapshot(CORE_ROOT)
@@ -220,7 +221,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = p.parse_args(argv)
     try:
         return cmd_check(args)
-    except UsageError as exc:
+    except (UsageError, PackageError) as exc:
         print(f"run.py: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

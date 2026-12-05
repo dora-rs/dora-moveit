@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from dora_moveit.description.package import PackageError, load_package
+from dora_moveit.description.package import PackageError, load_package, resolve_package_arg
 from dora_moveit.render.render import (
     FlowRequest,
     RenderError,
@@ -112,7 +112,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         args = _parser().parse_args(argv)
         if not args.package:
             raise UsageError("--package: at least one package is needed")
-        packages = [load_package(Path(p)) for p in args.package]
+        packages = [load_package(resolve_package_arg(p)) for p in args.package]
         if args.list:
             _list(packages)
             return 0

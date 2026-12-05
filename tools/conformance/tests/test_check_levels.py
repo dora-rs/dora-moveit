@@ -116,3 +116,13 @@ def test_l1_placeholder_errors_are_usage_errors(tmp_path):
     pkg = _copy_ref(tmp_path, bad)
     with pytest.raises(run.UsageError, match="@MODEL@"):
         run.run_level1([pkg], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
+
+
+def test_builtin_package_name_checks_like_the_path(tmp_path):
+    assert run.main(["check", "--package", "builtin:ref_arm", "--arm", "ref_arm", "--level", "0",
+                     "--workspace", str(tmp_path / "ws")]) == 0
+
+
+def test_unknown_builtin_package_is_a_usage_error(tmp_path, capsys):
+    assert run.main(["check", "--package", "builtin:nope", "--arm", "ref_arm", "--workspace", str(tmp_path)]) == 2
+    assert "known: ref_arm" in capsys.readouterr().err
