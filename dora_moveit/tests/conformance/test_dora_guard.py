@@ -55,6 +55,7 @@ def test_first_signal_may_be_sigterm_or_sighup(tmp_path, sig):
     ("import sys; sys.exit(0)", 0),
     ("import sys; sys.exit(3)", 3),
     ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)", -signal.SIGTERM),
+    ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", -signal.SIGKILL),
 ])
 def test_exit_status_passes_through(body, expected):
     guard = subprocess.Popen(guarded([sys.executable, "-c", body]), start_new_session=True)

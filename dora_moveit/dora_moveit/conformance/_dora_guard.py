@@ -81,7 +81,10 @@ def main(argv: Sequence[str]) -> int:
     if code >= 0:
         return code
     died_of = -code
-    signal.signal(died_of, signal.SIG_DFL)
+    try:
+        signal.signal(died_of, signal.SIG_DFL)
+    except (OSError, ValueError):  # SIGKILL/SIGSTOP: nothing to reset
+        pass
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {died_of})
     os.kill(os.getpid(), died_of)
     return 128 + died_of
