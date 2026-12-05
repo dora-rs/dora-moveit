@@ -2,7 +2,6 @@
 
 import shutil
 import subprocess
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -68,6 +67,13 @@ def test_no_arm_names_in_the_core():
 
 
 def test_no_vendor_sdk_dependency():
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        try:
+            import tomli as tomllib
+        except ModuleNotFoundError:
+            pytest.skip("no TOML parser: needs Python 3.11+ or the tomli package")
     for rel in ("dora_moveit/pyproject.toml", "dora-mujoco/pyproject.toml"):
         data = tomllib.loads((ROOT / rel).read_text(encoding="utf-8"))
         project = data.get("project", {})
