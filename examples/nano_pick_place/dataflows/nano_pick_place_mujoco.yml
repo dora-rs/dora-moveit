@@ -86,6 +86,8 @@ nodes:
       - trajectory
       - plan_status
     env:
+      # the collision spheres in this arm's description are too large for its own named poses
+      PLANNER_COLLISION: "off"
       ROBOT_DESCRIPTION: "../nano_pick_place/config/nano.arm.yaml"
 
   # ===========================================

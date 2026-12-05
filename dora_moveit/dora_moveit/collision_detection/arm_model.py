@@ -275,8 +275,12 @@ class ArmCollisionModel:
         d = np.linalg.norm(centers[self.self_pairs[:, 0]] - centers[self.self_pairs[:, 1]], axis=1)
         return [(int(a), int(b)) for a, b in self.self_pairs[d < self._pair_reach]]
 
-    def _env_hits(self, centers: np.ndarray, obj) -> np.ndarray:
-        """Boolean per sphere: overlap with one scene object, following the primitive checks of the collision lib."""
+    def _env_hits(self, centers: np.ndarray, obj, margin: Optional[float] = None) -> np.ndarray:
+        """Boolean per sphere: overlap with one scene object, following the primitive checks of the collision lib.
+
+        ``margin`` replaces the model margin when given.
+        """
+        margin = self.margin if margin is None else float(margin)
         kind = getattr(obj.obj_type, "value", obj.obj_type)
         pos = np.asarray(obj.get_position(), dtype=float)
         dims = np.asarray(obj.get_padded_dimensions(), dtype=float)
@@ -291,26 +295,42 @@ class ArmCollisionModel:
         else:
             closest = np.broadcast_to(pos, centers.shape)
             # a sphere object (and any other type, which is treated as one) reaches by its first dimension
-            return np.linalg.norm(centers - closest, axis=1) < self.radii + dims[0] + self.margin
-        return np.linalg.norm(centers - closest, axis=1) < self.radii + self.margin
+            return np.linalg.norm(centers - closest, axis=1) < self.radii + dims[0] + margin
+        return np.linalg.norm(centers - closest, axis=1) < self.radii + margin
 
-    def env_collisions(self, q: np.ndarray, obstacles: Sequence) -> List[Tuple[int, str]]:
-        """``(sphere index, object name)`` for every arm sphere overlapping a scene object."""
+    def env_collisions(
+        self, q: np.ndarray, obstacles: Sequence, margin: Optional[float] = None
+    ) -> List[Tuple[int, str]]:
+        """``(sphere index, object name)`` for every arm sphere overlapping a scene object.
+
+        ``margin`` replaces the model margin when given (0 for the touching test without safety margin).
+        """
         if not len(obstacles):
             return []
         centers = self.sphere_centers(q)
         out = []
         for obj in obstacles:
-            out.extend((int(i), obj.name) for i in np.nonzero(self._env_hits(centers, obj))[0])
+            out.extend((int(i), obj.name) for i in np.nonzero(self._env_hits(centers, obj, margin))[0])
         return out
 
     def first_collision(
-        self, q: np.ndarray, obstacles: Sequence, ignore: FrozenSet[Tuple[int, int]] = frozenset()
+        self,
+        q: np.ndarray,
+        obstacles: Sequence,
+        ignore: FrozenSet[Tuple[int, int]] = frozenset(),
+        relaxed_env: FrozenSet[Tuple[int, str]] = frozenset(),
     ) -> Optional[Tuple[str, str]]:
-        """Labels of the first colliding pair, scene objects before the arm itself; ``None`` when free."""
+        """Labels of the first colliding pair, scene objects before the arm itself; ``None`` when free.
+
+        ``ignore`` holds sphere index pairs of the arm that are not checked against each other. ``relaxed_env``
+        holds ``(sphere index, object name)`` pairs that are checked without the margin.
+        """
         centers = self.sphere_centers(q)
         for obj in obstacles:
             hits = np.nonzero(self._env_hits(centers, obj))[0]
+            if hits.size and relaxed_env:
+                bare = self._env_hits(centers, obj, 0.0)
+                hits = np.array([i for i in hits if (int(i), obj.name) not in relaxed_env or bare[i]], dtype=int)
             if hits.size:
                 return self.spheres[int(hits[0])].label, obj.name
         if self.self_pairs.shape[0]:

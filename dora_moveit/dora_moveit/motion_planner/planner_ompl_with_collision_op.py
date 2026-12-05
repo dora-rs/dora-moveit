@@ -31,7 +31,7 @@ import os
 import time
 import numpy as np
 import pyarrow as pa
-from typing import List, Tuple, Optional, Dict, Any, Callable
+from typing import List, Tuple, Optional, Dict, Any
 from dataclasses import dataclass, field
 from enum import Enum
 from dora import Node
@@ -40,11 +40,9 @@ from dora import Node
 from dora_moveit.collision_detection.collision_lib import (
     CollisionChecker,
     CollisionObject,
-    CollisionObjectType,
     create_sphere,
     create_box,
-    create_cylinder,
-    create_robot_link
+    create_cylinder
 )
 from dora_moveit.collision_detection.arm_model import ArmCollisionModel
 from dora_moveit.config import load_config
@@ -120,6 +118,7 @@ class OMPLPlanner:
         self.model = ArmCollisionModel.from_config(self.config, chains=chains)
         self.dual_model = ArmCollisionModel.from_config(self.config) if self._is_dual else None
         self._ignore_pairs = frozenset()
+        self._relaxed_env = frozenset()
 
         # Dual-arm support
         if self._is_dual:
@@ -174,7 +173,7 @@ class OMPLPlanner:
         self.collision_checks += 1
         model = self._model_for(config)
         return model.first_collision(
-            config, self.collision_checker.environment_objects, self._ignore_pairs) is None
+            config, self.collision_checker.environment_objects, self._ignore_pairs, self._relaxed_env) is None
     
     def is_motion_valid(self, config1: np.ndarray, config2: np.ndarray, resolution: float = 0.05) -> bool:
         """
@@ -441,17 +440,25 @@ class OMPLPlanner:
             PlanResult with trajectory or failure info
         """
         self._ignore_pairs = frozenset()
+        self._relaxed_env = frozenset()
         if self._collision_on and request.check_start_goal:
             model = self._model_for(request.goal_config)
             objects = self.collision_checker.environment_objects
             hit = model.first_collision(request.goal_config, objects)
             if hit is not None:
                 return PlanResult(success=False, message=f"goal in collision: {hit[0]} vs {hit[1]}")
-            scene_hits = model.env_collisions(request.start_config, objects)
-            if scene_hits:
-                sphere, name = scene_hits[0]
+            touching = model.env_collisions(request.start_config, objects, margin=0.0)
+            if touching:
+                sphere, name = touching[0]
                 return PlanResult(success=False,
                                   message=f"start in collision: {model.spheres[sphere].label} vs {name}")
+            band = model.env_collisions(request.start_config, objects)
+            if band:
+                self._relaxed_env = frozenset(band)
+                for name in dict.fromkeys(n for _, n in band):
+                    label = next(model.spheres[i].label for i, n in band if n == name)
+                    print(f"[Planner] WARNING: start within the collision margin of {name} ({label}): "
+                          "checked without margin for this plan")
             pairs = model.self_collisions(request.start_config)
             if pairs:
                 names = ", ".join(f"{model.spheres[i].label} vs {model.spheres[j].label}" for i, j in pairs)
@@ -467,6 +474,7 @@ class OMPLPlanner:
                 result = self.plan_rrt_connect(request)  # RRT-Connect is the default
         finally:
             self._ignore_pairs = frozenset()
+            self._relaxed_env = frozenset()
         
         print(f"  Collision checks: {self.collision_checks}")
         return result
@@ -525,13 +533,15 @@ class PlannerOperator:
         print(f"  Start: {start_config[:3]}...")
         print(f"  Goal:  {goal_config[:3]}...")
         
-        result = self.planner.plan(request)
+        try:
+            result = self.planner.plan(request)
+        finally:
+            # Restore single-arm dimensions
+            if dual_mode and self.planner._is_dual:
+                self.planner.num_joints = orig_num_joints
+                self.planner.joint_limits_lower = orig_lower
+                self.planner.joint_limits_upper = orig_upper
 
-        # Restore single-arm dimensions
-        if dual_mode and self.planner._is_dual:
-            self.planner.num_joints = orig_num_joints
-            self.planner.joint_limits_lower = orig_lower
-            self.planner.joint_limits_upper = orig_upper
 
         status = {
             "plan_id": self.plan_count,

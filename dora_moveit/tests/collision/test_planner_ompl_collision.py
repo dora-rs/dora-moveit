@@ -85,6 +85,45 @@ def test_start_in_collision_refused(gen72_op):
     assert status["message"].startswith("start in collision:") and "at_start" in status["message"]
 
 
+def band_box(op, start, gap_fraction=0.5):
+    """A box above the highest arm sphere at ``start``, its face inside the margin band but not touching."""
+    model = op.planner.model
+    centers = model.sphere_centers(start)
+    top = int(np.argmax(centers[:, 2]))
+    gap = model.margin * gap_fraction
+    pos = centers[top] + [0.0, 0.0, model.radii[top] + gap + 0.05]
+    return {"name": "band_box", "type": "box", "position": [float(v) for v in pos], "dimensions": [0.1, 0.1, 0.1]}
+
+
+def test_start_inside_margin_band_plans_without_margin(gen72_op, capsys):
+    op, start, goal = gen72_op, home(gen72_op), np.array(GOAL)
+    box = band_box(op, start)
+    add(op, box)
+    objects = op.planner.collision_checker.environment_objects
+    model = op.planner.model
+    assert model.env_collisions(start, objects, margin=0.0) == [] and model.env_collisions(start, objects)
+    assert not op.planner.is_state_valid(start)
+    traj, status = op.process_plan_request(request(start, goal))
+    assert status["success"], status["message"]
+    out = capsys.readouterr().out
+    assert "start within the collision margin of band_box" in out and "checked without margin for this plan" in out
+    assert np.allclose(traj[0], start) and np.allclose(traj[-1], goal)
+    for a, b in zip(traj[:-1], traj[1:]):
+        for q in np.linspace(a, b, max(2, int(np.linalg.norm(b - a) / 0.05) + 1)):
+            assert model.env_collisions(q, objects, margin=0.0) == []
+    # the relaxation ended with the plan
+    assert op.planner._relaxed_env == frozenset()
+    assert not op.planner.is_state_valid(start)
+
+
+def test_start_overlapping_refused_not_relaxed(gen72_op):
+    op = gen72_op
+    add(op, band_box(op, home(op), gap_fraction=-0.5))
+    traj, status = op.process_plan_request(request(home(op), GOAL))
+    assert not status["success"] and not traj
+    assert status["message"].startswith("start in collision:") and "band_box" in status["message"]
+
+
 def test_start_self_collision_only_plans(gen72_op, capsys):
     model, folded, pairs = folded_gen72()
     free = home(gen72_op)

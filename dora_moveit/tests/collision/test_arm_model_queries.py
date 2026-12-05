@@ -103,6 +103,47 @@ def test_env_matches_collision_lib():
     assert 50 < hits < 950
 
 
+def test_env_matches_collision_lib_with_margin():
+    margin = 0.03
+    cfg = synthetic([[0, 0, 0.1], [0.3, 0.1, 0.0], [0.0, 0.2, 0.2]], [0.04, 0.05, 0.03, 0.06], margin=margin)
+    model = ArmCollisionModel.from_config(cfg)
+    checker = CollisionChecker()
+    checker.collision_margin = margin
+    rng = np.random.default_rng(11)
+    q = np.array([0.4, -0.3, 0.7])
+    centers = model.sphere_centers(q)
+    hits = 0
+    for k in range(600):
+        pos = rng.uniform(-0.5, 0.5, 3)
+        if k % 2:
+            obj = create_box(f"b{k}", pos, rng.uniform(0.02, 0.4, 3))
+        else:
+            obj = create_cylinder(f"c{k}", pos, rng.uniform(0.02, 0.2), rng.uniform(0.05, 0.5))
+        got = {i for i, _ in model.env_collisions(q, [obj])}
+        want = {
+            i
+            for i, (c, r) in enumerate(zip(centers, model.radii))
+            if checker.check_collision(create_sphere("a", c, r), obj).in_collision
+        }
+        assert got == want, obj.name
+        hits += bool(want)
+    assert 30 < hits < 570
+
+
+def test_relaxed_env_checked_without_margin():
+    cfg = synthetic([[0, 0, 0.3]], [0.05, 0.05], margin=0.02)
+    model = ArmCollisionModel.from_config(cfg)
+    q = np.zeros(1)
+    centers = model.sphere_centers(q)
+    top = int(np.argmax(centers[:, 2]))
+    box = create_box("b", centers[top] + [0.0, 0.0, model.radii[top] + 0.01 + 0.05], [0.1, 0.1, 0.1])
+    assert model.env_collisions(q, [box], margin=0.0) == []
+    hit = model.env_collisions(q, [box])
+    assert hit and model.first_collision(q, [box]) is not None
+    assert model.first_collision(q, [box], relaxed_env=frozenset(hit)) is None
+    assert model.first_collision(q, [box], relaxed_env=frozenset({(len(model.spheres) - 1, "other")})) is not None
+
+
 def test_env_random_spheres_one_by_one():
     cfg = synthetic([[0, 0, 0]], [0.05, 0.05])
     cfg.COLLISION_MARGIN = 0.0

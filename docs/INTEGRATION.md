@@ -402,7 +402,8 @@ not to the package.
 The `ompl` planner checks the arm against the planning scene's objects and against itself. The geometry comes
 from the description's `collision` (spheres in strings along each link; with a `tool`, out to the tool point) and
 `collision_margin`. A goal in collision is refused (`goal in collision: a vs b`), and so is a start that touches
-a scene object. A start that is only in self-collision plans anyway: those pairs are ignored for that plan. The
+a scene object. A start that is only inside the margin of an object (not touching it) plans with a warning, checked
+without margin for that plan. A start that is only in self-collision plans anyway: those pairs are ignored for that plan. The
 planner adds no ground: a scene without objects has none. `PLANNER_COLLISION=off` turns the checks off, for a
 flow that is not adapted yet.
 

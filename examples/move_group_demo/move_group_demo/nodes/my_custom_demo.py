@@ -36,7 +36,7 @@ def main():
     #   group.go(wait=True)
     #
     #   # Add / remove a collision object
-    #   scene.add_box("box", [0.0, 0.0, 0.5], [0.1, 0.1, 0.5])
+    #   scene.add_box("box", [-0.2, -0.15, 0.5], [0.1, 0.1, 0.5])
     #   scene.remove_world_object("box")
     # ============================================================
 
