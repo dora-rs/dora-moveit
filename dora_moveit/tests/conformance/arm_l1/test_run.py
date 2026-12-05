@@ -1,0 +1,337 @@
+import dataclasses
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from dora_moveit.conformance.arm_l1 import run
+from dora_moveit.conformance.arm_l1.run import UsageError, parse_overrides
+from dora_moveit.conformance import REF_ARM_PACKAGE
+from dora_moveit.controller.messages import DEFAULTS
+
+REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
+
+
+def test_set_overrides_arrival_tolerance():
+    d = parse_overrides(["arrival_tolerance=0.04"])
+    assert d.arrival_tolerance == 0.04
+    assert dataclasses.replace(d, arrival_tolerance=DEFAULTS.arrival_tolerance) == DEFAULTS
+
+
+def test_no_overrides_is_defaults():
+    assert parse_overrides([]) == DEFAULTS
+
+
+def test_set_unknown_key_is_usage_error():
+    with pytest.raises(UsageError) as e:
+        parse_overrides(["bogus=1"])
+    assert "arrival_tolerance" in str(e.value)
+
+
+@pytest.mark.parametrize("v", ["arrival_tolerance=abc", "arrival_tolerance=-1", "arrival_tolerance=nan",
+                               "arrival_tolerance=inf", "arrival_tolerance=0", "arrival_tolerance", "=1"])
+def test_set_bad_value_is_usage_error(v):
+    with pytest.raises(UsageError):
+        parse_overrides([v])
+
+
+def _stub(monkeypatch):
+    monkeypatch.setattr(run, "find_dora", lambda env: "dora")
+    monkeypatch.setattr(run, "run_scenario",
+                        lambda dora, scn_dir, scenario, length, denv: {"exit_code": 0, "length_s": length,
+                                                                       "wall_s": 0.0, "command": "stub"})
+    seen = {}
+
+    def fake_judge(mode, spec, lower, upper, d, work, scenarios, only):
+        seen["d"] = d
+        return [run.CheckResult("X.ok", "PASS", "")]
+
+    monkeypatch.setattr(run, "judge", fake_judge)
+    return seen
+
+
+def test_report_records_overrides(tmp_path, monkeypatch):
+    seen = _stub(monkeypatch)
+    d = parse_overrides(["arrival_tolerance=0.04"])
+    report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path, d=d, log=lambda s: None)
+    assert seen["d"] == d
+    assert report["defaults_overridden"] == {"arrival_tolerance": 0.04}
+    assert report["level"] == "L1 PASS (overridden: arrival_tolerance=0.04)"
+    assert json.loads((tmp_path / "report.json").read_text())["defaults_overridden"] == {"arrival_tolerance": 0.04}
+
+
+def test_report_without_overrides(tmp_path, monkeypatch):
+    _stub(monkeypatch)
+    report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path, log=lambda s: None)
+    assert report["defaults_overridden"] == {}
+    assert report["level"] == "L1 PASS"
+
+
+@pytest.mark.parametrize("status,code", [("FAIL", 1), ("PASS", 0)])
+@pytest.mark.parametrize("extra", [[], ["--set", "arrival_tolerance=0.04"]])
+def test_main_exit_code_follows_failed_with_and_without_override(tmp_path, monkeypatch, status, code, extra):
+    _stub(monkeypatch)
+    monkeypatch.setattr(run, "judge", lambda *a, **k: [run.CheckResult("X.c", status, "")])
+    argv = ["--adapter", "x.py", "--mode", "setpoint", "--description", str(REF_ARM), "--work", str(tmp_path)] + extra
+    assert run.main(argv) == code
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["failed"] is (status == "FAIL")
+    assert ("overridden" in report["level"]) == bool(extra)
+
+
+# ---------------------------------------------------------------- Ctrl-C: the adapter gets its graceful stop
+
+STUB_CHILD = r'''
+import signal, sys, time
+from pathlib import Path
+log = Path(sys.argv[1])
+mode = sys.argv[2]          # "graceful": exit 0.3 s after SIGINT; "stubborn": ignore SIGINT and SIGTERM
+def note(what):
+    with log.open("a") as f:
+        f.write(what + "\n")
+def on_int(signum, frame):
+    note("INT")
+    if mode == "graceful":
+        time.sleep(0.3)
+        note("exit")
+        sys.exit(0)
+signal.signal(signal.SIGINT, on_int)
+signal.signal(signal.SIGTERM, lambda s, f: note("TERM"))
+note("ready")
+while True:
+    time.sleep(0.05)
+'''
+
+
+def _stub_cmd(tmp_path, mode):
+    script = tmp_path / "child.py"
+    script.write_text(STUB_CHILD)
+    return [sys.executable, str(script), str(tmp_path / "signals.txt"), mode]
+
+
+def _ctrl_c_after_ready(tmp_path, times=1, gap=0.2, sig=signal.SIGINT):
+    """What a terminal Ctrl-C does to this process: SIGINT (or ``sig``), once the stub child has its handlers."""
+    def fire():
+        deadline = time.monotonic() + 10
+        while "ready" not in _signals(tmp_path):
+            if time.monotonic() > deadline:
+                return  # the child never started: do not interrupt the test session
+            time.sleep(0.02)
+        for _ in range(times):
+            os.kill(os.getpid(), sig)
+            time.sleep(gap)
+    th = threading.Thread(target=fire, daemon=True)
+    th.start()
+    return th
+
+
+def _signals(tmp_path):
+    p = tmp_path / "signals.txt"
+    return p.read_text().split() if p.exists() else []
+
+
+def test_interrupt_forwards_one_sigint_and_waits_for_a_graceful_exit(tmp_path):
+    log = (tmp_path / "dora.log").open("w")
+    _ctrl_c_after_ready(tmp_path)
+    t0 = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]       # one SIGINT, no SIGTERM, not killed
+    assert time.monotonic() - t0 < 4.0
+
+
+def test_further_ctrl_c_during_the_wait_is_not_forwarded(tmp_path):
+    log = (tmp_path / "dora.log").open("w")
+    _ctrl_c_after_ready(tmp_path, times=3, gap=0.05)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+
+
+def test_interrupt_escalates_only_after_the_grace_time(tmp_path):
+    log = (tmp_path / "dora.log").open("w")
+    _ctrl_c_after_ready(tmp_path)
+    t0 = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "stubborn"), tmp_path, dict(os.environ), log, grace_s=1.0, term_grace_s=0.5)
+    elapsed = time.monotonic() - t0
+    assert _signals(tmp_path) == ["ready", "INT", "TERM"]       # then SIGKILL (it ignores SIGTERM)
+    assert elapsed >= 1.5
+
+
+def test_child_runs_outside_the_terminal_process_group(tmp_path):
+    # a terminal Ctrl-C reaches only the runner, which forwards exactly one SIGINT to dora run
+    log = (tmp_path / "dora.log").open("w")
+    cmd = [sys.executable, "-c", "import os; print(os.getpgid(0), os.getsid(0))"]
+    assert run.run_dora(cmd, tmp_path, dict(os.environ), log) == 0
+    log.close()
+    pgid, sid = map(int, (tmp_path / "dora.log").read_text().split())
+    assert pgid != os.getpgid(0)
+
+
+def test_interrupted_run_writes_no_report_and_exits_130(tmp_path, monkeypatch, capsys):
+    _stub(monkeypatch)
+    (tmp_path / "report.json").write_text('{"level": "L1 PASS"}')   # a stale report from an earlier run
+    calls = []
+
+    def interrupted(dora, scn_dir, scenario, length, denv):
+        calls.append(scenario)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "run_scenario", interrupted)
+    code = run.main(["--adapter", "x.py", "--mode", "setpoint", "--description", str(REF_ARM),
+                     "--work", str(tmp_path)])
+    assert code == 130
+    assert calls == ["boot"]                                       # no further scenario started
+    assert not (tmp_path / "report.json").exists()
+    out = capsys.readouterr()
+    assert "PASS" not in out.out and "interrupted" in out.err
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_sigterm_and_sighup_take_the_graceful_path(tmp_path, sig):
+    # a closed terminal (SIGHUP) or a plain kill (SIGTERM) must stop the arm like Ctrl-C does
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    log = (tmp_path / "dora.log").open("w")
+    th = _ctrl_c_after_ready(tmp_path, sig=sig)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    th.join()
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+    assert {s: signal.getsignal(s) for s in before} == before    # handlers restored afterwards
+
+
+def test_signals_are_ignored_from_the_interrupt_on(tmp_path, monkeypatch):
+    # a fast second Ctrl-C must not escape between catching the first one and entering the wait
+    seen = []
+    monkeypatch.setattr(run, "_say", lambda text: seen.append(
+        (text, [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)])))
+    log = (tmp_path / "dora.log").open("w")
+    _ctrl_c_after_ready(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    assert seen and all(h == [signal.SIG_IGN] * 3 for _, h in seen)
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_rapid_ctrl_c_presses_do_not_escape(tmp_path):
+    log = (tmp_path / "dora.log").open("w")
+    th = _ctrl_c_after_ready(tmp_path, times=20, gap=0.0)
+    with pytest.raises(KeyboardInterrupt):
+        run.run_dora(_stub_cmd(tmp_path, "graceful"), tmp_path, dict(os.environ), log, grace_s=5.0, term_grace_s=1.0)
+    th.join()
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+
+
+WRAPPER = r'''
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from dora_moveit.conformance.arm_l1 import run
+with open(sys.argv[2], "w") as log:
+    run.run_dora(sys.argv[3:], os.getcwd(), dict(os.environ), log)
+'''
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
+def test_dora_run_gets_sigint_when_the_runner_is_killed(tmp_path):
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(WRAPPER)
+    parent = subprocess.Popen([sys.executable, str(wrapper), str(Path(run.__file__).resolve().parents[3]),
+                              str(tmp_path / "dora.log")]
+                              + _stub_cmd(tmp_path, "graceful"), cwd=tmp_path)
+    deadline = time.monotonic() + 10
+    while "ready" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "ready" in _signals(tmp_path)
+    parent.kill()                                                # SIGKILL: no handler of the runner runs
+    parent.wait()
+    deadline = time.monotonic() + 5
+    while "exit" not in _signals(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert _signals(tmp_path) == ["ready", "INT", "exit"]
+
+
+# ---------------------------------------------------------------- --confirm-each (a person at a real arm)
+
+class _Stdin(io.StringIO):
+    def __init__(self, text, tty=True):
+        super().__init__(text)
+        self.tty = tty
+        self.reads = 0
+
+    def isatty(self):
+        return self.tty
+
+    def readline(self, *a):
+        self.reads += 1
+        return super().readline(*a)
+
+
+def _record_scenarios(monkeypatch):
+    _stub(monkeypatch)
+    ran = []
+
+    def fake(dora, scn_dir, scenario, length, denv):
+        ran.append(scenario)
+        return {"exit_code": 0, "length_s": length, "wall_s": 0.0, "command": "stub"}
+
+    monkeypatch.setattr(run, "run_scenario", fake)
+    return ran
+
+
+ARGS = ["--adapter", "x.py", "--mode", "setpoint", "--description", str(REF_ARM)]
+
+
+def test_confirm_each_prompts_before_every_scenario(tmp_path, monkeypatch, capsys):
+    ran = _record_scenarios(monkeypatch)
+    stdin = _Stdin("\n" * 20)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert run.main(ARGS + ["--work", str(tmp_path), "--confirm-each"]) == 0
+    setpoint = list(run.MODE_SCENARIOS["setpoint"])
+    assert ran == setpoint and stdin.reads == len(setpoint)
+    err = capsys.readouterr().err
+    for i, s in enumerate(setpoint):
+        assert f"[{i + 1}/{len(setpoint)}] {s}:" in err
+    assert "Streams a step target for 0.3 s" in err    # the expiry scenario's docstring line
+    assert json.loads((tmp_path / "report.json").read_text())["confirm_each"] is True
+
+
+@pytest.mark.parametrize("answer", ["q\n", "Q\n", ""])   # "" is end of input (Ctrl-D)
+def test_confirm_each_q_aborts_like_ctrl_c(tmp_path, monkeypatch, capsys, answer):
+    ran = _record_scenarios(monkeypatch)
+    (tmp_path / "report.json").write_text('{"level": "L1 PASS"}')
+    monkeypatch.setattr(sys, "stdin", _Stdin("\n" + answer))
+    assert run.main(ARGS + ["--work", str(tmp_path), "--confirm-each"]) == 130
+    assert ran == ["boot"]
+    assert not (tmp_path / "report.json").exists()
+    out = capsys.readouterr()
+    assert "PASS" not in out.out and "no report written" in out.err
+
+
+def test_confirm_each_refuses_without_a_terminal(tmp_path, monkeypatch, capsys):
+    ran = _record_scenarios(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", _Stdin("\n" * 20, tty=False))
+    assert run.main(ARGS + ["--work", str(tmp_path), "--confirm-each"]) == 2
+    assert ran == [] and "terminal" in capsys.readouterr().err
+
+
+def test_without_confirm_each_nothing_is_read(tmp_path, monkeypatch):
+    ran = _record_scenarios(monkeypatch)
+    stdin = _Stdin("", tty=False)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert run.main(ARGS + ["--work", str(tmp_path)]) == 0
+    assert ran == list(run.MODE_SCENARIOS["setpoint"]) and stdin.reads == 0
+    assert json.loads((tmp_path / "report.json").read_text())["confirm_each"] is False
+
+
+def test_every_scenario_has_a_one_line_description():
+    from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS
+    for name, s in SCENARIOS.items():
+        assert run.scenario_summary(name), name

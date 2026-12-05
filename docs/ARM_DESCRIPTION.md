@@ -1,6 +1,6 @@
 # Arm description
 
-**Interface version: `arm_description` 1.0** (`contracts/versions.yaml`; rules in `contracts/README.md`).
+**Interface version: `arm_description` 1.0** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
 
 An arm description is a YAML file (`<name>.arm.yaml`) holding the physical quantities of an arm: its joints and
 limits, the transforms between links, collision geometry, named poses, where the arm is mounted and where its

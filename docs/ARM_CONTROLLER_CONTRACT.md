@@ -1,6 +1,6 @@
 # Arm controller contract
 
-**Interface version: `arm_controller_contract` 1.0** (`contracts/versions.yaml`; rules in `contracts/README.md`).
+**Interface version: `arm_controller_contract` 1.0** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
 
 dora-moveit does not know any particular arm. An arm joins a dataflow through an **adapter node** (role
 `arm[<name>]`) that keeps to the contract below. The core's trajectory executor and safety gate talk to the
@@ -157,7 +157,7 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
 
 ## Checklist
 
-"Check" is the L1 conformance check id (`tools/conformance/arm_l1`, scenarios and rules in its README);
+"Check" is the L1 conformance check id (`dora_moveit/conformance/arm_l1`, scenarios and rules in [CONFORMANCE_L1.md](CONFORMANCE_L1.md));
 "limit" is what that check allows, with the defaults above. An item without a check is review and real-arm work
 only.
 

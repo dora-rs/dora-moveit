@@ -7,6 +7,7 @@ whether or not the caller sets ROBOT_CONFIG_MODULE.
 
 import sys
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 from typing import Dict
 
 import pytest
@@ -15,7 +16,7 @@ from dora_moveit.controller.messages import ChainState, JointState, chain_spec, 
 from dora_moveit.description.arm import load_arm_description
 
 REPO = Path(__file__).resolve().parents[2]
-REF_ARM_DESCRIPTION = REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF_ARM_DESCRIPTION = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 DUAL_DESCRIPTION = Path(__file__).resolve().parent / "fixtures" / "dual_ref_arm.arm.yaml"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 if str(FIXTURES) not in sys.path:

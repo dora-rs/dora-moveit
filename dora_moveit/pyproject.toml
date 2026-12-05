@@ -1,9 +1,9 @@
 [project]
 name = "dora-moveit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Robot motion planning library for the dora-rs dataflow framework"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 
 dependencies = [
     "dora-rs >= 1.1, < 2",
@@ -12,6 +12,10 @@ dependencies = [
     "pyarrow >= 10.0.0",
     "scipy >= 1.7.0",
 ]
+
+[project.scripts]
+dora-moveit-render = "dora_moveit.render.cli:main"
+dora-moveit-check = "dora_moveit.conformance.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest >= 7.0", "ruff >= 0.9.0"]
@@ -23,3 +27,12 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["dora_moveit*"]
+
+[tool.setuptools.package-data]
+dora_moveit = [
+    "contracts/*.yaml",
+    "conformance/ref_arm_package/*.yaml",
+    "conformance/ref_arm_package/arms/*.yaml",
+    "conformance/ref_arm_package/sim/*.xml",
+    "conformance/ref_arm_package/apps/*.py",
+]

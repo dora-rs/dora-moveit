@@ -1,5 +1,11 @@
 # Interface changes
 
+## 2026-12-05
+
+- Location only: `versions.yaml` and `port_types.yaml` moved to `dora_moveit/dora_moveit/contracts/` (they ship
+  inside the package). No interface version and no file content changed; the `doc:` path of `port_types` in
+  `versions.yaml` follows the move.
+
 ## 2026-12-03 (A3)
 
 - **`package_manifest` 1.1** (was 1.0). Minor: four optional keys under `provides`, the inputs of the dataflow

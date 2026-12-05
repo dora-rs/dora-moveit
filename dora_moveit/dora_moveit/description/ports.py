@@ -1,4 +1,4 @@
-"""Port types 2.0: ``contracts/port_types.yaml``, the ports the core operators send and receive (2.0: the arm controller contract ports are added)."""
+"""Port types 2.0: ``dora_moveit/contracts/port_types.yaml``, the ports the core operators send and receive (2.0: the arm controller contract ports are added)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import yaml
 
 from dora_moveit.description.versions import contracts_dir
 
-# Field paths of the registry; its fingerprint is in contracts/versions.yaml.
+# Field paths of the registry; its fingerprint is in dora_moveit/contracts/versions.yaml.
 PORT_TYPE_FIELDS: Tuple[str, ...] = (
     "types",
     "types[].name",

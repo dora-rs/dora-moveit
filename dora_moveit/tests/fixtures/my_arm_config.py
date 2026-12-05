@@ -1,5 +1,5 @@
 """A Python arm config class for tests of the ROBOT_CONFIG_MODULE path: the values of the reference arm
-(``tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml``) written out explicitly."""
+(``dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml``) written out explicitly."""
 
 import numpy as np
 

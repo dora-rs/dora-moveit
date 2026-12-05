@@ -3,7 +3,7 @@
 Same shape as Dora Nav's ``dora_nav_package.yaml``; a robot package may carry both. 1.1 adds the optional
 ``provides.adapters``, ``apps``, ``fragments`` and ``flows`` (the inputs of the dataflow renderer); a 1.0 manifest
 loads as before. ``requires`` is checked against
-``contracts/versions.yaml`` before any other file of the package is read; ``verified`` is a record of accepted
+``dora_moveit/contracts/versions.yaml`` before any other file of the package is read; ``verified`` is a record of accepted
 combinations and is not used for the check.
 """
 
@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from dora_moveit.conformance import REF_ARM_PACKAGE
 from dora_moveit.controller.messages import ContractDefaults
 from dora_moveit.description.arm import ArmDescription, load_arm_description
 from dora_moveit.description.versions import (
@@ -29,7 +30,7 @@ from dora_moveit.description.versions import (
 
 MANIFEST_FILE = "dora_moveit_package.yaml"
 
-# Field paths of the manifest; its fingerprint is in contracts/versions.yaml.
+# Field paths of the manifest; its fingerprint is in dora_moveit/contracts/versions.yaml.
 PACKAGE_MANIFEST_FIELDS: Tuple[str, ...] = (
     "manifest_version",
     "package",
@@ -88,6 +89,21 @@ _TOLERANCE_KEYS = tuple(ContractDefaults.__dataclass_fields__)
 
 class PackageError(ValueError):
     """A package manifest is malformed or the package needs interface versions this dora-moveit does not have."""
+
+
+# Packages that ship with the core, named on a command line as ``builtin:<name>``.
+BUILTIN_PACKAGES: Dict[str, Path] = {"ref_arm": REF_ARM_PACKAGE}
+_BUILTIN_PREFIX = "builtin:"
+
+
+def resolve_package_arg(text: str) -> Path:
+    """A ``--package`` value: ``builtin:<name>`` is a package shipped with the core, anything else a path."""
+    if text.startswith(_BUILTIN_PREFIX):
+        name = text[len(_BUILTIN_PREFIX):]
+        if name not in BUILTIN_PACKAGES:
+            raise PackageError(f"unknown builtin package {name!r}; known: {', '.join(sorted(BUILTIN_PACKAGES))}")
+        return BUILTIN_PACKAGES[name]
+    return Path(text)
 
 
 @dataclass(frozen=True)

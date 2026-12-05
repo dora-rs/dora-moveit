@@ -26,6 +26,17 @@ A MuJoCo physics simulation node for the Dora dataflow framework. This node prov
 
 ## Getting Started
 
+### Install
+
+From a source checkout: `pip install -e dora-mujoco -e dora_moveit`. Without one, install both from git at the same commit (the two must use the same one):
+
+```bash
+pip install "dora-moveit @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora_moveit"
+pip install "dora-mujoco @ git+https://github.com/dora-rs/dora-moveit@<commit>#subdirectory=dora-mujoco"
+```
+
+The conformance check runs this node as the simulator of the reference arm: `dora-moveit-check check --package builtin:ref_arm --arm ref_arm --level 2 --workspace <dir>`.
+
 ### Quick Start
 
 1. **Run a simple simulation**:
@@ -145,7 +156,7 @@ rules (`dora_mujoco/arm_adapter.py`, on `dora_moveit.controller.adapter_core.Set
 | `ROBOT_DESCRIPTION` | arm description file; turns the contract mode on |
 | `ARM_JOINT_MAP` | optional YAML `{<chain>: {<description joint>: <MuJoCo joint>}}` for joints whose MuJoCo name differs; joints not listed are looked up by their own name. A joint missing from the model, or without a position actuator, stops the node with an error that lists the model's joints |
 | `SIM_INITIAL_POSE` | optional named pose of the description to start in (sets `qpos` and the actuators' `ctrl`); wins over the model's keyframe and the old 6-joint start pose |
-| `ARM_TRUTH_LOG` | optional ground-truth log for the L1 conformance checks (`tools/conformance/arm_l1`) |
+| `ARM_TRUTH_LOG` | optional ground-truth log for the L1 conformance checks (`dora_moveit/conformance/arm_l1`) |
 
 What the simulated arm does in this mode:
 
@@ -165,10 +176,10 @@ What the simulated arm does in this mode:
 L1 (from the repository root; about 30 s):
 
 ```bash
-PATH=$PWD/.venv/bin:$PATH MUJOCO_HEADLESS=1 .venv/bin/python tools/conformance/arm_l1/run.py \
+PATH=$PWD/.venv/bin:$PATH MUJOCO_HEADLESS=1 .venv/bin/python -m dora_moveit.conformance.arm_l1.run \
     --adapter dora-mujoco/dora_mujoco/main.py --mode setpoint \
-    --description tools/conformance/ref_arm_package/arms/ref_arm.arm.yaml \
-    --env MODEL_NAME=$PWD/tools/conformance/ref_arm_package/sim/ref_arm.xml --work <dir>
+    --description dora_moveit/dora_moveit/conformance/ref_arm_package/arms/ref_arm.arm.yaml \
+    --env MODEL_NAME=$PWD/dora_moveit/dora_moveit/conformance/ref_arm_package/sim/ref_arm.xml --work <dir>
 ```
 
 With the default 10 ms tick no tuning was needed: `A2.state_rate` measured a 95th-percentile interval of about

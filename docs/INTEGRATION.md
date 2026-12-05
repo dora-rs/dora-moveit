@@ -10,10 +10,10 @@ controller, rendering a dataflow and checking a package now; the manipulation AP
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
 | Package manifest | 1.1 | this document |
-| Port types | 2.0 | [`contracts/port_types.yaml`](../contracts/port_types.yaml) |
+| Port types | 2.0 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
 | Arm controller contract | 1.0 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
 
-The versions this dora-moveit has are in [`contracts/versions.yaml`](../contracts/versions.yaml); the rules for
+The versions this dora-moveit has are in [`dora_moveit/dora_moveit/contracts/versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml); the rules for
 changing them are in [`contracts/README.md`](../contracts/README.md).
 
 ## Package manifest
@@ -150,7 +150,7 @@ my-robot-dora-node/
   ...
 ```
 
-Each stack checks only its own manifest against its own `contracts/versions.yaml`; there is no shared version
+Each stack checks only its own manifest against its own `dora_moveit/dora_moveit/contracts/versions.yaml`; there is no shared version
 registry. A base-only robot has only `dora_nav_package.yaml`; an arm-only one has only `dora_moveit_package.yaml`.
 
 ## Connecting an arm controller
@@ -274,7 +274,7 @@ Declare the fake as an adapter with `kind: fake` in the manifest (see "Manifest 
 runner do it:
 
 ```bash
-python tools/conformance/run.py check --package path/to/my-arm-dora-node --arm my_arm --level 1 \
+dora-moveit-check check --package path/to/my-arm-dora-node --arm my_arm --level 1 \
     --workspace /tmp/my_arm_ws [--set K=V ...]
 ```
 
@@ -292,18 +292,18 @@ level: none
 ```
 
 The L1 scenarios and checks are A2's: they are
-in [`tools/conformance/arm_l1/README.md`](../tools/conformance/arm_l1/README.md).
+in [`CONFORMANCE_L1.md`](CONFORMANCE_L1.md).
 
 To run L1 alone, without a manifest, call A2's runner directly:
 
 ```bash
 # the adapter as a dora node path
-python tools/conformance/arm_l1/run.py --adapter my_arm_adapter.py \
+python -m dora_moveit.conformance.arm_l1.run --adapter my_arm_adapter.py \
     --mode setpoint --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1 \
     [--env K=V ...] [--set K=V ...] [--only <check id prefix>]
 
 # the adapter as a Python module
-python tools/conformance/arm_l1/run.py --adapter "python -m my_robot.arm_adapter" \
+python -m dora_moveit.conformance.arm_l1.run --adapter "python -m my_robot.arm_adapter" \
     --mode trajectory --description arms/my_arm.arm.yaml --work /tmp/my_arm_l1
 ```
 
@@ -345,7 +345,7 @@ accepts, at least:
 
 Two tools in the core use the manifest 1.1 declarations. Both only read the core and package checkouts and write
 under a workspace directory you choose. The examples below run on the reference package
-[`tools/conformance/ref_arm_package`](../tools/conformance/ref_arm_package/dora_moveit_package.yaml), a made-up
+[`dora_moveit/dora_moveit/conformance/ref_arm_package`](../dora_moveit/dora_moveit/conformance/ref_arm_package/dora_moveit_package.yaml), a made-up
 arm; `PKG` stands for the package directory and `WS` for the workspace. Run them with the Python that has
 `dora_moveit` installed (and, for L2, `dora_mujoco`).
 
@@ -414,7 +414,7 @@ adapter.
 ### Render a flow
 
 ```bash
-python tools/render/render.py --list --package PKG
+dora-moveit-render --list --package PKG
 ```
 ```
 package ref-arm-package (PKG), manifest 1.1
@@ -426,7 +426,7 @@ package ref-arm-package (PKG), manifest 1.1
 ```
 
 ```bash
-python tools/render/render.py --package PKG --workspace WS --flow ref_sim
+dora-moveit-render --package PKG --workspace WS --flow ref_sim
 ```
 ```
 render id: <16 hex digits>  wrote WS/flows/ref_sim/ref_sim.gen.yml
@@ -436,7 +436,7 @@ This writes `WS/flows/ref_sim/ref_sim.gen.yml` and `render.json` next to it; run
 (it works from any directory: every node path is absolute). `--check` renders in memory and writes nothing:
 
 ```bash
-python tools/render/render.py --package PKG --workspace WS --check --flow ref_fake
+dora-moveit-render --package PKG --workspace WS --check --flow ref_fake
 ```
 ```
 render id: <16 hex digits>  flow: ref_fake  (checked, not written)
@@ -461,8 +461,8 @@ What the generated file is like:
   `setpoint_expiry_s`, `start_limit_tolerance`: the ones the executor reads), the app's `vars` and the adapter's
   `env`, and `ROBOT_CONFIG_MODULE: ""` on a MoveGroup app. dora hands the shell's environment to every node; the
   explicit values override it. The one variable the renderer itself reads is `DORA_MOVEIT_CONTRACTS`: when set,
-  it chooses the contracts directory packages are checked against and the core nodes are given (unset: the core
-  checkout's `contracts/`); `compare.py` and the conformance checks read it the same way. Rendering
+  it chooses the contracts directory packages are checked against and the core nodes are given (unset: the `contracts/`
+  directory inside the installed `dora_moveit`); the compare tool and the conformance checks read it the same way. Rendering
   `ref_read` with `REF_ENABLE=1` exported still gives `REF_ENABLE: '0'` in the `arm` env. For the same reason, a
   shell variable with the name of an app variable no longer changes it: use `--set`, and a separate workspace
   if you want two variants side by side.
@@ -477,14 +477,14 @@ What the generated file is like:
   different Python.
 - A package with a 1.0 manifest (no `provides.adapters`) is refused with "declares no adapter nodes".
 
-A hand-written dataflow can be compared with a rendered one: `python tools/render/compare.py HAND.yml
+A hand-written dataflow can be compared with a rendered one: `python -m dora_moveit.render.compare_cli HAND.yml
 RENDERED.yml` prints one line per difference and exits 1 if there are any. More in
-[`tools/render/README.md`](../tools/render/README.md).
+[`docs/RENDER.md`](RENDER.md).
 
 ### Check a package
 
 ```bash
-python tools/conformance/run.py check --package PKG --arm ref_arm --level 0|1|2 --workspace WS \
+dora-moveit-check check --package PKG --arm ref_arm --level 0|1|2 --workspace WS \
     [--work DIR] [--report FILE] [--set NAME=VALUE ...]
 ```
 
@@ -500,7 +500,7 @@ Exit 0 means the requested level was reached. L0 on the reference package takes 
 second:
 
 ```bash
-python tools/conformance/run.py check --package PKG --arm ref_arm --level 0 --workspace WS
+dora-moveit-check check --package PKG --arm ref_arm --level 0 --workspace WS
 ```
 ```
 PASS static.manifest ref-arm-package (manifest 1.1, requires satisfied)
@@ -522,7 +522,7 @@ checks (`L2.boot_still`, `L2.reach`, `L2.stop`, `L2.estop`, `L2.release`, `L2.sh
 package prints `FAIL <id> <reason>` lines and `level: none` (or the last level it reached) and exits 1:
 
 ```bash
-python tools/conformance/run.py check --package PKG --arm nope --level 0 --workspace WS
+dora-moveit-check check --package PKG --arm nope --level 0 --workspace WS
 ```
 ```
 PASS static.manifest ref-arm-package (manifest 1.1, requires satisfied)
@@ -543,8 +543,8 @@ Things to know when reading a report:
   SKIP with the reason, and the level is not reached.
 - `report.json` is written to `WS/conformance/<arm>/` (`--work` changes it, `--report FILE` copies it): the
   checks, the render ids of the flows used, the overrides, the core and package commits. Attach it to the
-  `verified` record. Its layout is in [`tools/conformance/README.md`](../tools/conformance/README.md).
+  `verified` record. Its layout is in [`CONFORMANCE.md`](CONFORMANCE.md).
 - L2 writes its flow to `WS/flows/l2_<arm>/`, driven by the core's own app so that every package is driven the
   same way; L1 and L2 logs are under the work directory.
-- `python tools/conformance/selftest.py` shows that the checks catch bad packages and bad simulators (the
+- `python -m dora_moveit.conformance.selftest` shows that the checks catch bad packages and bad simulators (the
   reference package passes; each deliberately broken copy fails its target check).

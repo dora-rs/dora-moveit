@@ -2,9 +2,9 @@
 
 import shutil
 import subprocess
+import sys
+import zipfile
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +25,7 @@ README_END = "<!-- arm-packages:end -->"
 
 
 def _tracked_files():
+    import pytest
     if shutil.which("git") is None:
         pytest.skip("git is not available")
     try:
@@ -34,6 +35,50 @@ def _tracked_files():
     except (subprocess.CalledProcessError, OSError):
         pytest.skip("not a git checkout")
     return [p for p in out.decode("utf-8", "replace").split("\0") if p]
+
+
+def scan_text(label, text, hits, readme_blocks=False):
+    """Append `label:line:word` for every forbidden word in `text`."""
+    in_block = False
+    for no, line in enumerate(text.splitlines(), 1):
+        if readme_blocks:
+            if README_BEGIN in line:
+                in_block = True
+                continue
+            if README_END in line:
+                in_block = False
+                continue
+            if in_block:
+                continue
+        low = line.lower()
+        for word in FORBIDDEN:
+            if word in low:
+                hits.append(f"{label}:{no}:{word}")
+
+
+def scan_name(label, hits):
+    low = label.lower()
+    for word in FORBIDDEN:
+        if word in low:
+            hits.append(f"{label}:name:{word}")
+
+
+def scan_wheels(wheels):
+    """Scan file names and decodable text inside wheels; return the hits."""
+    hits = []
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as zf:
+            for info in zf.infolist():
+                label = f"{Path(wheel).name}!{info.filename}"
+                scan_name(label, hits)
+                if info.is_dir():
+                    continue
+                try:
+                    text = zf.read(info).decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                scan_text(label, text, hits)
+    return hits
 
 
 def test_no_arm_names_in_the_core():
@@ -48,25 +93,13 @@ def test_no_arm_names_in_the_core():
             text = path.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             continue
-        in_block = False
-        for no, line in enumerate(text.splitlines(), 1):
-            if rel == "README.md":
-                if README_BEGIN in line:
-                    in_block = True
-                    continue
-                if README_END in line:
-                    in_block = False
-                    continue
-                if in_block:
-                    continue
-            low = line.lower()
-            for word in FORBIDDEN:
-                if word in low:
-                    hits.append(f"{rel}:{no}:{word}")
+        scan_text(rel, text, hits, readme_blocks=(rel == "README.md"))
     assert not hits, "arm or vendor names in the core:\n" + "\n".join(hits)
 
 
 def test_no_vendor_sdk_dependency():
+    import pytest
+
     try:
         import tomllib
     except ModuleNotFoundError:
@@ -83,3 +116,20 @@ def test_no_vendor_sdk_dependency():
         for dep in deps:
             for sdk in VENDOR_SDKS:
                 assert sdk not in dep.lower(), f"{rel} depends on {dep}"
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] != "--wheel":
+        print("usage: test_boundary.py --wheel <whl>...", file=sys.stderr)
+        return 2
+    hits = scan_wheels(argv[1:])
+    if hits:
+        print("arm or vendor names in the wheels:")
+        print("\n".join(hits))
+        return 1
+    print(f"clean: {len(argv) - 1} wheel(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

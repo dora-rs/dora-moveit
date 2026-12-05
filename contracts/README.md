@@ -1,7 +1,10 @@
 # Interface versions
 
+The two data files, `versions.yaml` and `port_types.yaml`, live in [`dora_moveit/dora_moveit/contracts/`](../dora_moveit/dora_moveit/contracts/)
+so that they ship inside the installed package. This directory keeps the rules and the change history.
+
 Every interface between dora-moveit's core and what plugs into it has a version, declared once in
-[`versions.yaml`](versions.yaml). Each interface is owned by dora-moveit.
+[`versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml). Each interface is owned by dora-moveit.
 
 ## Version rules
 
@@ -33,5 +36,6 @@ A test compares it with the code. When the fields change, bump the version, add 
 
 ## Where the table is read from
 
-`dora_moveit.description.versions` reads `contracts/versions.yaml` of the checkout the package is installed
-from, or the directory named by `DORA_MOVEIT_CONTRACTS`.
+`dora_moveit.description.versions` reads `versions.yaml` and `port_types.yaml` from the `contracts` directory
+inside the installed package, or from the directory named by `DORA_MOVEIT_CONTRACTS`; a directory named there
+that has no `versions.yaml` is an error, never a silent fallback.

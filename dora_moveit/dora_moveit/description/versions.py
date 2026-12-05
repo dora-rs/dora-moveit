@@ -1,7 +1,7 @@
 """Interface versions of dora-moveit and the version-range check for packages.
 
-The one place the versions are declared is ``contracts/versions.yaml`` at the
-repository root (rules: ``contracts/README.md``). A package manifest's
+The one place the versions are declared is ``versions.yaml`` in the ``contracts``
+directory of this package (rules: ``contracts/README.md`` at the repository root). A package manifest's
 ``requires`` maps an interface name to a range such as ``">=1.0,<2"``; it is
 checked against this table before any other file of the package is read.
 """
@@ -20,7 +20,7 @@ import yaml
 Version = Tuple[int, int]
 
 CONTRACTS_ENV = "DORA_MOVEIT_CONTRACTS"
-_REPO_CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
+PACKAGE_CONTRACTS = Path(__file__).resolve().parents[1] / "contracts"
 
 _CLAUSE = re.compile(r"^(>=|<=|==|>|<)(\d+)(?:\.(\d+))?$")
 _VERSION = re.compile(r"^(\d+)\.(\d+)$")
@@ -87,13 +87,13 @@ def parse_range(text: str) -> VersionRange:
 
 
 def contracts_dir() -> Path:
-    """The contracts directory: ``$DORA_MOVEIT_CONTRACTS`` or the repository's ``contracts/``."""
+    """The contracts directory: ``$DORA_MOVEIT_CONTRACTS`` or the one inside the package."""
     override = os.environ.get(CONTRACTS_ENV)
-    path = Path(override) if override else _REPO_CONTRACTS
+    path = Path(override) if override else PACKAGE_CONTRACTS
     if not (path / "versions.yaml").is_file():
         raise VersionError(
-            f"no versions.yaml in {path}; set {CONTRACTS_ENV} to the contracts directory "
-            f"of this dora-moveit checkout"
+            f"no versions.yaml in {path}; set {CONTRACTS_ENV} to a directory "
+            f"that holds versions.yaml and port_types.yaml"
         )
     return path
 

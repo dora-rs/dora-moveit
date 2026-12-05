@@ -32,7 +32,7 @@ DEFAULT_ESTOP_REASON = "estop"
 # following a stale target after the commands stopped (contract item 4), so such a setpoint is refused.
 SETPOINT_EXPIRY_MAX_S = 1.0
 
-# Field paths of the contract's messages; the fingerprint is in contracts/versions.yaml.
+# Field paths of the contract's messages; the fingerprint is in dora_moveit/contracts/versions.yaml.
 ARM_CONTROLLER_FIELDS: Tuple[str, ...] = (
     "joint_setpoint.seq",
     "joint_setpoint.expires_in",

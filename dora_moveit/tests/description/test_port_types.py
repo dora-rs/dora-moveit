@@ -1,4 +1,4 @@
-"""contracts/port_types.yaml registers every port the core operators send or receive."""
+"""dora_moveit/contracts/port_types.yaml registers every port the core operators send or receive."""
 
 import ast
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from dora_moveit.description.ports import PORT_TYPE_FIELDS, load_port_types
-from dora_moveit.description.versions import fingerprint, load_versions
+from dora_moveit.description.versions import PACKAGE_CONTRACTS, fingerprint, load_versions
 
 REPO = Path(__file__).resolve().parents[3]
 CORE = REPO / "dora_moveit" / "dora_moveit"
@@ -31,6 +31,8 @@ def ports_used_by_core():
     """Port names in send_output("...") and in comparisons with input_id / event_id / event["id"]."""
     used = set()
     for path in CORE.rglob("*.py"):
+        if "conformance" in path.relative_to(CORE).parts:  # the checks' probe and app are not core operators
+            continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "send_output" and node.args:
                 names = _strings(node.args[0])
@@ -82,7 +84,7 @@ def test_port_type_entries_are_complete():
 
 
 def test_unknown_key_rejected(tmp_path):
-    data = yaml.safe_load((REPO / "contracts" / "port_types.yaml").read_text())
+    data = yaml.safe_load((PACKAGE_CONTRACTS / "port_types.yaml").read_text())
     data["types"][0]["unit_"] = "m"
     p = tmp_path / "port_types.yaml"
     p.write_text(yaml.safe_dump(data))

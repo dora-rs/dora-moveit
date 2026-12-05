@@ -5,6 +5,7 @@ import shlex
 import sys
 import textwrap
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import pytest
 import yaml
@@ -15,8 +16,7 @@ from dora_moveit.render.compare import CompareError, compare, compare_dataflows
 from dora_moveit.render.render import FlowRequest, find, render_flow, request_from_preset, write_rendered
 
 REPO = Path(__file__).resolve().parents[3]
-REF_PKG_DIR = REPO / "tools" / "conformance" / "ref_arm_package"
-CLI = REPO / "tools" / "render" / "compare.py"
+REF_PKG_DIR = REF_ARM_PACKAGE
 
 PLANNER_WRAPPER = textwrap.dedent("""\
     import os
@@ -41,9 +41,8 @@ def flow(path: Path, nodes) -> Path:
 
 
 def cli():
-    spec = importlib.util.spec_from_file_location("compare_cli_under_test", CLI)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    from dora_moveit.render import compare_cli as mod
+
     return mod
 
 

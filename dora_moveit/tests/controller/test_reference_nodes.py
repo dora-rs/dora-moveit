@@ -6,6 +6,7 @@ contract, the bad one shows its fault. The L1 checks (Task 4) must tell them apa
 
 import json
 from pathlib import Path
+from dora_moveit.conformance import REF_ARM_PACKAGE
 
 import numpy as np
 import pyarrow as pa
@@ -30,7 +31,7 @@ from dora_moveit.controller.truth import TruthLog, read_truth
 from dora_moveit.description.arm import load_arm_description
 
 REPO = Path(__file__).resolve().parents[3]
-REF_ARM = REPO / "tools" / "conformance" / "ref_arm_package" / "arms" / "ref_arm.arm.yaml"
+REF_ARM = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 DT = 0.01
 
 
