@@ -18,6 +18,7 @@ within ``still_position_eps`` of the position at that moment.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
@@ -801,33 +802,51 @@ def _ee_refusal(rec: Recording, c: dict, reason: Optional[str] = None) -> Tuple[
                   f"null and fault {want + ('' if reason else '*')!r}; {got})")
 
 
-def _ee_ended(rec: Recording, close: dict, what: str, fault: str,
-              carries: Callable[[dict], bool]) -> Tuple[Optional[str], str]:
-    """The gripper command ``close`` was still closing when ``what`` (stop or estop) went out: its first end state
-    must be ``failed`` with ``fault``, unless it ended ``reached`` / ``blocked`` in a status that does not carry
-    ``what`` yet (``carries(msg)`` false: the adapter had not taken it). Returns ``(FAIL detail or None, note)``."""
-    cid = close["msg"]["id"]
+def _ee_ended(rec: Recording, T: GripperTruth, close: dict, t_sent: float, what: str, fault: str,
+              carries: Callable[[dict], bool], d: ContractDefaults) -> Tuple[Optional[str], str]:
+    """The gripper command ``close`` was still closing when ``what`` (stop or estop) went out at ``t_sent``: its first
+    end state must be ``failed`` with ``fault``. The one exception, a gripper that finished just before the adapter
+    took ``what``: ``reached`` / ``blocked`` reported in a status that comes before the first status carrying ``what``
+    (``carries(msg)``) and arrives within ``status_max_interval_s`` of ``t_sent``; for ``reached`` the gripper truth at
+    that status is within EE_REACHED_TOL + EE_REACHED_SLACK of the target. Returns ``(FAIL detail or None, note)``."""
+    cid, target = close["msg"]["id"], float(close["msg"]["position"])
+    tol = EE_REACHED_TOL + EE_REACHED_SLACK
+    rule = f"a gripper command still moving must end 'failed' with fault {fault!r}"
+    statuses = [e for e in rec.statuses() if e["t"] >= close["t"]]
+    first_carry = next((e["t"] for e in statuses if carries(e["msg"])), math.inf)
     last = None
-    for e in rec.statuses():
+    for e in statuses:
         ee = _ee(e)
-        if e["t"] < close["t"] or ee.get("id") != cid:
+        if ee.get("id") != cid:
             continue
         last = ee
         state = ee.get("state")
-        if state in ("reached", "blocked") and not carries(e["msg"]):
-            return None, f"{cid} ended {state} before the adapter took the {what}"
         if state == "failed" and ee.get("fault") == fault:
             return None, f"{cid} ended failed ({fault})"
-        if state in ("reached", "blocked", "failed"):
-            return (f"{cid!r} ended {state!r} (fault {ee.get('fault')!r}) after the {what}; a gripper command still "
-                    f"moving must end 'failed' with fault {fault!r}"), ""
+        if state not in ("reached", "blocked", "failed"):
+            continue
+        if state == "failed":
+            return f"{cid!r} ended 'failed' with fault {ee.get('fault')!r} after the {what}; {rule}", ""
+        dt = e["t"] - t_sent
+        if e["t"] >= first_carry:
+            why = f"reported at {dt:+.3f} s, after the first status that carries the {what}"
+        elif dt > d.status_max_interval_s + 1e-9:
+            why = (f"reported at {dt:+.3f} s, later than status_max_interval_s ({d.status_max_interval_s} s) after "
+                   f"the {what} was sent")
+        else:
+            q = T.at(_stamp(e))
+            if state == "reached" and (q is None or abs(q - target) > tol):
+                why = (f"reported at {dt:+.3f} s with the gripper truth at "
+                       f"{'none' if q is None else f'{q:.3f}'} (target {target:g}, limit {tol:g})")
+            else:
+                return None, f"{cid} ended {state} at {dt:+.3f} s, before the adapter took the {what}"
+        return f"{cid!r} ended {state!r}, {why}: not a finish before the {what}; {rule}", ""
     state = None if last is None else last.get("state")
-    return (f"{cid!r} never ended after the {what} (last state {state!r}); a gripper command still moving must end "
-            f"'failed' with fault {fault!r}"), ""
+    return f"{cid!r} never ended after the {what} (last state {state!r}); {rule}", ""
 
 
 def _ee_holds(id: str, rec: Recording, truth, sent: dict, confirmed: dict, what: str, fault: str,
-              carries: Callable[[dict], bool]) -> CheckResult:
+              carries: Callable[[dict], bool], d: ContractDefaults) -> CheckResult:
     """After ``what`` (stop or estop) was sent: the close sent before it ends ``failed`` with ``fault``
     (``_ee_ended``); the gripper never opens: no truth sample above the truth at that moment + EE_HOLD_EPS; from the
     ``confirmed`` stamp + EE_SETTLE_S to the end its range is at most EE_HOLD_EPS, over truth samples spanning at
@@ -839,7 +858,7 @@ def _ee_holds(id: str, rec: Recording, truth, sent: dict, confirmed: dict, what:
     close = next((c for c in reversed(_ee_commands(rec)) if c["t"] < t_sent), None)
     if close is None:
         return _fail(id, f"no gripper command was sent before the {what} (scenario error)")
-    why, ended = _ee_ended(rec, close, what, fault, carries)
+    why, ended = _ee_ended(rec, T, close, t_sent, what, fault, carries, d)
     if why is not None:
         return _fail(id, why)
     ref = T.at(t_sent)
@@ -920,7 +939,7 @@ def check_ee_estop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
                  and e["msg"]["estop"].get("state") == "confirmed"), None)
     if conf is None:
         return _fail(id, "the estop was never confirmed")
-    r = _ee_holds(id, rec, truth, est, conf, "estop", "estop", lambda m: isinstance(m.get("estop"), dict))
+    r = _ee_holds(id, rec, truth, est, conf, "estop", "estop", lambda m: isinstance(m.get("estop"), dict), d)
     if r.status != "PASS":
         return r
     latched = [c for c in _ee_commands(rec) if c["t"] > est["t"]]
@@ -982,7 +1001,7 @@ def check_ee_stop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
     def carries(m: dict) -> bool:
         return isinstance(m.get("stop"), dict) and m["stop"].get("id") == sid
 
-    return _ee_holds(id, rec, truth, stop, conf, "stop", "stopped", carries)
+    return _ee_holds(id, rec, truth, stop, conf, "stop", "stopped", carries, d)
 
 
 # ---------------------------------------------------------------- registry

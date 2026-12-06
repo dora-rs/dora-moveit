@@ -613,6 +613,74 @@ def test_e2_close_that_ended_before_the_estop_reached_the_adapter_passes():
     assert r.status == "PASS" and "before the adapter took the estop" in r.detail, r.detail
 
 
+_PORTS = (("estop", {"reason": "l1"}, check_ee_estop_holds), ("stop", {"id": "l1_ee_stop"}, check_ee_stop_holds))
+
+
+def _bounded_record(port, request, close_states, first_carry, end=T0 + 2.6):
+    """Open, close at T0+0.9 (moving at T0+0.91), the stop or estop sent at T0+1.05. ``close_states``: ``[(t, state,
+    with_answer)]`` statuses reporting the close (``with_answer``: the status also carries the stop/estop, issued).
+    From ``first_carry`` on: issued, then confirmed from ``first_carry`` + 0.2 s, reporting the close as its last
+    state. Estop: a command at ``end`` - 0.6 s, refused as latched."""
+    ev = [e for e in _move_record(close_answer=(T0 + 5.0, "reached")).events if e["t"] < T0 + 1.0]
+    ev.append(sent(T0 + 1.05, port, request))
+    last = "moving"
+    for t, state, with_answer in close_states:
+        ee = _ee_field("l1_ee_close", state, position=0.4, target=0.0)
+        extra = {port: dict(request, state="issued")} if with_answer else {}
+        ev.append(status(t, end_effector=ee, **extra))
+        last = state
+    ee = _ee_field("l1_ee_close", last, position=0.4, target=0.0)
+    ev.append(status(first_carry, end_effector=ee, **{port: dict(request, state="issued")}))
+    ev += statuses(first_carry + 0.2, end - 0.01, end_effector=ee, **{port: dict(request, state="confirmed")})
+    if port == "estop":
+        ev.append(ee_cmd(end - 0.6, "l1_ee_latched", 1.0))
+        ev.append(status(end - 0.59, estop=dict(request, state="confirmed"), end_effector=_ee_field(
+            "l1_ee_latched", "failed", fault="end_effector_refused:estop_latched")))
+    ev.append(end_at(end))
+    return rec(ev)
+
+
+def _closes_by(t_done, tau=0.03):
+    """The gripper opens from T0+0.1, closes from T0+0.9 and is fully closed (within 0.03) by ``t_done``."""
+    return ee_truth(lambda t: gripper()(t) if t < T0 + 0.9 else
+                    gripper()(T0 + 0.9) * math.exp(-(t - T0 - 0.9) / tau) * (1.0 if t < t_done else 0.0))
+
+
+def test_e2_e4_late_report_does_not_exempt_a_gripper_that_ignores_it():
+    # case A: the adapter reports the stop/estop only 0.4 s after it was sent; meanwhile a gripper that ignores it
+    # (time constant 0.1 s) is reported 'reached' at +0.35 s in a status without it
+    keeps_closing = ee_truth(lambda t: gripper()(t) if t < T0 + 0.9 else
+                             gripper()(T0 + 0.9) * math.exp(-(t - T0 - 0.9) / 0.1))
+    for port, request, func in _PORTS:
+        r = func(_bounded_record(port, request, [(T0 + 1.40, "reached", False)], T0 + 1.45), keeps_closing, *SPEC)
+        assert r.status == "FAIL" and "'reached'" in r.detail and "status_max_interval_s" in r.detail, (port, r.detail)
+
+
+def test_e2_e4_status_that_drops_the_answer_does_not_exempt():
+    # case B: the stop/estop is reported at once with the close moving; a later status drops it and shows 'reached'
+    keeps_closing = ee_truth(lambda t: gripper()(t) if t < T0 + 0.9 else
+                             gripper()(T0 + 0.9) * math.exp(-(t - T0 - 0.9) / 0.1))
+    for port, request, func in _PORTS:
+        record = _bounded_record(port, request, [(T0 + 1.06, "moving", True), (T0 + 1.10, "reached", False)],
+                                 T0 + 1.12)
+        r = func(record, keeps_closing, *SPEC)
+        assert r.status == "FAIL" and "'reached'" in r.detail and "after the first status" in r.detail, (port, r.detail)
+
+
+def test_e2_e4_genuine_fast_finish_passes():
+    # 'blocked' or 'reached' 0.05 s after the send, before the first status that carries the stop/estop
+    for port, request, func in _PORTS:
+        blocked = _bounded_record(port, request, [(T0 + 1.10, "blocked", False)], T0 + 1.15)
+        r = func(blocked, ee_truth(gripper(t_hold=T0 + 1.04)), *SPEC)
+        assert r.status == "PASS" and "before the adapter took the" in r.detail, (port, r.detail)
+        reached = _bounded_record(port, request, [(T0 + 1.10, "reached", False)], T0 + 1.15)
+        r = func(reached, _closes_by(T0 + 1.08), *SPEC)
+        assert r.status == "PASS" and "before the adapter took the" in r.detail, (port, r.detail)
+        # the same 'reached', but the truth is still 0.36 from the target then
+        r = func(reached, ee_truth(gripper()), *SPEC)
+        assert r.status == "FAIL" and "'reached'" in r.detail and "truth" in r.detail, (port, r.detail)
+
+
 def test_e2_command_while_latched_must_be_refused_as_latched():
     held = ee_truth(gripper(t_hold=T0 + 1.06))
     est = {"reason": "l1"}
