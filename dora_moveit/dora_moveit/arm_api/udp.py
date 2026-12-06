@@ -30,10 +30,11 @@ def drain(sock: socket.socket, port_kind: str, state, now: float, max_datagrams:
     while count < max_datagrams:
         try:
             data, sender = sock.recvfrom(MAX_DATAGRAM + 1)
-        except (BlockingIOError, InterruptedError):
+        except BlockingIOError:
             break
-        except OSError:
-            break
+        except OSError:  # e.g. ConnectionRefusedError from an ICMP error on an earlier reply: keep draining
+            count += 1
+            continue
         count += 1
         if len(data) > MAX_DATAGRAM:
             reply = make_reply(None, "bad_request", f"datagram over {MAX_DATAGRAM} bytes")
@@ -42,7 +43,10 @@ def drain(sock: socket.socket, port_kind: str, state, now: float, max_datagrams:
         if reply is None:
             continue
         try:
-            sock.sendto(json.dumps(reply, ensure_ascii=False).encode("utf-8"), sender)
+            payload = json.dumps(reply).encode("ascii")  # ensure_ascii: lone surrogates are escaped, never raise
+            sock.sendto(payload, sender)
         except OSError:
             pass
+        except Exception as exc:  # a reply that cannot be serialized is not delivered
+            print(f"[arm_command] reply not serializable, no reply: {type(exc).__name__}: {exc}", flush=True)
     return count

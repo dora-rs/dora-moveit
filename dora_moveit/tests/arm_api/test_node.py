@@ -137,3 +137,21 @@ def test_app_port_off_serves_the_operator_port_only(ref_arm_description_env, cap
         assert json.loads(clients[1].recv(65535))["result"] != "not_allowed"
     finally:
         _closing(sockets)
+
+
+def test_port_in_use_stops_with_the_address_named(ref_arm_description_env):
+    held = make_socket(0)
+    opened = []
+
+    def opener(p):
+        s = make_socket(0) if p == 40001 else make_socket(held.getsockname()[1])
+        opened.append(s)
+        return s
+
+    try:
+        with pytest.raises(SystemExit) as exc:
+            start(ENV, object(), lambda n: FakeDriver(), opener)
+        assert "cannot bind 127.0.0.1:40002" in str(exc.value)
+        assert opened[0].fileno() == -1  # the operator socket was closed
+    finally:
+        held.close()

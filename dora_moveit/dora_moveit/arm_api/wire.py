@@ -166,6 +166,10 @@ def make_reply(obj: Any, result: str, reason: str = "", **fields) -> dict:
             req_id = rid
         if isinstance(obj.get("cmd"), str):
             cmd = obj["cmd"][:32]
+            try:
+                cmd.encode("utf-8")
+            except UnicodeEncodeError:  # a lone surrogate cannot be sent back
+                cmd = None
     reply = {"v": WIRE_MAJOR, "id": req_id, "cmd": cmd, "result": result, "reason": reason, "ok": result == "ok"}
     reply.update(fields)
     return reply

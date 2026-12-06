@@ -68,3 +68,35 @@ def test_at_most_64_per_drain(state, server):
     time.sleep(0.1)
     assert drain(server, "app", state, 0.0) == 64
     assert drain(server, "app", state, 0.0) == 6
+
+
+def test_lone_surrogate_cmd_is_answered_and_the_next_request_too(state, server):
+    c = _client(server, b'{"cmd": "\\ud800"}')
+    c.sendto(b'{"cmd": "status", "id": "n"}', server.getsockname())
+    time.sleep(0.05)
+    assert drain(server, "app", state, 0.0) == 2
+    first = json.loads(c.recv(65535))
+    assert first["result"] == "bad_request" and first["cmd"] is None
+    assert json.loads(c.recv(65535))["id"] == "n"
+
+
+def test_recv_error_does_not_stop_the_drain(state, server):
+    c = _client(server, b'{"cmd": "status", "id": "a"}')
+    c.sendto(b'{"cmd": "status", "id": "b"}', server.getsockname())
+    time.sleep(0.05)
+
+    class Flaky:
+        def __init__(self, sock):
+            self.sock, self.failed = sock, False
+
+        def recvfrom(self, n):
+            if not self.failed:
+                self.failed = True
+                raise ConnectionRefusedError()
+            return self.sock.recvfrom(n)
+
+        def sendto(self, *a):
+            return self.sock.sendto(*a)
+
+    drain(Flaky(server), "app", state, 0.0)
+    assert [json.loads(c.recv(65535))["id"] for _ in range(2)] == ["a", "b"]

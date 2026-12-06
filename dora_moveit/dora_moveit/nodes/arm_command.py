@@ -30,10 +30,17 @@ def start(env: Mapping[str, str], node, make_group: Callable[[Any], Any],
         raise SystemExit(f"arm_command: {exc}")
     description = require_description("arm_command")
     group = make_group(node)  # blocks until MoveGroup is connected
-    sockets: Dict[str, Optional[socket.socket]] = {
-        "operator": open_socket(config.operator_port),
-        "app": open_socket(config.app_port) if config.app_port is not None else None,
-    }
+    sockets: Dict[str, Optional[socket.socket]] = {"operator": None, "app": None}
+    for name, port in (("operator", config.operator_port), ("app", config.app_port)):
+        if port is None:
+            continue
+        try:
+            sockets[name] = open_socket(port)
+        except OSError as exc:
+            for opened in sockets.values():
+                if opened is not None:
+                    opened.close()
+            raise SystemExit(f"arm_command: cannot bind 127.0.0.1:{port}: {exc}")
     state = ArmCommandState(config, group, description)
     app = f"127.0.0.1:{config.app_port}" if config.app_port is not None else "off"
     print(f"arm_command: arm_api {API_VERSION}, operator port 127.0.0.1:{config.operator_port}, app port {app}",

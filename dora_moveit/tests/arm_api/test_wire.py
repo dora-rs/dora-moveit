@@ -72,3 +72,8 @@ def test_estop_is_never_refused_for_id_or_reason():
 def test_huge_integer_is_not_a_number():
     with pytest.raises(BadRequest):
         parse_request(b'{"cmd": "move_relative", "dx": ' + b"9" * 4000 + b"}")
+
+
+def test_make_reply_drops_an_unencodable_cmd():
+    assert make_reply({"cmd": "\ud800"}, "bad_request", "unknown cmd")["cmd"] is None
+    assert make_reply({"cmd": "café"}, "ok")["cmd"] == "café"
