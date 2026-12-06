@@ -44,12 +44,27 @@ def test_oversize_datagram_is_bad_request(state, server):
     assert "4096" in reply["reason"]
 
 
-@pytest.mark.parametrize("payload", [b"[" * 3000, b"\xff\xfe", b'{"cmd": "status", "n": ' + b"[" * 1500 + b"]" * 1500 + b"}"])
+@pytest.mark.parametrize("payload", [b"[" * 3000, b"\xff\xfe"])
 def test_hostile_datagrams_are_answered_not_raised(state, server, payload):
     c = _client(server, payload)
     time.sleep(0.05)
     assert drain(server, "app", state, 0.0) == 1
     assert json.loads(c.recv(65535))["result"] == "bad_request"
+
+
+def test_deeply_nested_request_is_answered_not_raised(state, server):
+    # Whether json can parse this depth depends on the Python version (3.11 raises RecursionError, 3.12 parses it),
+    # so the answer is bad_request where it cannot and the status reply where it can; either way it is answered.
+    payload = b'{"cmd": "status", "n": ' + b"[" * 1500 + b"]" * 1500 + b"}"
+    try:
+        json.loads(payload)
+        expected = "ok"
+    except RecursionError:
+        expected = "bad_request"
+    c = _client(server, payload)
+    time.sleep(0.05)
+    assert drain(server, "app", state, 0.0) == 1
+    assert json.loads(c.recv(65535))["result"] == expected
 
 
 def test_no_reply_when_the_driver_raises(state, server):
