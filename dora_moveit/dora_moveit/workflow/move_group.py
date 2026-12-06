@@ -96,6 +96,9 @@ class MoveGroup(GateRequests):
         self._expected_exec_count = 0
         self._plan_routed = False  # True when planner→executor has the trajectory
 
+        self.last_error = ""  # why the last Cartesian or relative move failed
+        self._dls = None  # the Cartesian-path solver, created on first use
+
         # Dora node (single-threaded access only). Accept an injected node so an
         # external owner (e.g. a SPEC vendor node) can share one Node per process.
         self._node = node if node is not None else Node()
@@ -501,78 +504,90 @@ class MoveGroup(GateRequests):
 
     # ==================== Cartesian path planning ==================== #
 
-    def compute_cartesian_path(self, waypoints, eef_step=0.01, jump_threshold=0.0):
+    def _dls_solver(self):
+        """The group's damped-least-squares solver, created on first use from its config."""
+        if self._dls is None:
+            from dora_moveit.ik_solver.dls import DLSIKSolver
+            self._dls = DLSIKSolver(config=self._config)
+        return self._dls
+
+    def compute_cartesian_path(self, waypoints, eef_step=0.01, jump_threshold=0.0, max_joint_step_rad=0.2):
         """Plan a Cartesian path through a list of waypoints.
 
-        Linearly interpolates between the current EE pose and each waypoint
-        in Cartesian space, solving IK at each interpolated point.
+        Moves the tool in straight steps from the current pose through each waypoint, solving IK at each
+        step from the previous step's joints. The path ends early when a step has no solution or when a
+        step changes a joint by more than ``max_joint_step_rad`` (the reason is left in ``last_error``).
 
         Args:
-            waypoints: List of poses, each [x,y,z,r,p,y] (6D).
+            waypoints: List of poses, each [x,y,z] (orientation held), [x,y,z,roll,pitch,yaw] or
+                [x,y,z,qw,qx,qy,qz]; orientation is interpolated along each segment.
             eef_step: Max distance (meters) between interpolated points.
             jump_threshold: Reserved for ROS compatibility (unused).
+            max_joint_step_rad: Largest joint change allowed in one step.
 
         Returns:
             Tuple of (trajectory, fraction):
                 trajectory: List of joint configs (list of lists).
                 fraction: Float 0.0-1.0 indicating how much of the path succeeded.
         """
-        from dora_moveit.ik_solver.advanced_ik_solver import (
-            ForwardKinematics, TracIKSolver, IKRequest,
-        )
+        path = self._cartesian_path(waypoints, eef_step, max_joint_step_rad)
+        return path.trajectory, path.fraction
 
-        config = self._config
-        fk = ForwardKinematics(config=config)
-        ik_solver = TracIKSolver(config=config)
+    def _cartesian_path(self, waypoints, eef_step, max_joint_step_rad):
+        from dora_moveit.workflow.cartesian import cartesian_path
 
         if self._current_joints is None:
             raise RuntimeError("No joint state received yet.")
+        solver = self._dls_solver()
+        path = cartesian_path(solver.fk, solver, np.asarray(self._current_joints, dtype=float), waypoints,
+                              eef_step=eef_step, max_joint_step_rad=max_joint_step_rad)
+        self.last_error = path.reason
+        return path
 
-        # Start from current joint config
-        current_q = np.asarray(self._current_joints, dtype=float)
-        current_pos, current_rot = fk.compute_fk(current_q)
+    def plan_relative_path(self, dx, dy, dz, max_relative_step_m=0.10, eef_step=0.01, max_joint_step_rad=0.2):
+        """Plan a straight move of (dx, dy, dz) metres in the base frame, holding the tool orientation.
 
-        trajectory = [current_q.tolist()]
-        total_segments = len(waypoints)
-        completed_segments = 0
+        Refusals ("bad_params" for non-finite values, "step_too_long" past ``max_relative_step_m``) return
+        the start with fraction 0.0 and set ``last_error``. A zero move returns the start with fraction 1.0.
+        """
+        from dora_moveit.workflow.cartesian import CartesianPath
 
-        for wp in waypoints:
-            wp = np.asarray(wp, dtype=float)
-            target_pos = wp[:3]
+        if self._current_joints is None:
+            raise RuntimeError("No joint state received yet.")
+        start = np.asarray(self._current_joints, dtype=float)
+        delta = np.array([dx, dy, dz], dtype=float)
+        if not np.all(np.isfinite(delta)):
+            self.last_error = "bad_params"
+            return CartesianPath([start.tolist()], 0.0, "bad_params", 0.0)
+        length = float(np.linalg.norm(delta))
+        if length > max_relative_step_m:
+            self.last_error = "step_too_long"
+            return CartesianPath([start.tolist()], 0.0, "step_too_long", 0.0)
+        if length == 0.0:
+            self.last_error = ""
+            return CartesianPath([start.tolist()], 1.0, "", 0.0)
+        position, _ = self._dls_solver().fk.compute_fk(start)
+        return self._cartesian_path([list(np.asarray(position, dtype=float) + delta)], eef_step,
+                                    max_joint_step_rad)
 
-            # Interpolate linearly in Cartesian space
-            dist = np.linalg.norm(target_pos - current_pos)
-            n_steps = max(int(np.ceil(dist / eef_step)), 1)
+    def shift_pose_target(self, dx, dy, dz, wait=True, timeout=30.0, max_relative_step_m=0.10):
+        """Move the tool by (dx, dy, dz) metres in the base frame (x forward, y left, z up), orientation held.
 
-            segment_ok = True
-            for step in range(1, n_steps + 1):
-                alpha = step / n_steps
-                interp_pos = current_pos + alpha * (target_pos - current_pos)
-
-                # Solve IK using previous solution as seed
-                request = IKRequest(
-                    target_position=interp_pos,
-                    seed_joints=current_q.copy(),
-                )
-                result = ik_solver.solve(request)
-
-                if not result.success:
-                    print(f"[MoveGroup] Cartesian path IK failed at step {step}/{n_steps}, "
-                          f"error={result.error:.4f}")
-                    segment_ok = False
-                    break
-
-                current_q = result.joint_positions.copy()
-                trajectory.append(current_q.tolist())
-
-            if not segment_ok:
-                break
-
-            completed_segments += 1
-            current_pos = target_pos.copy()
-
-        fraction = completed_segments / total_segments if total_segments > 0 else 0.0
-        return trajectory, fraction
+        Returns True when the move was executed (or was zero); False when it was refused, could not be
+        planned, or failed to execute. ``last_error`` says why ("" after a success).
+        """
+        path = self.plan_relative_path(dx, dy, dz, max_relative_step_m=max_relative_step_m)
+        if path.fraction < 1.0:
+            self.last_error = path.reason
+            return False
+        if len(path.trajectory) < 2:
+            self.last_error = ""
+            return True
+        if not self.execute(path.trajectory, wait=wait, timeout=timeout):
+            self.last_error = "execution_failed"
+            return False
+        self.last_error = ""
+        return True
 
     def _send_trajectory_to_executor(self, trajectory):
         """Send a pre-computed joint trajectory directly to the executor.
