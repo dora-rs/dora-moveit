@@ -26,6 +26,16 @@ reads and L2 judges with it. Both judge with the contract defaults + ``--set`` o
 ``static.core_untouched`` compares the core (its checkout, or the installed packages' files) before L0 and after the last level, so it covers the dora runs
 of L1 and L2 too. An unexpected error inside L1 or L2 makes that level FAIL with the error as detail; the report
 is still written.
+
+    dora-moveit-check arm-api --package DIR [--package DIR ...] --arm ARM --workspace DIR [--work DIR]
+                              [--operator-port N] [--app-port N]
+
+runs the arm command interface (the ``arm_command`` app, ``builtin:arm_command``, added when not given) end to end:
+on the arm's sim adapter with both ports on, then on a fake adapter with the app port off (``arm_api/suite.py``).
+It is separate from the levels. Prints one line ``<PASS|FAIL|SKIP> <id> <detail>`` per check, then ``arm_api: PASS``
+(no FAIL) or ``arm_api: FAIL``; exit 0 / 1, 2 for a usage error or dora not found, 130 interrupted. The report is
+``<work>/arm_api/report.json`` (``--work`` defaults to ``<workspace>/conformance/<arm>``); ports not given are free
+loopback ports.
 """
 
 from __future__ import annotations
@@ -39,6 +49,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from dora_moveit.conformance.arm_api.suite import run_arm_api  # noqa: E402
 from dora_moveit.conformance.arm_check.report import Check, level_of, write_report  # noqa: E402
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import UsageError as L1UsageError  # noqa: E402
@@ -198,6 +209,27 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if reached >= args.level else 1
 
 
+def cmd_arm_api(args: argparse.Namespace) -> int:
+    for flag, port in (("--operator-port", args.operator_port), ("--app-port", args.app_port)):
+        if port is not None and not 0 < port <= 65535:
+            raise UsageError(f"{flag} {port}: expected a port in 1-65535")
+    if args.operator_port is not None and args.operator_port == args.app_port:
+        raise UsageError(f"--operator-port and --app-port are both {args.app_port}; they must differ")
+    workspace = Path(args.workspace).resolve()
+    work = Path(args.work).resolve() if args.work else workspace / "conformance" / args.arm
+    packages: List[Path] = [resolve_package_arg(p) for p in args.package]
+    try:
+        report = run_arm_api(packages, args.arm, workspace, work, args.operator_port, args.app_port,
+                             log=lambda s: print(s, flush=True))
+    except L1UsageError as exc:
+        raise UsageError(f"arm-api: {exc}") from None
+    for c in report["checks"]:
+        _say(Check(c["id"], c["status"], c["detail"]))
+    failed = any(c["status"] == "FAIL" for c in report["checks"])
+    print(f"arm_api: {'FAIL' if failed else 'PASS'}", flush=True)
+    return 1 if failed else 0
+
+
 def _package_name(path: Path) -> Optional[str]:
     try:
         from dora_moveit.description.package import load_package
@@ -218,9 +250,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     c.add_argument("--report", metavar="FILE", help="also copy report.json here")
     c.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", dest="overrides",
                    help="override a contract default, as arm_l1/run.py --set")
+    a = sub.add_parser("arm-api", help="run the arm command interface end to end on the arm's sim and fake adapters")
+    a.add_argument("--package", action="append", required=True, metavar="DIR",
+                   help="a package root or builtin:<name> (repeatable); builtin:arm_command is added when absent")
+    a.add_argument("--arm", required=True, help="the arm to check (a name in a package's provides.arms)")
+    a.add_argument("--workspace", required=True, metavar="DIR")
+    a.add_argument("--work", metavar="DIR", help="default <workspace>/conformance/<arm>")
+    a.add_argument("--operator-port", type=int, metavar="N", help="default: a free loopback port")
+    a.add_argument("--app-port", type=int, metavar="N", help="default: a free loopback port")
     args = p.parse_args(argv)
     try:
-        return cmd_check(args)
+        return cmd_arm_api(args) if args.command == "arm-api" else cmd_check(args)
     except (UsageError, PackageError) as exc:
         print(f"dora-moveit-check: {exc}", file=sys.stderr)
         return 2
