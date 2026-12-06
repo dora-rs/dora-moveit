@@ -21,7 +21,7 @@ interfaces:
     doc: docs/INTEGRATION.md
     fingerprint: "114e901ced237dc0"
   port_types:                      # dora_moveit/contracts/port_types.yaml: the core's ports, their encoding and units
-    version: "2.0"
+    version: "2.1"
     owner: dora-moveit
     doc: dora_moveit/dora_moveit/contracts/port_types.yaml
     fingerprint: "459f8cf714eb84d8"

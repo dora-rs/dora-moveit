@@ -1,7 +1,9 @@
-# Port types 2.0: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
+# Port types 2.1: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
 # ports as they were at the start of the hardware-decoupling work; 2.0 adds the arm controller contract's ports
 # (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state changed from float32[] to
-# JSON (arm_joint_state) when the core switched to the contract (a major change, A2). A test scans the
+# JSON (arm_joint_state) when the core switched to the contract (a major change, A2). 2.1 adds optional plan
+# request ids (plan_request, plan_status, trajectory, cartesian_trajectory, stop_request, estop_request, halt) and
+# 3-value position-only ik_request; a message without them behaves as in 2.0. A test scans the
 # core's send_output("...") and input ids and fails when a port is missing here or registered but unused
 # (a `deprecated` port may be unused).
 #
@@ -45,28 +47,36 @@ types:
     deprecated: "A2: core no longer reads/sends it"
   - name: trajectory/v1
     encoding: float32[]
-    metadata: [num_waypoints, num_joints]
+    metadata: [num_waypoints, num_joints, request_id, execute]
     unit: rad
     producers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op]
     consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group]
-    note: waypoints row-major, no timing
+    note: "waypoints row-major, no timing. request_id (only when the plan_request had one) and execute are copied
+      from the plan_request; the executor ignores execute: false and never runs an id at or below a cancelled one
+      (halt cancel_through)"
   - name: cartesian_trajectory/v1
     encoding: float32[]
-    metadata: [num_waypoints, num_joints]
+    metadata: [num_waypoints, num_joints, request_id, execute]
     unit: rad
     producers: [workflow.move_group]
     consumers: [trajectory_execution.trajectory_executor]
-    note: joint waypoints of a Cartesian path, same layout as trajectory
+    note: "joint waypoints of a Cartesian path or of a plan passed to MoveGroup.execute(), same layout as
+      trajectory. request_id and execute (default true) are optional; the executor ignores execute: false and
+      never runs an id at or below a cancelled one (halt cancel_through)"
   - name: plan_request/v1
     encoding: uint8[] json
     producers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
     consumers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op]
-    note: "{start, goal, planner, max_time} (joint values in rad, max_time in s)"
+    note: "{start, goal, planner, max_time, request_id?, execute?} (joint values in rad, max_time in s;
+      request_id an increasing int per app, execute default true: false plans only)"
   - name: plan_status/v1
     encoding: uint8[] json
     metadata: [success]
     producers: [motion_planner.planner_simple_op, motion_planner.planner_ompl_with_collision_op]
     consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+    note: "{plan_id, success, message, ..., request_id, execute}: request_id (null when the request had none) and
+      execute are copied from the plan_request; a request with a malformed request_id or execute gets success
+      false without them"
   - name: ik_request/v1
     encoding: float32[] or uint8[] json
     unit: m, rad
@@ -170,7 +180,10 @@ types:
     encoding: uint8[] json
     producers: [safety.arm_gate]
     consumers: [trajectory_execution.trajectory_executor]
-    note: "{reason}: the gate tells the executor to abandon the running execution (stop, estop, or motion it held back)"
+    note: "{reason, cancel_through?}: the gate tells the executor to abandon the running execution (stop, estop, or
+      motion it held back). cancel_through, passed on from a stop_request or estop_request, is an int: the executor
+      never runs a trajectory whose request_id is at or below it. The adapter's stop and estop keep their 1.0
+      fields"
   - name: gate_status/v1
     encoding: uint8[] json
     producers: [safety.arm_gate]
@@ -205,12 +218,14 @@ types:
     encoding: uint8[] json
     producers: [workflow.move_group, workflow.dual_move_group, app]
     consumers: [safety.arm_gate]
-    note: "{id}"
+    note: "{id, cancel_through?}: cancel_through (an int >= 0, the app's newest plan request id) goes on in the
+      halt and cancels every request id up to it; the adapter's stop keeps its 1.0 fields ({id})"
   - name: estop_request/v1
     encoding: uint8[] json
     producers: [workflow.move_group, workflow.dual_move_group, app]
     consumers: [safety.arm_gate]
-    note: "{reason}"
+    note: "{reason, cancel_through?}: cancel_through as in stop_request; the adapter's estop keeps its 1.0 fields
+      ({reason})"
   - name: release_request/v1
     encoding: uint8[] json
     producers: [workflow.move_group, workflow.dual_move_group, app]

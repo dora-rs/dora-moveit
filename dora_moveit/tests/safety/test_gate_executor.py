@@ -63,7 +63,7 @@ class Rig:
 
     def step(self):
         for msg in self.to_executor:
-            self.ex.on_halt(msg["reason"], self.t)
+            self.ex.on_halt(msg["reason"], self.t, msg.get("cancel_through"))
         self.to_executor = []
         self.ex.on_state(self._state(), self.t)
         for port, msg in self.ex.tick(self.t):
@@ -80,9 +80,9 @@ class Rig:
                 events.pop(when)(self)
             self.step()
 
-    def trajectory(self):
+    def trajectory(self, request_id=None):
         flat = np.concatenate([Q0, Q1]).astype(np.float32)
-        self.ex.on_trajectory(flat, 2, 4, self.t)
+        self.ex.on_trajectory(flat, 2, 4, self.t, request_id)
 
 
 def _assert_no_resume(rig):
@@ -157,3 +157,50 @@ def test_second_execution_inside_the_halt_window_is_halted_too():
     rig.run_until(4.0, {0.3: lambda r: r.route(r.gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), r.t))})
     _assert_no_resume(rig)
     assert [t for t, r in rig.halts if r == "stop_pending" and t >= 0.2]  # exec-2 got its own halt
+
+
+# ------------------------------------------------------------ cancel_through: a plan finishing after the stop
+
+def _late_plans(t_late, t_new):
+    """Request 5 (planned before the stop) arrives at ``t_late``, request 6 (after it) at ``t_new``."""
+    seen = {}
+
+    def late(r):
+        r.trajectory(request_id=5)
+        seen["after_5"] = dict(r.ex.status())
+
+    def new(r):
+        r.trajectory(request_id=6)
+        seen["after_6"] = dict(r.ex.status())
+
+    return {t_late: late, t_new: new}, seen
+
+
+def test_late_plan_after_stop_never_runs():
+    rig = Rig()
+    events, seen = _late_plans(0.8, 1.0)
+    rig.run_until(6.0, {
+        0.1: lambda r: r.route(r.gate.on_stop_request("s1", r.t, cancel_through=5)),
+        0.3: lambda r: r.route(r.gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), r.t)),
+        **events,
+    })
+    assert rig.halts[0][1] == "stop:s1"
+    assert seen["after_5"]["execution_count"] == 0 and seen["after_5"]["state"] == "idle"  # not accepted
+    assert seen["after_6"]["execution_count"] == 1 and seen["after_6"]["state"] == "accepted"
+    assert rig.ex.status()["state"] == "succeeded" and np.allclose(rig.q, Q1, atol=1e-3)
+
+
+def test_late_plan_after_estop_and_release_never_runs():
+    rig = Rig()
+    events, seen = _late_plans(0.8, 1.0)
+    rig.run_until(6.0, {
+        0.1: lambda r: r.route(r.gate.on_estop_request("op", r.t, cancel_through=5)),
+        0.12: lambda r: r.route(r.gate.on_arm_status(_status(estop=EstopState("op", "confirmed")), r.t)),
+        0.6: lambda r: r.route(r.gate.on_release_request("r1", r.t)),
+        0.62: lambda r: r.route(r.gate.on_arm_status(_status(release=Ack("r1", "done")), r.t)),
+        **events,
+    })
+    assert not rig.gate.latched
+    assert seen["after_5"]["execution_count"] == 0 and seen["after_5"]["state"] == "idle"  # not accepted
+    assert seen["after_6"]["execution_count"] == 1 and seen["after_6"]["state"] == "accepted"
+    assert rig.ex.status()["state"] == "succeeded" and np.allclose(rig.q, Q1, atol=1e-3)

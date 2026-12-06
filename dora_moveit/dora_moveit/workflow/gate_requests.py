@@ -1,9 +1,10 @@
 """stop / estop / release through the safety gate, shared by MoveGroup and DualMoveGroup.
 
-Outputs ``stop_request`` ``{"id"}``, ``estop_request`` ``{"reason"}``, ``release_request`` ``{"id"}``; input
-``gate_status`` (docs/ARM_CONTROLLER_CONTRACT.md, Core side). The gate forwards a request id unchanged and reports
-the adapter's last ``arm_status`` in ``gate_status.adapter``, so a stop is confirmed when that shows our id as
-``confirmed``.
+Outputs ``stop_request`` ``{"id", "cancel_through"?}``, ``estop_request`` ``{"reason", "cancel_through"?}``,
+``release_request`` ``{"id"}``; input ``gate_status`` (docs/ARM_CONTROLLER_CONTRACT.md, Core side). The gate
+forwards a request id unchanged and reports the adapter's last ``arm_status`` in ``gate_status.adapter``, so a stop
+is confirmed when that shows our id as ``confirmed``. ``cancel_through`` is the newest plan request id this group
+sent (``self._last_request_id``, when the class keeps one); without one the key is left out.
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ import json
 import os
 from typing import Optional
 
-from dora_moveit.controller.messages import encode_estop, encode_request
+from dora_moveit.controller.messages import encode_request
+from dora_moveit.safety.request_messages import encode_estop_request, encode_stop_request
 
 _request_counter = itertools.count(1)
 
@@ -55,13 +57,13 @@ class GateRequests:
         Returns True when the adapter reports this stop ``confirmed``; False when it reports ``failed`` or no
         answer arrives within ``timeout`` s. With ``wait=False`` the request is sent and True is returned.
 
-        A motion that is still in the planner (``go(wait=False)`` before the plan reached the executor) is not
-        cancelled: if its trajectory reaches the executor after the stop has been answered, it runs. One that
-        arrives while the gate still holds for the stop is ended (the gate halts it). Request ids that let the
-        executor refuse a trajectory planned before the stop come in a later work package.
+        The stop also cancels every motion this group asked for before it: the request carries ``cancel_through``
+        (the newest plan request id sent), and the executor never runs a trajectory with that id or an earlier one,
+        so a plan still in the planner (``go(wait=False)``) or a Cartesian trajectory not yet at the executor does
+        not run when it arrives after the stop. A motion asked for after the stop runs as usual.
         """
         rid = request_id("stop")
-        self._node.send_output("stop_request", encode_request(rid))
+        self._node.send_output("stop_request", encode_stop_request(rid, getattr(self, "_last_request_id", None)))
         if not wait:
             return True
         answer = {}
@@ -77,8 +79,12 @@ class GateRequests:
         return answer.get("state") == "confirmed"
 
     def estop(self, reason: str = "move_group") -> None:
-        """Emergency stop: send ``estop_request``. The gate latches until ``release()``."""
-        self._node.send_output("estop_request", encode_estop(reason))
+        """Emergency stop: send ``estop_request``. The gate latches until ``release()``.
+
+        Like ``stop()``, it cancels every motion this group asked for before it, so none of them runs after the
+        release.
+        """
+        self._node.send_output("estop_request", encode_estop_request(reason, getattr(self, "_last_request_id", None)))
 
     def release(self, timeout: float = 3.0) -> bool:
         """Clear the estop latch: send ``release_request`` and wait for a ``gate_status`` with ``latched`` false.

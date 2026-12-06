@@ -2,6 +2,22 @@
 
 ## 2026-12-05
 
+- **`port_types` 2.1** (was 2.0). Minor: optional fields only; a message without them behaves as before.
+  - `plan_request`: optional `request_id` (an increasing int per app) and `execute` (default true; false plans
+    only). The planners copy both onto `plan_status` and onto the `trajectory` metadata (`request_id` only when
+    the request had one); a malformed value gets `plan_status` `success: false`.
+  - `trajectory` and `cartesian_trajectory` metadata: `request_id`, `execute`. The executor ignores
+    `execute: false` and never runs a trajectory whose `request_id` is at or below a cancelled one.
+  - `stop_request` `{id, cancel_through?}`, `estop_request` `{reason, cancel_through?}`, `halt`
+    `{reason, cancel_through?}`: the gate passes an app's `cancel_through` (its newest plan request id) on in the
+    `halt`, so a plan still in the planner when the app stops never runs. The adapter's `stop` `{id}` and `estop`
+    `{reason}` keep their 1.0 fields.
+  - `ik_request` (single arm) also takes 3 values `[x, y, z]`: a position-only request, the orientation held at
+    the seed's.
+- `arm_controller_contract` (1.0), `package_manifest` (1.1) and `arm_description` (1.0) are unchanged.
+- Not a versioned interface: the IK node's default solver is now `dls` (`IK_SOLVER_TYPE`; `tracik`, `de` and
+  `simple` stay selectable), so render ids change. `MoveGroup.plan()` plans only (`execute: false`);
+  `MoveGroup.execute()` sends the trajectory on `cartesian_trajectory`.
 - Location only: `versions.yaml` and `port_types.yaml` moved to `dora_moveit/dora_moveit/contracts/` (they ship
   inside the package). No interface version and no file content changed; the `doc:` path of `port_types` in
   `versions.yaml` follows the move.

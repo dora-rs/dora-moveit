@@ -1,4 +1,4 @@
-"""Port types 2.0: ``dora_moveit/contracts/port_types.yaml``, the ports the core operators send and receive (2.0: the arm controller contract ports are added)."""
+"""Port types 2.1: ``dora_moveit/contracts/port_types.yaml``, the ports the core operators send and receive (2.0: the arm controller contract ports are added; 2.1: optional plan request ids)."""
 
 from __future__ import annotations
 

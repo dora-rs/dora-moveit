@@ -25,6 +25,7 @@ Usage:
 """
 
 import json
+import threading
 import time
 import numpy as np
 import pyarrow as pa
@@ -34,6 +35,9 @@ from dora_moveit.controller.state_input import StateInput, require_description
 from dora_moveit.workflow.gate_requests import GateRequests
 
 CONNECT_TIMEOUT_S = 30.0  # wait for the first valid arm_joint_state
+
+_request_id_lock = threading.Lock()
+_last_issued_request_id = -1
 
 
 # --------------- Helpers --------------- #
@@ -53,6 +57,16 @@ def _decode_json(value) -> dict:
     else:
         raw = bytes(value)
     return json.loads(raw.decode("utf-8"))
+
+
+def _next_request_id() -> int:
+    """A new plan request id: above every id issued before in this process (any MoveGroup) and at least the wall
+    clock in microseconds, so an app restarted within the same dataflow stays above the ids it sent before (the
+    executor never runs an id at or below one a stop cancelled)."""
+    global _last_issued_request_id
+    with _request_id_lock:
+        _last_issued_request_id = max(_last_issued_request_id + 1, time.time_ns() // 1000)
+        return _last_issued_request_id
 
 
 # --------------- MoveGroup --------------- #
@@ -94,7 +108,8 @@ class MoveGroup(GateRequests):
 
         # Execution tracking
         self._expected_exec_count = 0
-        self._plan_routed = False  # True when planner→executor has the trajectory
+        self._pending_request_id = None  # the plan request whose plan_status and trajectory this group waits for
+        self._last_request_id = None  # the newest request id sent (plan or trajectory); stop() cancels up to it
 
         self.last_error = ""  # why the last Cartesian or relative move failed
         self._dls = None  # the Cartesian-path solver, created on first use
@@ -199,14 +214,24 @@ class MoveGroup(GateRequests):
     _scene_done = False
     _scene_success = False
 
+    def _other_request(self, ids) -> bool:
+        """A plan_status or trajectory that answers another request than the pending one (a late answer to an
+        earlier request): it carries a request_id that is not ours. One without an id is taken as ours."""
+        rid = ids.get("request_id")
+        return rid is not None and rid != self._pending_request_id
+
     def _handle_plan_status(self, event):
         status = _decode_json(event["value"])
+        if self._other_request(status):
+            return
         self._plan_success = status.get("success", False)
         self._plan_message = status.get("message", status.get("error", ""))
         if not self._plan_success:
             self._plan_done = True
 
     def _handle_trajectory(self, event):
+        if self._other_request(event.get("metadata") or {}):
+            return
         value = event["value"]
         if hasattr(value, "to_numpy"):
             traj_flat = value.to_numpy()
@@ -223,7 +248,7 @@ class MoveGroup(GateRequests):
                 self._plan_success = True
                 self._plan_done = True
                 # Note: do NOT increment _expected_exec_count here.
-                # The caller (go/plan) increments it before sending plan_request.
+                # _send_plan_request increments it for a request that executes.
             except Exception as e:
                 print(f"[MoveGroup] Error reshaping trajectory: {e}")
 
@@ -252,7 +277,7 @@ class MoveGroup(GateRequests):
                 self._pending_pose_plan = False
                 self._target_joints = np.asarray(self._ik_solution, dtype=float)
                 self._target_pose = None
-                self._send_plan_request()
+                self._send_plan_request(execute=True)
 
     def _handle_ik_status(self, event):
         status = _decode_json(event["value"])
@@ -276,20 +301,28 @@ class MoveGroup(GateRequests):
 
     # ==================== Joint-space motion ==================== #
 
-    def _send_plan_request(self):
-        """Build and send a plan_request for the current _target_joints.
+    def _send_plan_request(self, execute: bool = True) -> int:
+        """Build and send a plan_request for the current _target_joints; returns its request id.
 
-        Shared by the blocking go() and the non-blocking begin_motion_async().
-        The caller is responsible for resetting the plan/exec flags first.
+        Shared by the blocking go(), the non-blocking begin_motion_async() and plan() (``execute=False``: the
+        executor ignores the planner's trajectory). The caller is responsible for resetting the plan/exec flags
+        first.
         """
-        self._expected_exec_count += 1
+        rid = _next_request_id()
+        self._pending_request_id = rid
+        self._last_request_id = rid
+        if execute:
+            self._expected_exec_count += 1
         request = {
             "start": np.asarray(self._current_joints, dtype=float).tolist(),
             "goal": np.asarray(self._target_joints, dtype=float).tolist(),
             "planner": self._planner_id,
             "max_time": self._planning_time,
+            "request_id": rid,
+            "execute": execute,
         }
         self._node.send_output("plan_request", _encode_json(request))
+        return rid
 
     def begin_motion_async(self, joint_goal=None):
         """Non-blocking motion: fire the plan (and IK first for pose targets) and
@@ -324,6 +357,7 @@ class MoveGroup(GateRequests):
             self._ik_solution = None
             self._ik_message = ""
             self._pending_pose_plan = True
+            self._pending_request_id = None  # no plan is ours until the IK answers
             self._node.send_output(
                 "ik_request",
                 pa.array(np.asarray(self._target_pose, dtype=np.float32),
@@ -336,7 +370,7 @@ class MoveGroup(GateRequests):
                 "No target set. Call set_joint_value_target() or "
                 "set_named_target() first."
             )
-        self._send_plan_request()
+        self._send_plan_request(execute=True)
 
     def go(self, joint_goal=None, wait=True, timeout=30.0):
         """Plan and execute motion to a joint-space goal.
@@ -377,7 +411,7 @@ class MoveGroup(GateRequests):
         self._exec_success = False
         # Increment exec count + send plan request (planner forwards trajectory
         # to the executor via the dataflow).
-        self._send_plan_request()
+        self._send_plan_request(execute=True)
 
         if not wait:
             return True
@@ -436,8 +470,9 @@ class MoveGroup(GateRequests):
         self._custom_poses[name] = np.asarray(values, dtype=float).copy()
 
     # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
-    # stop() does not cancel a motion that is still in the planner (go(wait=False)): if its trajectory reaches the
-    # executor after the stop was answered, it runs. Request ids that cancel it come in a later work package.
+    # stop() and estop() cancel every motion this group asked for before them (they carry cancel_through =
+    # _last_request_id): a plan still in the planner (go(wait=False)) or a trajectory from execute() that has not
+    # reached the executor never runs, even when it arrives after the stop was answered.
 
     # ==================== Pose-space motion ==================== #
 
@@ -590,30 +625,36 @@ class MoveGroup(GateRequests):
         return True
 
     def _send_trajectory_to_executor(self, trajectory):
-        """Send a pre-computed joint trajectory directly to the executor.
+        """Send a joint trajectory directly to the executor.
 
-        Used by compute_cartesian_path results. Sends the trajectory as a
-        flat float32 array (same format as the planner output) on the
-        'cartesian_trajectory' output, which must be connected to the
-        trajectory executor's 'trajectory' input in the dataflow YAML.
+        Used by execute() for every trajectory (from plan() or compute_cartesian_path()). Sends the
+        trajectory as a flat float32 array (same format as the planner output) on the
+        'cartesian_trajectory' output, which must be connected to the trajectory executor's
+        'cartesian_trajectory' input in the dataflow YAML. The metadata carries a fresh request_id, so
+        a stop() sent before it reaches the executor cancels it.
         """
         if not trajectory:
             return
 
         traj_flat = np.array(trajectory, dtype=np.float32).flatten()
+        rid = _next_request_id()
+        self._last_request_id = rid
         self._expected_exec_count += 1
         self._exec_done = False
         self._exec_success = False
         self._node.send_output(
             "cartesian_trajectory",
             pa.array(traj_flat, type=pa.float32()),
-            {"num_waypoints": len(trajectory), "num_joints": self._num_joints},
+            {"num_waypoints": len(trajectory), "num_joints": self._num_joints, "request_id": rid},
         )
 
     # ==================== Plan / Execute separately ==================== #
 
     def plan(self, joint_goal=None, timeout=10.0):
         """Plan a trajectory without executing.
+
+        The plan_request carries ``execute: false``: the executor ignores the planner's trajectory. Pass
+        the result to execute() to run it.
 
         Returns:
             Tuple of (success: bool, trajectory: list[list[float]]).
@@ -630,34 +671,19 @@ class MoveGroup(GateRequests):
         self._plan_done = False
         self._plan_trajectory = None
         self._plan_success = False
-        # Increment exec count: planner output auto-routes to executor via dataflow
-        self._expected_exec_count += 1
-
-        request = {
-            "start": np.asarray(self._current_joints, dtype=float).tolist(),
-            "goal": np.asarray(self._target_joints, dtype=float).tolist(),
-            "planner": self._planner_id,
-            "max_time": self._planning_time,
-        }
-        self._node.send_output("plan_request", _encode_json(request))
+        self._send_plan_request(execute=False)
 
         if not self._poll_until(lambda: self._plan_done, timeout=timeout):
             return False, []
 
         if self._plan_success and self._plan_trajectory:
-            traj = [wp.tolist() for wp in self._plan_trajectory]
-            self._plan_routed = True  # executor already has it via dataflow
-            return True, traj
+            return True, [wp.tolist() for wp in self._plan_trajectory]
         return False, []
 
     def execute(self, trajectory, wait=True, timeout=30.0):
-        """Execute a trajectory.
+        """Execute a trajectory (from plan() or compute_cartesian_path()).
 
-        For trajectories from plan(): executor already received it via
-        dataflow (planner→executor). This just waits for completion.
-
-        For trajectories from compute_cartesian_path(): sends trajectory
-        directly to executor via 'cartesian_trajectory' output.
+        Sends it to the executor on the 'cartesian_trajectory' output, with a fresh request id.
 
         Args:
             trajectory: The trajectory (list of joint configs).
@@ -670,16 +696,7 @@ class MoveGroup(GateRequests):
         if not trajectory:
             return False
 
-        if not self._plan_routed:
-            # Trajectory not from planner (e.g. compute_cartesian_path)
-            # Send it directly to the executor
-            self._send_trajectory_to_executor(trajectory)
-        else:
-            # Trajectory came from plan() → already in executor
-            self._exec_done = False
-            self._exec_success = False
-
-        self._plan_routed = False
+        self._send_trajectory_to_executor(trajectory)
 
         if not wait:
             return True

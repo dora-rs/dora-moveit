@@ -415,3 +415,44 @@ def test_stop_resend_ends_with_the_hold_timeout(gate):
 def test_upstream_lost_stop_resent(gate):
     gate.on_input_closed("setpoint_in", 0.0)
     assert _sent(gate.tick(0.2), "stop") == [{"id": "upstream_lost:setpoint_in"}]
+
+
+# ------------------------------------------------------------ cancel_through (plan request ids)
+
+def test_stop_request_cancel_through_reaches_halt(gate):
+    out = gate.on_stop_request("s1", 0.0, cancel_through=7)
+    assert ("stop", {"id": "s1"}) in out and ("halt", {"reason": "stop:s1", "cancel_through": 7}) in out
+
+
+def test_estop_request_cancel_through_reaches_halt(gate):
+    out = gate.on_estop_request("r", 0.0, cancel_through=7)
+    assert ("estop", {"reason": "r"}) in out and ("halt", {"reason": "estop:r", "cancel_through": 7}) in out
+
+
+def test_stop_request_without_cancel_through_unchanged(gate):
+    out = gate.on_stop_request("s1", 0.0)
+    assert dict(out)["stop"] == {"id": "s1"}
+    assert dict(out)["halt"] == {"reason": "stop:s1"}
+    out = gate.on_estop_request("r", 0.1)
+    assert dict(out)["halt"] == {"reason": "estop:r"}
+
+
+def test_node_stop_and_estop_requests_pass_cancel_through(gate):
+    from dora_moveit.safety.arm_gate import run
+    node = FakeNode()
+    run(node, gate, [_ev("stop_request", {"id": "a", "cancel_through": 3}),
+                     _ev("estop_request", {"reason": "op", "cancel_through": 4})], clock=lambda: 0.0)
+    sent = [(p, json.loads(d)) for p, d in node.sent if p in ("stop", "estop", "halt")]
+    assert sent == [("stop", {"id": "a"}), ("halt", {"reason": "stop:a", "cancel_through": 3}),
+                    ("estop", {"reason": "op"}), ("halt", {"reason": "estop:op", "cancel_through": 4})]
+
+
+def test_node_malformed_cancel_through_still_stops(gate):
+    from dora_moveit.safety.arm_gate import run
+    node = FakeNode()
+    run(node, gate, [_ev("stop_request", {"id": "a", "cancel_through": -1}),
+                     _ev("estop_request", {"reason": "op", "cancel_through": "4"})], clock=lambda: 0.0)
+    sent = [(p, json.loads(d)) for p, d in node.sent if p in ("stop", "estop", "halt")]
+    assert sent == [("stop", {"id": "malformed_stop"}), ("halt", {"reason": "stop:malformed_stop"}),
+                    ("estop", {"reason": "malformed_estop"}), ("halt", {"reason": "estop:malformed_estop"})]
+    assert gate.latched
