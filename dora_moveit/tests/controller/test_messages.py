@@ -314,6 +314,9 @@ def test_end_effector_id_is_best_effort():
     assert end_effector_id(_arrow(b'{"id": 4}')) is None
     assert end_effector_id(_arrow(b"not json")) is None
     assert end_effector_id(None) is None
+    # a non-finite command is refused, but it had a string id, which the refusal reports
+    assert end_effector_id(_arrow(b'{"id":"n","position":NaN,"effort":null}')) == "n"
+    assert end_effector_id(_arrow(b'{"id":"i","position":0.5,"effort":-Infinity}')) == "i"
 
 
 def test_status_without_end_effector_encodes_as_in_1_0():

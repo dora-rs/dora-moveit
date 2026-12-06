@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 import pyarrow as pa
@@ -284,7 +284,7 @@ def _parse_constant(token: str):
     raise _NonFinite(f"non-finite number {token} in message")
 
 
-def _loads(value, what: str) -> Any:
+def _loads(value, what: str, parse_constant: Callable[[str], Any] = _parse_constant) -> Any:
     if value is None:
         raise ContractError(f"{what}: no data")
     try:
@@ -292,7 +292,7 @@ def _loads(value, what: str) -> Any:
             raw = bytes(value)
         else:
             raw = bytes(value.to_pylist()) if isinstance(value, (pa.Array, pa.ChunkedArray)) else bytes(value)
-        return json.loads(raw.decode("utf-8"), parse_constant=_parse_constant)
+        return json.loads(raw.decode("utf-8"), parse_constant=parse_constant)
     except ContractError:
         raise
     except (ValueError, TypeError, AttributeError, pa.ArrowException) as exc:
@@ -519,9 +519,10 @@ def decode_end_effector(value) -> EndEffectorCommand:
 
 
 def end_effector_id(value) -> Optional[str]:
-    """The ``id`` of a gripper command when it is a JSON object with a string id; never raises."""
+    """The ``id`` of a gripper command when it is a JSON object with a string id; never raises. A NaN or an infinity
+    elsewhere in the command does not hide its id (the refusal of a non-finite command reports it)."""
     try:
-        d = _loads(value, "end_effector")
+        d = _loads(value, "end_effector", parse_constant=float)
     except Exception:  # noqa: BLE001 - best effort
         return None
     if isinstance(d, dict) and isinstance(d.get("id"), str):

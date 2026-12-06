@@ -49,6 +49,13 @@ def test_refused_command_holds_where_it_is():
     assert g.command() == pytest.approx(0.7)
 
 
+def test_non_finite_command_is_refused_with_its_id():
+    g = GripperCore(0.5)
+    g.on_command(_arrow(b'{"id":"n","position":NaN,"effort":null}'), 0.0, latched=False)
+    s = g.status()
+    assert (s.state, s.id, s.fault) == ("failed", "n", "end_effector_refused:not_finite")
+
+
 def test_bad_effort_is_refused_whole():
     g = GripperCore(0.5)
     g.on_command(_arrow(b'{"id": "e", "position": 0.0, "effort": 2.0}'), 0.0, latched=False)
