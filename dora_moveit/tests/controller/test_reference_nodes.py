@@ -606,6 +606,28 @@ def test_stand_in_gripper_fault_accepts_out_of_range(tmp_path):
     assert abs(_ee_truth(r)[-1][1] - 1.0) < 0.02
 
 
+def test_stand_in_gripper_position_alone_sends_no_status(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 1.6, at=once(0.1, ee_ev("a", 1.0)), extra_env=GRIPPER)
+    moving = [t for t, s in r.statuses if 0.15 <= t <= 0.6]  # the gripper moves all along, the state does not change
+    assert all(s.end_effector.state == "moving" for t, s in r.statuses if 0.15 <= t <= 0.6)
+    assert len(moving) <= 6, moving  # every STATUS_PERIOD_S, not every tick
+
+
+def test_stand_in_upstream_loss_holds_the_gripper(tmp_path):
+    lost = {"type": "INPUT_CLOSED", "id": "joint_setpoint"}
+    r = Run(reference_setpoint, tmp_path, 3.0, at=_closing(once(1.65, lost)), extra_env=GRIPPER)
+    rows = _ee_truth(r)
+    held = _ee_at(rows, 1.65)
+    assert 0.1 < held < 0.95
+    assert all(abs(p - held) < 0.02 for t, p in rows if t >= 1.65)
+    ee = r.statuses[-1][1].end_effector
+    assert (ee.id, ee.state, ee.fault) == ("c", "failed", "stopped")
+    # the loss of another input (the gripper's own) is no stop
+    own = {"type": "INPUT_CLOSED", "id": "end_effector"}
+    other = Run(reference_setpoint, tmp_path, 3.0, at=_closing(once(1.65, own)), extra_env=GRIPPER)
+    assert other.statuses[-1][1].end_effector.state == "reached"
+
+
 def test_arm_refusal_leaves_gripper_holding(tmp_path):
     out = HOME.copy()
     out[0] = UPPER[0] + 0.1

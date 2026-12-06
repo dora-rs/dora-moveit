@@ -111,7 +111,8 @@ adapter's default. Both are JSON numbers (not booleans) and finite.
 "state": "idle" | "moving" | "reached" | "blocked" | "failed", "fault": str | null}`. `position` is the measured
 opening, `target` the commanded one (`null` when none), `id` that of the command. `moving` runs until the gripper
 is at the target (`reached`) or stopped short of it and holding (`blocked`, a normal end for a close on an
-object). `idle` means no command yet.
+object). `idle` means no command yet. A change of `state`, `target`, `id` or `fault` is a change (an `arm_status` goes
+out at once); a change of the measured `position` alone is not, it may wait for the next periodic `arm_status`.
 
 Adapter rules:
 

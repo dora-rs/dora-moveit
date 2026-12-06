@@ -18,7 +18,9 @@ Environment:
 Inputs: ``joint_setpoint``, ``stop``, ``estop``, ``release``, ``end_effector`` (a gripper command, with
 ``REF_END_EFFECTOR=gripper``), ``tick`` (a dora timer, e.g. ``dora/timer/millis/10``).
 Outputs: ``arm_joint_state`` (every tick), ``arm_status`` (on change, else every ``STATUS_PERIOD_S``; with a gripper
-it carries ``end_effector``). The truth log rows carry the gripper position under ``end_effector``.
+it carries ``end_effector``, whose measured position alone is no change). The truth log rows carry the gripper
+position under ``end_effector``. A lost upstream (``joint_setpoint``, ``joint_trajectory``, ``estop``) is a stop for
+the gripper too.
 
 Faults of the gripper (any ``REF_FAULT`` list below also applies): ``gripper_opens_on_estop`` (on estop the gripper
 goes to 1.0), ``gripper_accepts_out_of_range`` (a position above 1 is taken as 1.0 instead of refused),
@@ -42,7 +44,7 @@ from typing import Callable, Dict, Iterable, Mapping, Optional
 import numpy as np
 import pyarrow as pa
 
-from dora_moveit.controller.adapter_core import AdapterCommand, SetpointAdapterCore
+from dora_moveit.controller.adapter_core import UPSTREAM_PORTS, AdapterCommand, SetpointAdapterCore
 from dora_moveit.controller.end_effector_core import GripperCore
 from dora_moveit.controller.messages import (
     DEFAULTS,
@@ -250,6 +252,8 @@ class StandIn:
         self.core.on_estop(reason, now)
 
     def upstream_lost(self, port: str, now: float) -> None:
+        if self.gripper is not None and port in UPSTREAM_PORTS:  # treated as a stop: the gripper holds too
+            self.gripper.on_stop(now)
         self.core.on_upstream_lost(port, now)
 
     # ------------------------------------------------------------ control cycle
@@ -339,10 +343,13 @@ class StandIn:
 
     def send_status(self, now: float) -> None:
         s = self.current_status(now)
-        changed = self.last_status is None or dataclasses.replace(s, stamp=0.0) != self.last_status
+        key = dataclasses.replace(s, stamp=0.0)
+        if key.end_effector is not None:  # the measured opening alone is no change: it goes out every period
+            key = dataclasses.replace(key, end_effector=dataclasses.replace(key.end_effector, position=0.0))
+        changed = self.last_status is None or key != self.last_status
         if changed or now - self.last_status_t >= STATUS_PERIOD_S - 1e-9:
             self.node.send_output("arm_status", encode(dataclasses.replace(s, stamp=self.wall())))
-            self.last_status, self.last_status_t = dataclasses.replace(s, stamp=0.0), now
+            self.last_status, self.last_status_t = key, now
 
     def close(self) -> None:
         self.truth.close()

@@ -42,7 +42,8 @@ Rules:
   ``end_effector:<reason>`` and is reported at once in ``gate_status.end_effector_dropped``
   (``{"id": str | null, "reason": str}``, present only after a drop). A gripper command never sends ``halt`` and
   never changes the latch, the pending stop or the release logic. ``gate_status.adapter.end_effector`` relays the
-  adapter's gripper state when it reports one.
+  adapter's gripper state when it reports one; a change of its measured ``position`` alone is not sent at once, it
+  goes out with the next heartbeat.
 - Nothing from before the latch is replayed after a release.
 - Setpoints and trajectories must match the arm description (chains, joints), be finite and lie within the limits
   (no tolerance: the executor has clamped already); others are dropped, with the reason in ``last_drop``.
@@ -150,10 +151,13 @@ class ArmGate:
         return out
 
     def _signature(self) -> tuple:
-        # what counts as a change: not the drop counter (it would fire at the setpoint rate) and not stamps
+        # what counts as a change: not the drop counter (it would fire at the setpoint rate), not stamps, and not the
+        # gripper's measured position (it would fire at the adapter's status rate while the gripper moves)
         adapter = self._adapter_json()
         if adapter is not None:
             adapter = {k: v for k, v in adapter.items() if k != "stamp"}
+            if "end_effector" in adapter:
+                adapter["end_effector"] = {k: v for k, v in adapter["end_effector"].items() if k != "position"}
         return (self.latched, self.latch_reason, self.last_drop, json.dumps(adapter, sort_keys=True),
                 json.dumps(self.end_effector_dropped, sort_keys=True))
 

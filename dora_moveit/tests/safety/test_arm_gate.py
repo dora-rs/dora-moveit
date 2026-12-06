@@ -525,3 +525,14 @@ def test_handle_event_routes_end_effector_in(gate):
     handle_event(node, gate, _ev("end_effector_in", {"id": "g", "position": 0.2, "effort": None}), 0.0)
     sent = [(p, json.loads(d)) for p, d in node.sent if p == "end_effector"]
     assert sent == [("end_effector", {"id": "g", "position": 0.2, "effort": None})]
+
+
+def test_gripper_position_alone_waits_for_the_heartbeat(gate):
+    gate.tick(0.0)
+    assert ports(gate.on_arm_status(_gripper_status("moving", 0.5), 0.01)) == ["gate_status"]
+    assert gate.on_arm_status(_gripper_status("moving", 0.6), 0.02) == []  # the measured position alone
+    out = gate.on_arm_status(_gripper_status("reached", 0.98), 0.03)       # a state change goes out at once
+    assert status_of(out)["adapter"]["end_effector"]["position"] == 0.98
+    gate.on_arm_status(_gripper_status("reached", 0.99), 0.04)
+    st = status_of(gate.tick(0.25))                                        # the heartbeat carries the latest
+    assert st["adapter"]["end_effector"]["position"] == 0.99
