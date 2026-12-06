@@ -7,7 +7,7 @@ The core contains no arm of its own. An arm comes as a separate package that des
 ## Features
 
 - **MoveGroup API** — High-level interface similar to ROS MoveIt's MoveGroupCommander
-- **IK Solver** — TracIK-inspired multi-start inverse kinematics
+- **IK Solver** — `dls`, a damped-least-squares solver that holds the tool orientation and stays near the current joints (the default); `tracik`, `de` and `simple` stay selectable through `IK_SOLVER_TYPE`
 - **Motion Planner** — RRT-Connect (OMPL) with geometric collision detection
 - **Planning Scene** — Obstacle management and scene state broadcasting
 - **Trajectory Executor** — Quintic spline interpolation with smooth execution
@@ -92,14 +92,19 @@ group.go(wait=True)
 # 2. Joint-space goal (six joints here)
 group.go([1.57, -0.785, 1.57, -1.57, -1.57, 0.0], wait=True)
 
-# 3. Cartesian pose goal (IK solved internally)
-group.set_pose_target([0.35, -0.25, 0.20, 0, 0, 0])
+# 3. Cartesian pose goal (IK solved internally; the orientation is matched)
+group.set_pose_target([0.35, -0.25, 0.20, 0, 0, 0])   # x, y, z, roll, pitch, yaw
 group.go(wait=True)
 
-# 4. Cartesian path (straight line in workspace)
+# 4. Cartesian path (straight line in workspace). Waypoints take 3 (position),
+#    6 (position and roll/pitch/yaw) or 7 (position and quaternion) values; the orientation is honoured.
 waypoints = [[0.35, -0.25, 0.20, 0, 0, 0], [0.35, 0.25, 0.20, 0, 0, 0]]
 trajectory, fraction = group.compute_cartesian_path(waypoints, eef_step=0.01)
-group.execute(trajectory, wait=True)
+group.execute(trajectory, wait=True)   # plan() only plans; execute() sends the trajectory
+
+# 4b. Relative move in the base frame (x forward, y left, z up; at most 0.10 m per call)
+group.shift_pose_target(0.0, 0.0, 0.05)
+group.go(wait=True)
 
 # 5. Collision objects
 scene.add_box("obstacle", [0.4, 0.0, 0.3], [0.1, 0.1, 0.3])
