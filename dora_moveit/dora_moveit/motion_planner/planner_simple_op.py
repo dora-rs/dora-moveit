@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 from dora import Node
 
-from dora_moveit.motion_planner.plan_ids import plan_ids, trajectory_metadata, with_ids
+from dora_moveit.motion_planner.plan_ids import error_status, plan_ids, trajectory_metadata, with_ids
 
 DEFAULT_WAYPOINTS = 50
 
@@ -54,6 +54,7 @@ def main() -> None:
         input_id = event["id"]
 
         if input_id == "plan_request":
+            ids = None  # the request's ids, once read: a failure after that carries them
             try:
                 value = event["value"]
                 request_bytes = bytes(value.to_pylist()) if hasattr(value, "to_pylist") else bytes(value)
@@ -62,7 +63,7 @@ def main() -> None:
                     ids = plan_ids(request_data)
                 except ValueError as exc:
                     plan_count += 1
-                    status = {"plan_id": plan_count, "success": False, "message": str(exc)}
+                    status = error_status(plan_count, str(exc))
                     node.send_output(
                         "plan_status",
                         pa.array(list(json.dumps(status).encode("utf-8")), type=pa.uint8()),
@@ -98,7 +99,7 @@ def main() -> None:
                 import traceback
 
                 traceback.print_exc()
-                status = {"plan_id": plan_count, "success": False, "message": str(e)}
+                status = error_status(plan_count, str(e), ids)
                 node.send_output(
                     "plan_status",
                     pa.array(list(json.dumps(status).encode("utf-8")), type=pa.uint8()),

@@ -36,7 +36,7 @@ from typing import List, Tuple, Optional, Dict, Any
 from dataclasses import dataclass, field
 from enum import Enum
 from dora import Node
-from dora_moveit.motion_planner.plan_ids import plan_ids, trajectory_metadata, with_ids
+from dora_moveit.motion_planner.plan_ids import error_status, plan_ids, trajectory_metadata, with_ids
 
 # Import collision library
 from dora_moveit.collision_detection.collision_lib import (
@@ -627,6 +627,7 @@ def main():
             input_id = event["id"]
             
             if input_id == "plan_request":
+                ids = None  # the request's ids, once read: a failure after that carries them
                 try:
                     value = event["value"]
                     if hasattr(value, 'to_pylist'):
@@ -640,7 +641,7 @@ def main():
                         ids = plan_ids(request_data)
                     except ValueError as exc:
                         planner_op.plan_count += 1
-                        status = {"plan_id": planner_op.plan_count, "success": False, "message": str(exc)}
+                        status = error_status(planner_op.plan_count, str(exc))
                         node.send_output(
                             "plan_status",
                             pa.array(list(json.dumps(status).encode('utf-8')), type=pa.uint8()),
@@ -674,7 +675,7 @@ def main():
                     import traceback
                     traceback.print_exc()
                     # Send failure status
-                    status = {"plan_id": planner_op.plan_count, "success": False, "message": str(e)}
+                    status = error_status(planner_op.plan_count, str(e), ids)
                     status_bytes = json.dumps(status).encode('utf-8')
                     node.send_output("plan_status", pa.array(list(status_bytes), type=pa.uint8()))
                     

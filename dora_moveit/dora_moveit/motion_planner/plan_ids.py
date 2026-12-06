@@ -38,3 +38,10 @@ def trajectory_metadata(num_waypoints: int, num_joints: int, ids: PlanIds) -> di
 
 def with_ids(status: dict, ids: PlanIds) -> dict:
     return {**status, "request_id": ids.request_id, "execute": ids.execute}
+
+
+def error_status(plan_id: int, message: str, ids: Optional[PlanIds] = None) -> dict:
+    """The ``plan_status`` of a request that failed: with the request's ids when they were read (``ids``), without
+    them when they were not (the request could not be read, or a field was malformed)."""
+    status = {"plan_id": plan_id, "success": False, "message": message}
+    return status if ids is None else with_ids(status, ids)
