@@ -10,9 +10,18 @@ Environment:
     ARM_TRUTH_LOG       ground-truth log file (optional; JSON lines, see ``truth.py``)
     REF_INITIAL_POSE    named pose to start in (default ``home``)
     REF_FAULT           empty for the good stand-in, or one of ``SETPOINT_FAULTS``
+    REF_END_EFFECTOR    ``gripper`` for a fake gripper (first order, time constant ``GRIPPER_TAU_S``, starts at
+                        ``GRIPPER_INITIAL``), or empty for none: the ``end_effector`` input is then ignored and
+                        ``arm_status`` has no ``end_effector``
+    REF_GRIPPER_OBJECT  empty, or a position in (0, 1): a closing gripper stops there
 
-Inputs: ``joint_setpoint``, ``stop``, ``estop``, ``release``, ``tick`` (a dora timer, e.g. ``dora/timer/millis/10``).
-Outputs: ``arm_joint_state`` (every tick), ``arm_status`` (on change, else every ``STATUS_PERIOD_S``).
+Inputs: ``joint_setpoint``, ``stop``, ``estop``, ``release``, ``end_effector`` (a gripper command, with
+``REF_END_EFFECTOR=gripper``), ``tick`` (a dora timer, e.g. ``dora/timer/millis/10``).
+Outputs: ``arm_joint_state`` (every tick), ``arm_status`` (on change, else every ``STATUS_PERIOD_S``; with a gripper
+it carries ``end_effector``). The truth log rows carry the gripper position under ``end_effector``.
+
+Faults of the gripper (any ``REF_FAULT`` list below also applies): ``gripper_opens_on_estop`` (on estop the gripper
+goes to 1.0), ``gripper_accepts_out_of_range`` (a position above 1 is taken as 1.0 instead of refused).
 
 Run as ``python -m dora_moveit.controller.reference_setpoint`` or by file path from a dataflow.
 """
@@ -32,6 +41,7 @@ import numpy as np
 import pyarrow as pa
 
 from dora_moveit.controller.adapter_core import AdapterCommand, SetpointAdapterCore
+from dora_moveit.controller.end_effector_core import GripperCore
 from dora_moveit.controller.messages import (
     DEFAULTS,
     Ack,
@@ -58,6 +68,8 @@ COMMON_FAULTS = (
     "drop_malformed_estop",  # ignores an estop message that is not a well-formed {"reason": str}
     "ignore_limits",         # follows commands outside the joint limits
     "velocity_zero",         # reports velocity 0.0 although the arm moves
+    "gripper_opens_on_estop",       # on estop the fake gripper goes to 1.0
+    "gripper_accepts_out_of_range",  # a gripper position above 1 is taken as 1.0 instead of refused
 )
 SETPOINT_FAULTS = COMMON_FAULTS + (
     "ignore_expiry",         # keeps following the last setpoint after it expired
@@ -67,6 +79,8 @@ BOOT_MOTION_DELAY_S = 0.5
 COAST_S = 0.5
 STATUS_PERIOD_S = 0.1  # well inside the contract's status_max_interval_s
 MAX_STEP_S = 0.05      # a late tick does not make the arm jump
+GRIPPER_INITIAL = 0.5
+GRIPPER_TAU_S = 0.2
 AUTO_RELEASE_ID = "auto_release"
 
 
@@ -76,6 +90,18 @@ def _well_formed_estop(value) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return isinstance(d, dict) and set(d) == {"reason"} and isinstance(d["reason"], str)
+
+
+def _clamp_gripper_position(value):
+    """Fault ``gripper_accepts_out_of_range``: a JSON command with a position above 1 gets 1.0."""
+    try:
+        d = json.loads(bytes(value.to_pylist()).decode("utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("position"), (int, float)) and d["position"] > 1:
+            d["position"] = 1.0
+            return pa.array(list(json.dumps(d).encode("utf-8")), type=pa.uint8())
+    except Exception:  # noqa: BLE001
+        pass
+    return value
 
 
 class StandIn:
@@ -114,6 +140,15 @@ class StandIn:
         else:
             lower, upper = self.lower, self.upper
         self.core = SetpointAdapterCore(self.spec, lower, upper, DEFAULTS)
+        kind = (env.get("REF_END_EFFECTOR") or "").strip()
+        if kind not in ("", "gripper"):
+            raise ValueError(f"REF_END_EFFECTOR={kind!r}: empty or 'gripper'")
+        self.gripper: Optional[GripperCore] = GripperCore(GRIPPER_INITIAL) if kind == "gripper" else None
+        self.gripper_pos = GRIPPER_INITIAL
+        obj = (env.get("REF_GRIPPER_OBJECT") or "").strip()
+        self.gripper_object: Optional[float] = float(obj) if obj else None
+        if self.gripper_object is not None and not 0.0 < self.gripper_object < 1.0:
+            raise ValueError(f"REF_GRIPPER_OBJECT={obj!r}: empty or a number in (0, 1)")
         self.truth = TruthLog(Path(env["ARM_TRUTH_LOG"]) if env.get("ARM_TRUTH_LOG") else None)
         # outputs go through a literal send_output("...") so the port registry scan sees the port names
         self.node = SimpleNamespace(send_output=out)
@@ -158,6 +193,9 @@ class StandIn:
                     self.core.on_release(decode_request(value), now)
                 except ContractError as exc:
                     print(f"[stand-in] release ignored: {exc}")
+            elif event_id == "end_effector":
+                if self.gripper is not None:
+                    self.on_gripper_command(value, now)
             else:
                 self.on_command(event_id, value, now)
         elif kind == "INPUT_CLOSED":
@@ -183,7 +221,14 @@ class StandIn:
                 sp = dataclasses.replace(sp, expires_in=math.inf)
             self.core.on_setpoint(sp, now)
 
+    def on_gripper_command(self, value, now: float) -> None:
+        if self.fault == "gripper_accepts_out_of_range":
+            value = _clamp_gripper_position(value)
+        self.gripper.on_command(value, now, latched=self.core.latched)
+
     def stop(self, id: str, now: float) -> None:
+        if self.gripper is not None:
+            self.gripper.on_stop(now)
         if self.fault == "confirm_while_moving" and self.pending_stop is None:
             self.forced_stop_id = id
             self.pending_stop = (id, now + COAST_S)
@@ -196,6 +241,8 @@ class StandIn:
 
     def estop(self, reason: str, now: float) -> None:
         self.pending_stop, self.coast_target = None, None
+        if self.gripper is not None:
+            self.gripper.on_estop(now)
         self.core.on_estop(reason, now)
 
     def upstream_lost(self, port: str, now: float) -> None:
@@ -222,7 +269,8 @@ class StandIn:
         v_true = {}
         for c, arm in self.arms.items():
             self.q[c], v_true[c] = arm.step(None if targets is None else targets[c], dt)
-        self.truth.write(self.wall(), self.q)
+        self.step_gripper(dt, now)
+        self.truth.write(self.wall(), self.q, self.gripper_pos if self.gripper is not None else None)
         chains = {}
         for c, names in self.spec.items():
             v = np.zeros_like(v_true[c]) if self.fault == "velocity_zero" else v_true[c]
@@ -230,6 +278,19 @@ class StandIn:
         self.node.send_output("arm_joint_state", encode(JointState(self.wall(), chains)))
         self.core.on_state(self.q, v_true, now)  # the stand-in judges "still" by the true velocity
         self.after_state(now)
+
+    def step_gripper(self, dt: float, now: float) -> None:
+        if self.gripper is None:
+            return
+        cmd = self.gripper.command()
+        if self.fault == "gripper_opens_on_estop" and self.core.latched:
+            cmd = 1.0
+        pos = self.gripper_pos + (cmd - self.gripper_pos) * (1.0 - math.exp(-dt / GRIPPER_TAU_S))
+        obj = self.gripper_object
+        if obj is not None and self.gripper_pos >= obj and pos < obj:
+            pos = obj  # a closing gripper cannot go below the object
+        self.gripper_pos = pos
+        self.gripper.on_measure(pos, now)
 
     def arm_targets(self, cmd: AdapterCommand, now: float) -> Optional[Dict[str, np.ndarray]]:
         if cmd.kind == "track":
@@ -267,6 +328,8 @@ class StandIn:
             s = dataclasses.replace(s, stop=Ack(self.forced_stop_id, "confirmed"))
         if self.fault == "stop_never_confirmed" and s.stop is not None and s.stop.state == "confirmed":
             s = dataclasses.replace(s, stop=Ack(s.stop.id, "issued"))
+        if self.gripper is not None:
+            s = dataclasses.replace(s, end_effector=self.gripper.status())
         return s
 
     def send_status(self, now: float) -> None:

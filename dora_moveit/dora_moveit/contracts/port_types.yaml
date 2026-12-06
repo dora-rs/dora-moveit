@@ -161,6 +161,12 @@ types:
     producers: [safety.arm_gate]
     consumers: [hardware node, simulator, controller.reference_setpoint]
     note: "{seq, expires_in (0, 1.0] s, chains: {<chain>: {names, position}}}; setpoint mode"
+  - name: end_effector/v1
+    encoding: uint8[] json
+    unit: "1 (0 closed .. 1 open)"
+    producers: [conformance probe]
+    consumers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
+    note: '{id, position [0, 1], effort [0, 1] | null}; a gripper command, optional (an adapter without a gripper ignores it)'
   - name: joint_trajectory/v1
     encoding: uint8[] json
     unit: rad, s
