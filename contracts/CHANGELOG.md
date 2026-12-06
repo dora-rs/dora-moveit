@@ -1,5 +1,16 @@
 # Interface changes
 
+## 2026-12-05 (manifest 1.2, port types 2.2)
+
+- **`package_manifest` 1.2** (was 1.1). Minor: one optional key. `provides.adapters.<name>.end_effector`
+  `{kind: gripper}` declares that the adapter has a gripper; refused on a `kind: read` adapter and in a manifest
+  older than 1.2. Only an adapter that declares it gets the gripper wiring in a rendered dataflow; every other flow
+  renders as before.
+- **`port_types` 2.2** (was 2.1). Minor: new optional ports and fields. Ports `end_effector` (gate to arm),
+  `end_effector_in` (app to gate) and `end_effector_request` (MoveGroup output, wired to the gate's
+  `end_effector_in`); optional fields `arm_status.end_effector`, `gate_status.end_effector_dropped` and
+  `gate_status.adapter.end_effector`. A flow whose adapter declares no gripper does not use them.
+
 ## 2026-12-05 (contract 1.1)
 
 - **`arm_controller_contract` 1.1** (was 1.0). Minor: an optional input and an optional status field; a 1.0 adapter

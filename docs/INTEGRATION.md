@@ -9,9 +9,9 @@ controller, rendering a dataflow and checking a package now; the manipulation AP
 | Interface | Version | Defined in |
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
-| Package manifest | 1.1 | this document |
-| Port types | 2.0 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
-| Arm controller contract | 1.0 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
+| Package manifest | 1.2 | this document |
+| Port types | 2.2 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
+| Arm controller contract | 1.1 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
 
 The versions this dora-moveit has are in [`dora_moveit/dora_moveit/contracts/versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml); the rules for
 changing them are in [`contracts/README.md`](../contracts/README.md).
@@ -48,6 +48,7 @@ provides:
 | `provides.apps` | no (1.1) | Application nodes, with the variables a run may set. |
 | `provides.fragments` | no (1.1) | Fragment name → YAML file with extra nodes, relative to the package root. |
 | `provides.flows` | no (1.1) | Named presets: an adapter, an app, fragments, variable settings, planner and backbone. |
+| `provides.adapters.<name>.end_effector` | no (1.2) | `{kind: gripper}`: the adapter has a gripper; see "Manifest 1.2" below. |
 
 Unknown keys are errors, with the key named.
 
@@ -107,6 +108,28 @@ Rules, each reported with the manifest path and the key:
   `ompl`. `backbone` is `full` (default) or `none`; `none` needs an adapter with `kind: read`.
 - A preset's `set` keys must be declared in the app's `vars`, and values must be in `values` when it is given.
 - `adapters.<name>.arm` must be in `provides.arms`.
+
+### Manifest 1.2: an adapter with a gripper
+
+An adapter that has a gripper (an arm controller that keeps the optional `end_effector` input and `arm_status`
+field of contract 1.1) declares it:
+
+```yaml
+  adapters:
+    my_arm_real:
+      arm: my_arm
+      kind: real
+      mode: setpoint
+      end_effector: {kind: gripper}
+```
+
+- The value is a mapping with exactly `kind`, and `kind` is `gripper`.
+- Only `kind: real`, `fake` and `sim` adapters may declare it; a `kind: read` adapter has no command input, so it is
+  refused. A manifest older than 1.2 with the key is refused too (the message names `manifest_version 1.2`).
+- Only then does the renderer wire the gripper path (see `docs/RENDER.md`): without the declaration the dataflow is
+  exactly what it was with a 1.1 manifest.
+- A package that needs it requires `package_manifest: ">=1.2,<2"` and `arm_controller_contract: ">=1.1,<2"`. A 1.1
+  manifest without the key loads and renders unchanged.
 
 ### What dora-moveit checks, in this order
 

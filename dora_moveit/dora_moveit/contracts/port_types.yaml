@@ -1,9 +1,11 @@
-# Port types 2.1: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
+# Port types 2.2: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
 # ports as they were at the start of the hardware-decoupling work; 2.0 adds the arm controller contract's ports
 # (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state changed from float32[] to
 # JSON (arm_joint_state) when the core switched to the contract (a major change, A2). 2.1 adds optional plan
 # request ids (plan_request, plan_status, trajectory, cartesian_trajectory, stop_request, estop_request, halt,
-# execution_status) and 3-value position-only ik_request; a message without them behaves as in 2.0. A test scans the
+# execution_status) and 3-value position-only ik_request; a message without them behaves as in 2.0. 2.2 adds the optional end-effector (gripper) ports end_effector, end_effector_in and
+# end_effector_request, and the optional fields arm_status.end_effector, gate_status.end_effector_dropped and
+# gate_status.adapter.end_effector; a flow whose adapter declares no gripper does not use them. A test scans the
 # core's send_output("...") and input ids and fails when a port is missing here or registered but unused
 # (a `deprecated` port may be unused).
 #
@@ -154,7 +156,8 @@ types:
     encoding: uint8[] json
     producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [safety.arm_gate, trajectory_execution.trajectory_executor]
-    note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault}; on change, else at least every 0.2 s"
+    note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault, end_effector};
+      end_effector only for an adapter with a gripper: {kind, position, target, id, state, fault}; on change, else at least every 0.2 s"
   - name: joint_setpoint/v1
     encoding: uint8[] json
     unit: rad
@@ -206,7 +209,10 @@ types:
     encoding: uint8[] json
     producers: [safety.arm_gate]
     consumers: [workflow.move_group, workflow.dual_move_group, app]
-    note: "{stamp, mode, latched, latch_reason, dropped, last_drop, adapter: the adapter's last arm_status or null};
+    note: "{stamp, mode, latched, latch_reason, dropped, last_drop, adapter: the adapter's last arm_status or null,
+      end_effector_dropped: {id, reason}, present once a gripper command was dropped};
+      end_effector_dropped reports the latest dropped gripper command and stays until another is dropped;
+      adapter.end_effector is the gripper state from that arm_status.
       MoveGroup.stop() waits for adapter.stop with its id, release() for latched false"
   - name: setpoint_out/v1
     encoding: uint8[] json

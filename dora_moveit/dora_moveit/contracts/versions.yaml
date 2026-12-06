@@ -16,12 +16,12 @@ interfaces:
     doc: docs/ARM_DESCRIPTION.md
     fingerprint: "969a59d006e3fd7d"
   package_manifest:                # dora_moveit_package.yaml (same shape as Dora Nav's dora_nav_package.yaml)
-    version: "1.1"
+    version: "1.2"
     owner: dora-moveit
     doc: docs/INTEGRATION.md
-    fingerprint: "114e901ced237dc0"
+    fingerprint: "7c42472eb68f8f4a"
   port_types:                      # dora_moveit/contracts/port_types.yaml: the core's ports, their encoding and units
-    version: "2.1"
+    version: "2.2"
     owner: dora-moveit
     doc: dora_moveit/dora_moveit/contracts/port_types.yaml
     fingerprint: "459f8cf714eb84d8"
