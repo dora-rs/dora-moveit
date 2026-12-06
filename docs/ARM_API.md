@@ -27,6 +27,9 @@ same shape as Dora Nav's command interface (two ports, the same envelope, ack th
 `ARM_API_APP_PORT=off` (any case) turns the app port off; the operator port is always on. The app refuses to start
 when the two ports are equal or a port is not a number 1..65535.
 
+There is no authentication: any process on the machine can send any command to either port. The split into an
+operator port and an app port is a convention for cooperating tools, not access control.
+
 ## Requests and replies
 
 Request:
@@ -102,7 +105,7 @@ Fields (`?`: optional):
 | `chain` | string: the name of the commandable chain (optional; see below) |
 | `position` (`gripper`) | number 0..1: 1 open, 0 closed |
 | `effort` | number 0..1; without it the adapter's default |
-| `reason` (`estop`) | string, cut to 64 characters; anything else (missing, empty, not a string) becomes `"arm_api"` |
+| `reason` (`estop`) | string, cut to 64 characters, each character outside printable ASCII replaced by `?`; anything else (missing, empty, not a string) becomes `"arm_api"` |
 
 **`bad_request` or `refused` `bad_params`.** A field of the wrong JSON type, a missing required field, both
 `positions` and `joints`, or a non-finite number is `bad_request`. A finite value out of range is `refused`
@@ -145,6 +148,9 @@ motion and got no reply sends the same request again with the same id:
 - `ok`: the first request did not start a motion; this one did.
 - `busy` or `refused` `duplicate_motion_id`: the first request may have arrived. Look the id up with `motion`: when
   it is there, that record is the outcome; when it is `not_found`, the busy resource is another motion's.
+
+This holds only for a request the client really sent before: a `duplicate_motion_id` on a first send means the id
+clashes with another motion's, so a client makes ids that do not repeat across its own restarts.
 
 Ids are kept in memory only: when `instance_id` changes (the app restarted) the history and its ids are gone.
 
@@ -202,10 +208,18 @@ never moves. A plan-only motion passes exactly the checks of a real one.
 - **After a `stop`,** wait until the motion is `CANCELED` and `status.gate.stop.state` is `confirmed` (the adapter
   has reported the arm still) before sending the next motion. `gate.stop.id` is the id of the stop request the
   app sent; it changes with every stop.
+- **When `status.gate.stop.state` is `failed`,** the adapter did not see the arm still within
+  `stop_confirm_timeout_s` (2.0 s): the arm may still be moving, for example because someone pushes it. Do not send
+  the next motion. Send `stop` again and wait for `confirmed`, or send `estop` when the arm must not move, and have
+  someone look at the arm.
 - **`estop`** is always accepted, on both ports, and never refused: a malformed `reason` becomes `"arm_api"`, a
   malformed `id` gives a reply with `id` `null`. The gate latches until a `release`; every active motion ends
   `CANCELED` `estop`. A latch the gate reports by itself (an estop at the arm, for example) settles active motions
   the same way once the app sees it. `status.gate.latched` shows the latch.
+- `estop` is a software stop through the safety gate and the arm's adapter. It is not the machine's hardware
+  emergency stop and does not replace it.
+- An `estop` must still be a valid JSON datagram of at most 4096 bytes: anything else is `bad_request` and stops
+  nothing. The reference client cuts `reason` to 64 characters before sending.
 - **`release`** clears the latch. Only the operator port accepts it (`not_allowed` on the app port), and only with a
   `gate_status` received in the last 2.0 s. With an external gate (`ARM_GATE_MODE=external`: the estop belongs to
   the arm's own controller) it is `refused` `external_gate`. Otherwise the release is sent and the reply is `ok`,
@@ -308,9 +322,10 @@ once to learn what this arm offers.
 | a part of `status` | listed in `stale` when it is older than 2.0 s |
 
 The first command of each kind after `arm_command` starts can be slower than the rest (the first message on each of
-its outputs can take about a second longer), so its reply can miss a 1.0 s timeout. A client that gets no reply sends
-the same request again with the same `motion_id`, and when the reply is `refused` `duplicate_motion_id` it reads the
-outcome with `motion` (see "Duplicate ids" under [Motions](#motions)).
+its outputs can take about a second longer), so its reply can miss a 1.0 s timeout. The limits above hold once each
+kind has been sent once; the first `estop` after start, in particular, can take longer than 1.0 s to latch the gate.
+A client that gets no reply sends the same request again with the same `motion_id`, and when the reply is `busy` or
+`refused` `duplicate_motion_id` it reads the outcome with `motion` (see "Duplicate ids" under [Motions](#motions)).
 
 ## No deadman
 
@@ -350,6 +365,9 @@ arm.estop("operator")                  # always accepted
 `ArmClient(port, host, timeout)` raises `ArmApiError` when no reply arrives within the timeout (not delivered) or
 the reply is not JSON; a retry after a lost reply gets `refused` `duplicate_motion_id`, so read the outcome with
 `motion` instead. `capabilities()` and `status()` return the payload and raise `ArmApiError` unless the reply is `ok`.
+Its default request ids, and so the default motion ids, are `c<6 random hex digits>-<n>`: the prefix is made once
+per process, so a restarted client does not reuse the ids of its run before. `wait_motion` skips a poll that gets no
+reply and keeps polling until its timeout.
 
 The same client is a command line, `dora-moveit-arm` (or `python -m dora_moveit.tools.arm_client`):
 
@@ -362,10 +380,11 @@ dora-moveit-arm --operator release
 python -m dora_moveit.tools.arm_client status
 ```
 
-It prints the reply as JSON (with a `final` field, the motion record, after `--wait`). Exit codes: 0 `ok`, 1 rejected
-(any other result), 2 no reply. With `--wait S`, 0 means the motion ended `SUCCEEDED`, 1 that it ended otherwise, and
-2 that there was no reply or it did not end within S seconds. `--operator` uses `$ARM_API_OPERATOR_PORT`, else 9988,
-unless `--port` is given.
+It prints the reply as one line of JSON. With `--wait S` it prints the acknowledgement (with its `motion_id`) at
+once, then, when the wait is over, the reply again with a `final` field: the motion record, or `null` when the motion
+did not end in time. Exit codes: 0 `ok`, 1 rejected (any other result), 2 no reply. With `--wait S`, 0 means the
+motion ended `SUCCEEDED`, 1 that it ended otherwise, and 2 that there was no reply or it did not end within S
+seconds. `--operator` uses `$ARM_API_OPERATOR_PORT`, else 9988, unless `--port` is given.
 
 ## Versioning
 

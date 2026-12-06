@@ -135,7 +135,7 @@ motion first waits (at most 30 s) until the motion before it has ended. Replies 
 | `arm_api.stop_mid_move` | motion | `stop` on the app port 0.3 s after that motion is seen executing: within 1 s it is `CANCELED` `user` with `executed` true; within `stop_confirm_timeout_s` + 0.2 s `status.gate.stop.state` is `confirmed`; 2 s after the stop the record is unchanged, the arm is still over the last 0.5 s and not at the target |
 | `arm_api.stop_during_plan` | motion | `move_pose` (to the kept tool position) and `stop` sent back to back from one socket: the motion is `CANCELED` `user` with `executed` false; for 2 s the record is unchanged and the arm is still |
 | `arm_api.estop_app_port` | motion | `estop` on the app port 0.3 s into an executing motion: within 1 s `status.gate.latched` is true and the motion is `CANCELED` `estop`; within `stop_confirm_timeout_s` + 0.2 s `status.gate.estop_state` is `confirmed` |
-| `arm_api.refused_while_latched` | motion | while latched, `move_named` is `estop_active` on both ports and the arm is still for 1 s |
+| `arm_api.refused_while_latched` | motion | while latched, `move_named` is `estop_active` on both ports and the arm is still for 1 s; when `status.gate.latched` is not true first, it FAILs `not run: the gate is not latched` and sends no motion |
 | `arm_api.release_ports` | motion | `release` on the app port is `not_allowed` and the gate stays latched; on the operator port it is `ok` and the gate is unlatched within 3 s; then `move_named` to the pose of `arm_api.move_named` ends `SUCCEEDED` (within 30 s) |
 | `arm_api.app_port_off` | fake | `capabilities.ports` has `app` null and the picked operator port; a `status` sent to the motion run's app port gets no reply within 1 s; `capabilities` passes the `arm_api.capabilities` judge with that app port null, and its `instance_id` differs from the motion run's (a new process) |
 | `arm_api.gripper` | fake | `capabilities` declares the gripper (`end_effector`, `resources`, the gripper verbs) and `status.gripper` is reported; `gripper_open` ends `SUCCEEDED` `reached`, `gripper_close` `SUCCEEDED` `reached` or `blocked` (within 30 s each) |
@@ -151,9 +151,11 @@ ports{operator, app}, runs[{flow, adapter, exit_code, stopped, tracebacks, dora_
 each run's dora log is `<work>/arm_api/<flow>.dora.log`. Each dataflow is stopped as Ctrl-C would stop it (one
 SIGINT; SIGTERM after 20 s, SIGKILL 5 s later).
 
-It prints one line `<PASS|FAIL|SKIP> <id> <detail>` per check, then `arm_api: PASS` (no check FAILs; SKIPs are
-allowed) or `arm_api: FAIL`. Exit 0: PASS; 1: FAIL; 2: usage error (bad arguments, packages that do not load, an arm
-not in them, equal ports) or dora not found; 130: interrupted (the running dataflow is stopped, no report is written).
+It prints one line `<PASS|FAIL|SKIP> <id> <detail>` per check, then `arm_api: PASS` (no check FAILs and at least one
+motion check ran; other SKIPs are allowed) or `arm_api: FAIL`. When all ten motion checks are SKIP it prints one more
+line, `no motion check ran: ...`, before `arm_api: FAIL`: the interface was not tried on the arm. Exit 0: PASS; 1:
+FAIL; 2: usage error (bad arguments, packages that do not load, an arm not in them, equal ports) or dora not found;
+130: interrupted (the running dataflow is stopped, no report is written).
 
 ## Test fixtures
 
