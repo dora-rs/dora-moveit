@@ -1,0 +1,21 @@
+# The arm command package: one app that serves the arm_api command interface (docs/ARM_API.md) on two local UDP
+# ports and drives the arm through MoveGroup. It carries no arm: add it next to an arm package. Manifest 1.2
+# (docs/INTEGRATION.md). Render it with
+#   dora-moveit-render --package <arm package> --package builtin:arm_command --workspace build/ws \
+#     --adapter <adapter> --app arm_command
+manifest_version: "1.2"
+package: arm-command-package
+requires:
+  port_types: ">=2.2,<3"
+verified: []
+provides:
+  apps:
+    arm_command:
+      module: dora_moveit.nodes.arm_command
+      uses: [move_group]
+      inputs: {tick: dora/timer/millis/50}
+      vars:
+        ARM_API_OPERATOR_PORT: {default: "9988"}
+        ARM_API_APP_PORT: {default: "9989"}        # "off" disables the app port
+        ARM_COMMAND_WORKSPACE: {default: ""}        # "" = no box; xmin,ymin,zmin,xmax,ymax,zmax (m, base frame)
+        ARM_COMMAND_MOTION_TIMEOUT_S: {default: "30"}

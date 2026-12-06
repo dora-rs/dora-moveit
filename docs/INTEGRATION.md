@@ -4,7 +4,7 @@ An arm comes to dora-moveit as a **robot package**: a directory (usually its own
 manifest, the arm's description and the hardware node that drives it. dora-moveit itself is not changed.
 
 This document grows with the hardware-decoupling work. It covers the package manifest and connecting an arm
-controller, rendering a dataflow and checking a package now; the manipulation API is added as it lands.
+controller, rendering a dataflow and checking a package now; the manipulation API is added as it lands (the arm command interface is defined in [`ARM_API.md`](ARM_API.md)).
 
 | Interface | Version | Defined in |
 |---|---|---|
@@ -12,6 +12,7 @@ controller, rendering a dataflow and checking a package now; the manipulation AP
 | Package manifest | 1.2 | this document |
 | Port types | 2.2 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
 | Arm controller contract | 1.1 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
+| Arm command interface (arm_api) | 1.0 | [`ARM_API.md`](ARM_API.md) |
 
 The versions this dora-moveit has are in [`dora_moveit/dora_moveit/contracts/versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml); the rules for
 changing them are in [`contracts/README.md`](../contracts/README.md).
@@ -127,9 +128,33 @@ field of contract 1.1) declares it:
 - Only `kind: real`, `fake` and `sim` adapters may declare it; a `kind: read` adapter has no command input, so it is
   refused. A manifest older than 1.2 with the key is refused too (the message names `manifest_version 1.2`).
 - Only then does the renderer wire the gripper path (see `docs/RENDER.md`): without the declaration the dataflow is
-  exactly what it was with a 1.1 manifest.
+  exactly what it was with a 1.1 manifest. A `move_group` app of such a flow also gets
+  `DORA_MOVEIT_END_EFFECTOR=gripper` in its env, so it can tell that the arm has a gripper; an app may not set that
+  variable itself.
 - A package that needs it requires `package_manifest: ">=1.2,<2"` and `arm_controller_contract: ">=1.1,<2"`. A 1.1
   manifest without the key loads and renders unchanged.
+
+### Commanding an arm from outside the dataflow (`builtin:arm_command`)
+
+dora-moveit ships one package of its own besides the reference arm: `builtin:arm_command`, an app that serves the
+arm command interface ([`ARM_API.md`](ARM_API.md)) on two local UDP ports and drives the arm through MoveGroup. It
+has no arm; add it next to an arm package:
+
+```bash
+dora-moveit-render --package <arm package> --package builtin:arm_command --workspace build/ws \
+    --adapter <adapter> --app arm_command [--set ARM_COMMAND_WORKSPACE=...]
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ARM_API_OPERATOR_PORT` | `9988` | The operator port (all verbs, including `release`). |
+| `ARM_API_APP_PORT` | `9989` | The app port; `off` disables it. |
+| `ARM_COMMAND_WORKSPACE` | empty | Optional box `xmin,ymin,zmin,xmax,ymax,zmax` (m, base frame) every planned tool point must stay in; empty means no box. |
+| `ARM_COMMAND_MOTION_TIMEOUT_S` | `30` | A motion that has not ended by then is stopped and ends `ABORTED` (`timeout`). |
+
+The gripper commands are served only when the adapter declares a gripper (`end_effector`): the renderer then tells
+the app through `DORA_MOVEIT_END_EFFECTOR=gripper`. The operator port belongs to the people at the robot (it can
+release a latched emergency stop): keep agents and remote callers to the app port.
 
 ### What dora-moveit checks, in this order
 

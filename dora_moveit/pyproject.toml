@@ -35,4 +35,5 @@ dora_moveit = [
     "conformance/ref_arm_package/arms/*.yaml",
     "conformance/ref_arm_package/sim/*.xml",
     "conformance/ref_arm_package/apps/*.py",
+    "arm_api/arm_command_package/*.yaml",
 ]

@@ -741,3 +741,41 @@ def test_adapter_input_end_effector_refused(tmp_path):
         end_effector="dora/timer/millis/10"))
     with pytest.raises(RenderError, match=r"provides\.adapters\.ref_fake\.inputs\.end_effector.*command port"):
         render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws")
+
+
+def test_move_group_app_gets_the_end_effector_env_when_declared(tmp_path):
+    pkg = copy_pkg(tmp_path)
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws"))
+    assert nodes["app"]["env"]["DORA_MOVEIT_END_EFFECTOR"] == "gripper"
+
+
+def test_no_end_effector_env_without_a_gripper_or_move_group(tmp_path):
+    pkg = copy_pkg(tmp_path, no_gripper)
+    assert "DORA_MOVEIT_END_EFFECTOR" not in render_flow([pkg], request_from_preset([pkg], "ref_moves"),
+                                                         tmp_path / "ws").text
+    ref = load_package(REF_PKG_DIR)
+    for flow in ("ref_fake", "ref_sim", "ref_read"):   # print_state uses no MoveGroup; ref_sim has no gripper
+        assert "DORA_MOVEIT_END_EFFECTOR" not in render_flow([ref], request_from_preset([ref], flow),
+                                                             tmp_path / "ws").text
+
+
+@pytest.mark.parametrize("where", ["env", "vars"])
+def test_move_group_app_may_not_set_the_end_effector_env(tmp_path, where):
+    value = "gripper" if where == "env" else {"default": "gripper"}
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].setdefault(where, {}).update(
+        DORA_MOVEIT_END_EFFECTOR=value))
+    with pytest.raises(RenderError, match=rf"provides\.apps\.moves\.{where}\.DORA_MOVEIT_END_EFFECTOR"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+
+
+def test_arm_command_app_on_the_reference_arm(tmp_path):
+    from dora_moveit.description.package import BUILTIN_PACKAGES
+
+    pkgs = [load_package(REF_PKG_DIR), load_package(BUILTIN_PACKAGES["arm_command"])]
+    fake = nodes_of(render_flow(pkgs, FlowRequest(adapter="ref_fake", app="arm_command",
+                                                  set={"ARM_API_APP_PORT": "off"}), tmp_path / "ws"))["app"]
+    assert fake["args"] == "-m dora_moveit.nodes.arm_command" and fake["inputs"]["tick"] == "dora/timer/millis/50"
+    assert fake["env"]["DORA_MOVEIT_END_EFFECTOR"] == "gripper" and "end_effector_request" in fake["outputs"]
+    assert (fake["env"]["ARM_API_OPERATOR_PORT"], fake["env"]["ARM_API_APP_PORT"]) == ("9988", "off")
+    sim = nodes_of(render_flow(pkgs, FlowRequest(adapter="ref_sim", app="arm_command"), tmp_path / "ws"))["app"]
+    assert "DORA_MOVEIT_END_EFFECTOR" not in sim["env"] and sim["env"]["ARM_COMMAND_MOTION_TIMEOUT_S"] == "30"
