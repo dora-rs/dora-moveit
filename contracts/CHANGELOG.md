@@ -1,5 +1,17 @@
 # Interface changes
 
+## 2026-12-05 (contract 1.1)
+
+- **`arm_controller_contract` 1.1** (was 1.0). Minor: an optional input and an optional status field; a 1.0 adapter
+  stays valid.
+  - New optional input `end_effector` `{id, position, effort}` (`position` and `effort` in [0, 1], `effort` may be
+    null) and new optional `arm_status` field `end_effector` `{kind, position, target, id, state, fault}`
+    (`kind` `gripper`; `state` `idle`, `moving`, `reached`, `blocked` or `failed`). An adapter has both or neither.
+  - A refused gripper command is reported as `fault` `end_effector_refused:<reason>` (`format`, `not_finite`,
+    `out_of_range`, `estop_latched`); a `stop` or `estop` ends a moving command as `failed` with `fault`
+    `stopped` or `estop`.
+  - New default `ee_timeout_s` (5.0 s); it is also a valid manifest tolerance name and an L1 `--set` name.
+
 ## 2026-12-05
 
 - **`port_types` 2.1** (was 2.0). Minor: optional fields only; a message without them behaves as before.

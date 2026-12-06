@@ -1,6 +1,6 @@
 # Arm controller contract
 
-**Interface version: `arm_controller_contract` 1.0** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
+**Interface version: `arm_controller_contract` 1.1** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
 
 dora-moveit does not know any particular arm. An arm joins a dataflow through an **adapter node** (role
 `arm[<name>]`) that keeps to the contract below. The core's trajectory executor and safety gate talk to the
@@ -13,7 +13,8 @@ clock. Joints are addressed by **chain name and joint name**, both taken from th
 (`docs/ARM_DESCRIPTION.md`). A message with a missing joint, an extra joint or a name the adapter does not know
 is refused as a whole; nothing is matched by position.
 
-End effectors (grippers) are not part of 1.0. An optional `end_effector` port can be added as 1.1.
+An adapter may also drive a gripper through the optional `end_effector` port (1.1, see "End effector" below).
+A 1.0 adapter, with no gripper, is still a valid 1.1 adapter.
 
 ## Version
 
@@ -34,6 +35,7 @@ follows it itself).
 | in | `stop` | both | `{"id": str}`: decelerate and hold the current position |
 | in | `estop` | both | `{"reason": str}`: any content, a malformed message included, is an emergency stop; latched |
 | in | `release` | both | `{"id": str}`: clear the estop latch and hold the current position |
+| in | `end_effector` | both, optional | `{"id": str, "position": 0..1, "effort": 0..1 \| null}`: move the gripper (see "End effector") |
 | out | `arm_joint_state` | both | `{"stamp": s, "chains": {<chain>: {"names": [...], "position": [...], "velocity": [rad/s or null, ...] or null}}}`, at least 20 Hz. A velocity that is not measured is `null`, never 0 |
 | out | `arm_status` | both | see below; sent at once when something changes, otherwise at least every 0.2 s |
 
@@ -44,12 +46,14 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
 `arm_status`:
 
 ```json
-{"stamp": s, "contract": "1.0", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
+{"stamp": s, "contract": "1.1", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
  "estop": null | {"reason": str, "state": "issued|confirmed"},
  "stop": null | {"id": str, "state": "issued|confirmed|failed"},
  "release": null | {"id": str, "state": "done|refused"},
  "execution": null | {"id": str, "state": "accepted|running|succeeded|failed|cancelled|stopped", "reason": str},
- "fault": null | str}
+ "fault": null | str,
+ "end_effector": {"kind": "gripper", "position": 0..1, "target": 0..1 | null, "id": str | null,
+                  "state": "idle|moving|reached|blocked|failed", "fault": str | null}}   // optional
 ```
 
 - `stop` and `estop` are answered with `issued` at once. When the arm measurably holds still (below) the state
@@ -89,7 +93,40 @@ Defaults (an arm may change them; `DEFAULTS` in `messages.py`):
 | `state_min_rate_hz` | 20 Hz | rate of `arm_joint_state` |
 | `status_max_interval_s` | 0.2 s | longest gap between `arm_status` messages |
 | `upstream_lost_s` | 1.0 s | time to be still after an input source is lost |
+| `ee_timeout_s` | 5.0 s | most a gripper command may stay `moving` before the caller gives up (the adapter does not read it) |
 | `start_limit_tolerance` | 0.05 rad | how far outside a limit the executor's start reading may be and still be clamped to the limit (an arm resting on its hard stop). For a joint whose start reading is past a limit, planned waypoints past that same limit by at most this much are clamped too (a plan interpolated from that reading); every other joint and limit gets no tolerance. Further out the execution fails with `start_out_of_limits` or `waypoint_out_of_limits` and nothing is sent |
+
+## End effector (1.1, optional)
+
+An adapter that drives a gripper offers the input `end_effector` and the field `end_effector` in `arm_status`.
+**Both or neither**: an adapter with the input reports the field, and an adapter without a gripper has neither.
+The package manifest declares it with `end_effector: {kind: gripper}` (`package_manifest` 1.2). A 1.0 adapter is
+still a valid 1.1 adapter; a status without the field encodes byte for byte as in 1.0.
+
+Input `end_effector`: `{"id": str, "position": number, "effort": number | null}`, no other keys. `position` is in
+[0, 1]: 1 fully open, 0 closed. `effort` is in [0, 1], a fraction of the adapter's maximum grip, or `null` for the
+adapter's default. Both are JSON numbers (not booleans) and finite.
+
+`arm_status.end_effector`: `{"kind": "gripper", "position": number, "target": number | null, "id": str | null,
+"state": "idle" | "moving" | "reached" | "blocked" | "failed", "fault": str | null}`. `position` is the measured
+opening, `target` the commanded one (`null` when none), `id` that of the command. `moving` runs until the gripper
+is at the target (`reached`) or stopped short of it and holding (`blocked`, a normal end for a close on an
+object). `idle` means no command yet.
+
+Adapter rules:
+
+- The latest command wins. A refused command is refused whole: the gripper stops where it is and the status
+  shows `state: "failed"`, `target: null`, the command's `id` (when it had a string id) and `fault:
+  "end_effector_refused:<reason>"`. Reasons: `format` (not an object of exactly those keys, a wrong type, a
+  boolean number, not JSON), `not_finite` (NaN or an infinity), `out_of_range` (`position` or `effort` outside
+  [0, 1]), `estop_latched` (the command arrived while the adapter's estop is latched). `EndEffectorRefused` and
+  `decode_end_effector` in `messages.py` implement the first three.
+- On `stop` and on `estop` the gripper holds where it is and never opens. A command still `moving` ends as
+  `state: "failed"` with X
+- A command that already ended (`reached`, `blocked`) keeps its state.
+- An arm fault alone leaves the gripper holding. A gripper hardware fault latches an estop with that reason.
+- The gripper is disabled after the arm is at rest at exit.
+- A gripper command never clears a stop or an estop.
 
 ## Core side
 

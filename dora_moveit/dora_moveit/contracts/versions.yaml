@@ -26,7 +26,7 @@ interfaces:
     doc: dora_moveit/dora_moveit/contracts/port_types.yaml
     fingerprint: "459f8cf714eb84d8"
   arm_controller_contract:         # what an arm controller (adapter node) offers the core: messages, stop, estop
-    version: "1.0"
+    version: "1.1"
     owner: dora-moveit
     doc: docs/ARM_CONTROLLER_CONTRACT.md
-    fingerprint: "6eda66bc0df778ab"
+    fingerprint: "106d1bd3564bae1a"

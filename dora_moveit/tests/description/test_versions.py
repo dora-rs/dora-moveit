@@ -58,7 +58,7 @@ def test_versions_file_loads():
     assert all(x.owner == "dora-moveit" for x in v.values())
     assert {n: x.version for n, x in v.items()} == {
         "arm_description": (1, 0), "package_manifest": (1, 1), "port_types": (2, 1),
-        "arm_controller_contract": (1, 0)}
+        "arm_controller_contract": (1, 1)}
 
 
 def test_fingerprint_is_16_hex_and_order_free():
