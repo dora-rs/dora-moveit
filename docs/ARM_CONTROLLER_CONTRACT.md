@@ -64,8 +64,12 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
 ```
 
 - `stop` and `estop` are answered with `issued` at once. When the arm measurably holds still (below) the state
-  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`. A newer
-  setpoint or trajectory that the adapter follows while the stop is still `issued` ends it as `failed` at once.
+  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`. A setpoint or
+  trajectory that reaches the adapter while its stop is `issued` is dropped: it is not followed (a trajectory is
+  not started), not refused (no `fault`), and it does not end the stop. Messages on different inputs can arrive in
+  a different order than they were sent, so such a message may have been sent before the stop (the gate sends no
+  new one until the stop is answered; Core side). Once the stop is `confirmed` or `failed`, setpoints and
+  trajectories are followed again.
 - `execution` exists only in trajectory mode. `succeeded` is reported only after the measured position is within
   `goal_tolerance` of the last point.
 - `fault` is a short word: `setpoint_refused:<reason>`, `link_lost`, `overtemp`, `tracking`, and so on. A fault that
@@ -79,7 +83,8 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
   (an `estop`, or a `stop` with that id in any state; Core side), so a copy can still arrive before the adapter's
   first report. Treat copies as one. An
   `estop` while latched changes nothing; a `stop` with the id of the stop the adapter is still holding for
-  (`issued` or `confirmed`, no command followed since) changes nothing either. A `stop` with an id that ended
+  (`issued` or `confirmed`, no command followed since; a command dropped while it was `issued` does not count)
+  changes nothing either. A `stop` with an id that ended
   otherwise (`failed`, or followed by a newer command) is a new stop.
 
 **Still** (the arm is "stopped"): every joint's velocity is below `stop_velocity`, or, when the velocity is
@@ -145,7 +150,8 @@ application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoin
 `estop`, `release` (to the adapter), `halt` (to the executor), `gate_status`. The gate forwards a request to the
 adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After
 forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed`
-or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
+or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so no new motion reaches the adapter before it answers the
+stop; one already on its way when the stop went out is dropped by the adapter (`arm_status` above).
 
 - **Gripper commands.** With a gripper the gate also has the input `end_effector_in` (from `MoveGroup` or an
   application) and the output `end_effector` (to the adapter). It decodes each command with the contract's decoder
@@ -196,7 +202,8 @@ carries the gripper's actual opening (0 closed .. 1 open) under `"end_effector"`
 4. **Stop when the commands stop.** In setpoint mode, when the latest setpoint is older than its `expires_in`,
    the arm is stopped, with no new command needed.
 5. **`stop` is a two-step answer.** `issued` at once, then `confirmed` when the arm is still (`failed` if it is
-   not within `stop_confirm_timeout_s`). After `confirmed` the arm holds its position.
+   not within `stop_confirm_timeout_s`). While the stop is `issued` the adapter drops setpoints and trajectories.
+   After `confirmed` the arm holds its position.
 6. **`estop` is latched.** Any `estop` message, including an empty one, one that is not JSON, or one with wrong
    fields, stops the arm: `issued` at once, `confirmed` when still. While latched the adapter drops setpoints and
    trajectories. Only `release` clears the latch. A restart, a reconnection or a timeout never clears it.

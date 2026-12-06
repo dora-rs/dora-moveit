@@ -25,6 +25,12 @@
     `dora-moveit-check`); it is not a manifest tolerance (the executor does not read it, so the renderer refuses it).
   - `arm_status.contract` is the MAJOR.MINOR of the contract the adapter keeps; a consumer accepts any 1.x.
     Adapters built on `SetpointAdapterCore` (and dora-mujoco) now report `"1.1"`, with or without a gripper.
+  - A setpoint or trajectory that reaches an adapter while its `stop` is `issued` is dropped: not followed (a
+    trajectory is not started), not refused, and the stop goes on to `confirmed` or `failed` as before. It used to
+    end the stop as `failed` at once. Messages on different inputs can arrive in a different order than they were
+    sent, so such a message may have been sent before the stop. Nothing on the wire changes (`port_types` stays
+    2.2). `SetpointAdapterCore` drops it and offers `stop_pending(now)`; the trajectory stand-in and dora-mujoco
+    follow.
 
 ## 2026-12-05
 

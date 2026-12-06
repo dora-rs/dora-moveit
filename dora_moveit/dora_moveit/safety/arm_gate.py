@@ -21,8 +21,8 @@ Rules:
   the adapter's ``estop`` clears (the whole machine released it).
 - After a forwarded ``stop`` the gate holds back (drops, ``last_drop = "stop_pending"``) every setpoint and
   trajectory until the adapter reports that stop id ``confirmed`` or ``failed``, or ``stop_confirm_timeout_s`` +
-  0.5 s pass without an answer (``last_drop = "stop_unanswered"``). Setpoints already in flight when the stop went
-  out would otherwise overtake it and make the adapter settle the stop as ``failed``.
+  0.5 s pass without an answer (``last_drop = "stop_unanswered"``), so no new motion reaches the adapter before it
+  answers the stop. One already on its way when the stop went out is dropped by the adapter (contract).
 - A setpoint or trajectory dropped because a stop is pending or an estop is latched also sends ``halt`` to the
   executor (``{"reason": "stop_pending"}`` or ``{"reason": "estop_latched"}``), so the executor ends that
   execution as ``stopped``. Without it an execution that started during the hold would keep

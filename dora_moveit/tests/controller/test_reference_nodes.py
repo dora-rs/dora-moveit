@@ -487,16 +487,41 @@ def _changes(r, key):
     return seen
 
 
-def test_reference_setpoint_stop_overtaken_is_not_confirmed(tmp_path):
-    # stop while moving, then a setpoint stream back the other way: the arm passes zero speed while tracking
+def test_reference_setpoint_drops_setpoints_while_the_stop_is_issued(tmp_path):
+    # stop while moving, then a setpoint stream back the other way: inputs can arrive out of order, so setpoints
+    # that reach the adapter while its stop is issued are dropped; the stop confirms and the stream is followed after
     at = combine(stream(FAR, start=0.1, end=0.4), once(0.4, _ev("stop", encode_request("s1"))),
                  stream(HOME, start=0.42, end=3.0))
     r = Run(reference_setpoint, tmp_path, 3.0, at=at)
     stops = [k for _, k in _changes(r, lambda s: (s.stop.id, s.stop.state) if s.stop else None)]
-    assert ("s1", "confirmed") not in stops
-    t_f, _ = r.first_status(lambda s: s.stop and s.stop.state == "failed")
-    assert t_f == pytest.approx(0.42)
-    assert np.allclose(r.q_at(3.0), HOME, atol=0.01)  # the newer setpoints are followed
+    assert ("s1", "failed") not in stops
+    t_c, _ = r.first_status(lambda s: s.stop and s.stop.state == "confirmed")
+    assert t_c is not None and 0.42 < t_c < 0.4 + DEFAULTS.stop_confirm_timeout_s
+    assert all(s.fault is None for _, s in r.statuses)
+    # braking only until confirmed: never turned back toward HOME
+    gone = [float(np.max(np.abs(q - HOME))) for t, q in r.truth if 0.4 <= t <= t_c]
+    assert all(b >= a - 1e-9 for a, b in zip(gone, gone[1:]))
+    assert np.allclose(r.q_at(3.0), HOME, atol=0.01)  # the setpoints after the stop ended are followed
+
+
+def test_reference_trajectory_not_started_while_the_stop_is_issued(tmp_path):
+    at = combine(once(0.1, trajectory_ev("x1", [0.0, 2.0], [HOME, FAR])),
+                 # x2 was sent before the stop and arrives after it, before the next tick (the stand-in's arm is
+                 # still within one tick)
+                 once(0.4, _ev("stop", encode_request("s1")), trajectory_ev("x2", [0.0, 1.0], [HOME, TARGET])),
+                 once(1.5, trajectory_ev("x3", [1.0], [TARGET])))  # from where the arm is
+    r = Run(reference_trajectory, tmp_path, 3.5, at=at)
+    t_c, _ = r.first_status(lambda s: s.stop and s.stop.state == "confirmed")
+    assert t_c is not None and t_c < 1.5
+    assert ("s1", "failed") not in [(s.stop.id, s.stop.state) for _, s in r.statuses if s.stop]
+    assert not any(s.execution and s.execution.id == "x2" for _, s in r.statuses)  # dropped, not started
+    assert all(s.fault is None for _, s in r.statuses)
+    held = r.q_at(t_c)
+    assert max(float(np.max(np.abs(q - held))) for t, q in r.truth if t_c <= t < 1.5) < 0.01
+    # after the stop ended a new trajectory runs
+    t_ok, _ = r.first_status(lambda s: s.execution and s.execution.id == "x3" and s.execution.state == "succeeded")
+    assert t_ok is not None
+    assert np.allclose(r.q_at(3.5), TARGET, atol=0.005)
 
 
 def test_reference_trajectory_refused_mid_execution(tmp_path):
