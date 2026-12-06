@@ -164,3 +164,50 @@ def test_open_and_close_positions(mg_fake_node):
     first, second = node.sent_on("end_effector_request")
     assert (first["position"], first["effort"]) == (1.0, None)
     assert (second["position"], second["effort"]) == (0.0, 0.3)
+
+
+@pytest.mark.parametrize("fault, error", [("estop", "estop"), ("stopped", "stopped"),
+                                          ("over_temperature:gripper", "over_temperature:gripper"),
+                                          (None, "end_effector_failed")])
+def test_failed_end_sets_last_error_from_its_fault(mg_fake_node, fault, error):
+    mg = mg_fake_node.mg
+    _ready(mg)
+    rid = mg.send_gripper(0.0)
+    mg.last_error = "planning_failed"  # an older, unrelated error
+    mg.handle_event(_gate_status(ee=_ee_state(id=rid, state="failed", fault=fault)))
+    assert mg.gripper_result(rid) == "failed"
+    assert mg.last_error == error
+
+
+def test_set_gripper_failed_reports_the_adapters_fault(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    _ready(mg)
+
+    def reply(port, value):
+        if port != "end_effector_request":
+            return []
+        rid = json.loads(bytes(value.to_pylist()).decode("utf-8"))["id"]
+        return [_gate_status(ee=_ee_state(id=rid, state="failed", fault="stopped"))]
+
+    node.reply = reply
+    mg.last_error = "planning_failed"
+    assert mg.set_gripper(0.0) == "failed"
+    assert mg.last_error == "stopped"
+
+
+def test_sending_a_gripper_command_clears_last_error(mg_fake_node):
+    mg = mg_fake_node.mg
+    _ready(mg)
+    mg.last_error = "planning_failed"
+    assert mg.set_gripper(1.0, wait=False) == "sent"
+    assert mg.last_error == ""
+
+
+def test_first_report_wait_keeps_to_a_short_timeout(mg_fake_node):
+    import time
+
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    t0 = time.monotonic()
+    assert mg.set_gripper(0.0, timeout=0.1) == "refused"  # no gate_status ever arrives
+    assert time.monotonic() - t0 < 0.5
+    assert mg.last_error == "no_end_effector" and node.sent_on("end_effector_request") == []

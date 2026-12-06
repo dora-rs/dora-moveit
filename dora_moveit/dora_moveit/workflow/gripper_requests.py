@@ -54,9 +54,9 @@ class GripperRequests(GateRequests):
         return None
 
     def send_gripper(self, position: float, effort: Optional[float] = None) -> Optional[str]:
-        """Send a gripper command; returns its id, or None (nothing sent, ``last_error`` says why) when the values
-        break the contract (``end_effector_refused:<reason>``), no gripper is reported (``no_end_effector``) or
-        the gate is latched (``end_effector_dropped:estop_latched``)."""
+        """Send a gripper command; returns its id (and clears ``last_error``), or None (nothing sent,
+        ``last_error`` says why) when the values break the contract (``end_effector_refused:<reason>``), no gripper
+        is reported (``no_end_effector``) or the gate is latched (``end_effector_dropped:estop_latched``)."""
         rid = request_id("ee")
         command = {"id": rid, "position": position, "effort": effort}
         reason = self._check_values(command)
@@ -71,14 +71,16 @@ class GripperRequests(GateRequests):
             return None
         self._node.send_output("end_effector_request",
                                pa.array(list(json.dumps(command).encode("utf-8")), type=pa.uint8()))
+        self.last_error = ""
         return rid
 
     def gripper_result(self, rid: str) -> Optional[str]:
         """The outcome of command ``rid``, or None while it is still going.
 
         ``"refused"`` (the gate dropped it, or the adapter refused it), ``"reached"``, ``"blocked"`` or ``"failed"``
-        (the adapter's end state; also ``"failed"`` with ``last_error`` ``"superseded"`` when a newer command
-        replaced it).
+        (the adapter's end state, with ``last_error`` its ``fault``, e.g. ``"stopped"`` or ``"estop"``, or
+        ``"end_effector_failed"`` when it gives none; also ``"failed"`` with ``last_error`` ``"superseded"`` when a
+        newer command replaced it).
         """
         dropped = (self._gate_status or {}).get("end_effector_dropped")
         if isinstance(dropped, dict) and dropped.get("id") == rid:
@@ -92,7 +94,10 @@ class GripperRequests(GateRequests):
             if isinstance(fault, str) and fault.startswith(EE_REFUSED_PREFIX):
                 self.last_error = fault
                 return "refused"
-            if ee.get("state") in ("reached", "blocked", "failed"):
+            if ee.get("state") == "failed":
+                self.last_error = fault if isinstance(fault, str) and fault else "end_effector_failed"
+                return "failed"
+            if ee.get("state") in ("reached", "blocked"):
                 return ee["state"]
             return None
         if isinstance(ee.get("id"), str) and rid in (self._ee_seen_ids or ()):
@@ -106,11 +111,12 @@ class GripperRequests(GateRequests):
 
         Returns ``"reached"``, ``"blocked"`` (stopped short of the target and holding: a normal end of a close),
         ``"failed"`` or ``"refused"`` (``last_error`` says why; ``"end_effector_timeout"`` when no end state
-        arrives within ``timeout`` s); ``"sent"`` with ``wait=False``. ``last_error`` is "" after ``reached`` or
-        ``blocked``.
+        arrives within ``timeout`` s); ``"sent"`` with ``wait=False``. ``last_error`` is "" after ``sent``,
+        ``reached`` or ``blocked``. Before the first gate report it waits for one, at most ``GATE_STATUS_WAIT_S``
+        and never longer than ``timeout``.
         """
         if not self._has_adapter_report():
-            self._poll_until(self._has_adapter_report, timeout=GATE_STATUS_WAIT_S)
+            self._poll_until(self._has_adapter_report, timeout=min(timeout, GATE_STATUS_WAIT_S))
         rid = self.send_gripper(position, effort)
         if rid is None:
             return "refused"
