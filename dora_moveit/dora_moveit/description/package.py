@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from dora_moveit.arm_api import ARM_COMMAND_PACKAGE
 from dora_moveit.conformance import REF_ARM_PACKAGE
 from dora_moveit.controller.messages import EE_KINDS, ContractDefaults
 from dora_moveit.description.arm import ArmDescription, load_arm_description
@@ -94,7 +95,7 @@ class PackageError(ValueError):
 
 
 # Packages that ship with the core, named on a command line as ``builtin:<name>``.
-BUILTIN_PACKAGES: Dict[str, Path] = {"ref_arm": REF_ARM_PACKAGE}
+BUILTIN_PACKAGES: Dict[str, Path] = {"arm_command": ARM_COMMAND_PACKAGE, "ref_arm": REF_ARM_PACKAGE}
 _BUILTIN_PREFIX = "builtin:"
 
 

@@ -51,6 +51,10 @@ class GateRequests:
         still waits for, as not succeeded; one that has not sent its plan request yet sends none after the stop.
         Nothing to do here."""
 
+    def gate_status(self) -> Optional[dict]:
+        """The latest ``gate_status`` message (None before the first)."""
+        return self._gate_status
+
     def _adapter_stop(self) -> Optional[dict]:
         adapter = (self._gate_status or {}).get("adapter") or {}
         stop = adapter.get("stop")
@@ -96,15 +100,18 @@ class GateRequests:
         self._drop_pending_motion("estop")
         self._node.send_output("estop_request", encode_estop_request(reason, getattr(self, "_last_request_id", None)))
 
-    def release(self, timeout: float = 3.0) -> bool:
+    def release(self, timeout: float = 3.0, wait: bool = True) -> bool:
         """Clear the estop latch: send ``release_request`` and wait for a ``gate_status`` with ``latched`` false.
 
         Only a gate_status received after the request counts. Returns False when the gate is still latched after
-        ``timeout`` s (for example the adapter refused the release). The arm does not resume an earlier motion.
+        ``timeout`` s (for example the adapter refused the release). With ``wait=False`` the request is sent and
+        True is returned (``gate_status()`` shows the outcome later). The arm does not resume an earlier motion.
         """
         rid = request_id("release")
         seen = self._gate_status_count
         self._node.send_output("release_request", encode_request(rid))
+        if not wait:
+            return True
 
         def unlatched() -> bool:
             return (self._gate_status_count > seen and self._gate_status is not None

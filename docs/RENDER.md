@@ -60,7 +60,9 @@ on stderr; 1 the files could not be written.
   node, `arm` and `app`. Each core node also gets `DORA_MOVEIT_CONTRACTS` (the absolute contracts directory
   this core renders with). The nodes that call `load_config()` (planning scene, planner, IK, executor, and an
   app with `uses: [move_group]`, whose MoveGroup calls it too) get `ROBOT_CONFIG_MODULE: ""`, which counts as
-  unset; such an app may not set it itself. The rest: `ARM_GATE_MODE: local`, `PLANNER_TYPE`,
+  unset; such an app may not set it itself. An app with `uses: [move_group]` of a full-backbone flow whose adapter
+  declares an `end_effector` also gets `DORA_MOVEIT_END_EFFECTOR: gripper` (written right after
+  `ROBOT_CONFIG_MODULE`; the app may not set it); no other flow has it. The rest: `ARM_GATE_MODE: local`, `PLANNER_TYPE`,
   `IK_SOLVER_TYPE` (its default, `dls`), and on the executor `ARM_CONTROLLER_MODE`, `ARM_CONTROLLER_TIMING`,
   `EXEC_VELOCITY_SCALE`, `EXEC_ACCEL_SCALE` and all four tolerance variables. These take the executor's own
   defaults (`ExecutorConfig.from_env`; contract `DEFAULTS` for the tolerances) with the adapter's `tolerances`
@@ -91,7 +93,7 @@ on stderr; 1 the files could not be written.
 
 Refused, each with the manifest file and key: unknown or duplicate names across packages, a package without
 `provides.adapters` (manifest 1.0), `--set` of an undeclared variable or a value outside its `values`, a package
-setting `ROBOT_DESCRIPTION` (or a MoveGroup app setting `ROBOT_CONFIG_MODULE`), an adapter `inputs` entry on a
+setting `ROBOT_DESCRIPTION` (or a MoveGroup app setting `ROBOT_CONFIG_MODULE` or `DORA_MOVEIT_END_EFFECTOR`), an adapter `inputs` entry on a
 contract command port, an adapter `inputs` entry from a core node other than `arm_gate` (`planning_scene`,
 `planner`, `ik_solver`, `trajectory_executor`, `app`: the arm reads the core only through the gate; timers,
 fragment outputs and the gate's other outputs such as `gate_status` are allowed), an app input clashing with the

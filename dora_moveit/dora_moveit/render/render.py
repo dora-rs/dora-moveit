@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import yaml
 
 import dora_moveit
+from dora_moveit.arm_api import END_EFFECTOR_ENV
 from dora_moveit.description.arm import DescriptionError
 from dora_moveit.description.package import MANIFEST_FILE, App, Package, PackageError
 from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contracts_dir
@@ -438,6 +439,9 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
             if CONFIG_MODULE_ENV in names:
                 raise RenderError(f"{p_man}: {p_where}.{where}.{CONFIG_MODULE_ENV}: set (empty) by the renderer for "
                                   f"an app with uses: [move_group]; MoveGroup reads ROBOT_DESCRIPTION")
+            if END_EFFECTOR_ENV in names:
+                raise RenderError(f"{p_man}: {p_where}.{where}.{END_EFFECTOR_ENV}: set by the renderer from the "
+                                  f"adapter's end_effector declaration")
     for var in adapter.pinned:
         if var not in adapter.env:
             raise RenderError(f"{a_man}: {a_where}.pinned: {var} not in env")
@@ -525,6 +529,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
     # MoveGroup calls load_config(), like the core nodes: ROBOT_CONFIG_MODULE written empty, so one exported in the
     # shell cannot make it fail (both set) or change its config.
     app_node["env"] = {"ROBOT_DESCRIPTION": desc, **({CONFIG_MODULE_ENV: ""} if mg else {}),
+                       **({END_EFFECTOR_ENV: adapter.end_effector} if mg and gripper else {}),
                        **{k: expand(v, p_pkg, p_man, f"{p_where}.env.{k}") for k, v in app.env.items()},
                        **{k: expand(v, p_pkg, p_man, f"{p_where}.vars.{k}") for k, v in var_values.items()}}
 

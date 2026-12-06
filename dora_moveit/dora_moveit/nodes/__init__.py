@@ -1,4 +1,7 @@
-"""Core node entry modules: run as ``python -m dora_moveit.nodes.<name>``."""
+"""Core node entry modules: run as ``python -m dora_moveit.nodes.<name>``.
+
+``arm_command`` is an app module (``builtin:arm_command``), not a backbone node, so it is not listed here.
+"""
 
 from typing import Dict
 

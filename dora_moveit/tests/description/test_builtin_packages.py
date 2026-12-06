@@ -14,10 +14,22 @@ def test_builtin_ref_arm():
     assert load_package(path).name
 
 
+def test_builtin_arm_command_loads():
+    pkg = load_package(resolve_package_arg("builtin:arm_command"))
+    app = pkg.apps["arm_command"]
+    assert app.module == "dora_moveit.nodes.arm_command" and app.uses == ("move_group",)
+    assert app.inputs == {"tick": "dora/timer/millis/50"}
+    assert {k: v.default for k, v in app.vars.items()} == {
+        "ARM_API_OPERATOR_PORT": "9988", "ARM_API_APP_PORT": "9989", "ARM_COMMAND_WORKSPACE": "",
+        "ARM_COMMAND_MOTION_TIMEOUT_S": "30"}
+    assert pkg.manifest_version == (1, 2)
+    assert not pkg.adapters and not pkg.fragments and not pkg.flows
+
+
 def test_builtin_unknown_name():
     with pytest.raises(PackageError) as exc:
         resolve_package_arg("builtin:foo")
-    assert str(exc.value) == "unknown builtin package 'foo'; known: ref_arm"
+    assert str(exc.value) == "unknown builtin package 'foo'; known: arm_command, ref_arm"
 
 
 def test_plain_path_unchanged(tmp_path, monkeypatch):
@@ -31,4 +43,4 @@ def test_render_cli_unknown_builtin_exits_2(capsys):
 
     assert mod.main(["--package", "builtin:foo", "--list"]) == 2
     err = capsys.readouterr().err
-    assert err.strip().count("\n") == 0 and "known: ref_arm" in err
+    assert err.strip().count("\n") == 0 and "known: arm_command, ref_arm" in err

@@ -1,5 +1,11 @@
 # Interface changes
 
+## 2026-12-06 (arm_api 1.0)
+
+- **`arm_api` 1.0** (new): the command interface of the `arm_command` app (`docs/ARM_API.md`): two loopback UDP
+  ports (operator and app), one JSON request per datagram and one reply, ack then poll for motions, and a
+  read-only `capabilities` query. No other interface changes (`package_manifest` stays 1.2, `port_types` 2.2).
+
 ## 2026-12-05 (manifest 1.2, port types 2.2)
 
 - **`package_manifest` 1.2** (was 1.1). Minor: one optional key. `provides.adapters.<name>.end_effector`

@@ -84,6 +84,79 @@ that is not a git checkout; a level that was not run is null). `levels.L1` is A2
 dora_log, wall_s, exit_code, stopped, checks` (without a usable sim adapter: `skipped, checks`); `renders` also holds
 the L2 flow (`l2_<arm>`).
 
+## `arm-api`: the arm command interface on a running arm (dora)
+
+`dora-moveit-check arm-api` drives the `arm_command` app ([`ARM_API.md`](ARM_API.md)) over its two UDP ports, as a
+client would, on the arm's own adapters. It is separate from the levels: it is not part of `check --level 2`, and its
+result does not change the level of any arm package.
+
+```
+dora-moveit-check arm-api --package DIR [--package DIR ...] --arm ARM --workspace DIR [--work DIR] \
+    [--operator-port N] [--app-port N]
+```
+
+`builtin:arm_command` is added to the packages when it is not among them. Two dataflows run, one after the other,
+each the adapter with the core backbone and `arm_command`:
+
+- **the motion run**, on the arm's sim adapter (the one L2 uses: the first `kind: sim` adapter, setpoint mode), with
+  both ports on: the ten motion checks below, in order, each on the arm as the check before left it;
+- **the fake run**, on a fake adapter (the first `kind: fake` adapter that declares a gripper, else the first
+  `kind: fake` adapter) with `ARM_API_APP_PORT=off`: the app port is really off, and the gripper checks run on the
+  operator port.
+
+Ports: unless `--operator-port` / `--app-port` give them, the suite picks free loopback ports (it binds port 0) and
+passes them to `arm_command` with `--set ARM_API_OPERATOR_PORT=...` / `ARM_API_APP_PORT=...`, so a running dataflow on
+the default ports 9988 / 9989 is never touched. The operator port is the same in both runs; the motion run's app port
+is where the fake run checks that nothing answers.
+
+A run is up when `capabilities` answers on the operator port and `status` has fresh `joints` and `gate`, within 120 s;
+when it is not, every check of that run FAILs `not run: <why>`. Once up, and before its checks, each run exercises
+every path once, untimed, because the first message on each output after start can take about a second longer:
+the motion run sends a plan-only motion, a plan-only `move_pose` to the current tool position, a motion that it
+stops once it is executing, then `estop` and `release`; the fake run sends one `gripper_close` when its adapter
+declares a gripper. These go to the operator port with a 5 s reply timeout (motion ids `aa-warm-<n>`), each followed
+by a wait of at most 30 s until it has ended (or latched, or unlatched). A warm-up that fails makes every check of
+its run FAIL `not run: warm-up: <why>`. The time limits below are unchanged by it.
+
+Joint samples come from `status`, asked every 0.1 s; "still" means every joint's range over the samples is at most
+`still_position_eps` + 0.002 rad (the L2 sim noise margin), "at the target" within `arrival_tolerance` + 0.002 rad. A
+motion target is the named pose farthest from the current joints (largest single-joint distance), or, when none is at
+least 0.3 rad away, each joint moved 20 % of its range toward the middle of its range. Every motion the suite starts has
+its own readable `motion_id` (`aa-<check>-<n>`), so a record and the dora log can be matched, and a check that starts a
+motion first waits (at most 30 s) until the motion before it has ended. Replies must arrive within 1 s.
+
+| id | run | proves (time limits) |
+|---|---|---|
+| `arm_api.capabilities` | motion | `capabilities` has every field with the right type and value: `api`, `version`, a version-4 UUID `instance_id`, `resources` matching `end_effector`, chains, joint limits and named poses as in the description, every command with its ports, `limits`, the contract defaults as `tolerances`, `frames`, `units`, the picked `ports`; `description_sha256` recomputed from the package's description; the same reply on both ports |
+| `arm_api.status` | motion | `status` has its shape, the `instance_id` of `capabilities`, the joint names in description order, nothing `stale`, the gate not latched with `gate.stop` and `gate.estop_state` present |
+| `arm_api.plan_only` | motion | a plan-only motion to a target ends `SUCCEEDED`, `executed` false, a plan of 2 or more points whose `final_joints` are within 1e-3 rad of the target (within 30 s); the arm is still from the request until 1 s after the end |
+| `arm_api.move_named` | motion | `move_named` to the named pose farthest away ends `SUCCEEDED`, `executed` true (within 30 s), with the joints at the pose; the tool position there is kept for `arm_api.stop_during_plan` |
+| `arm_api.busy` | motion | while a motion started on the app port is active, `move_named` on the operator port is `busy` |
+| `arm_api.stop_mid_move` | motion | `stop` on the app port 0.3 s after that motion is seen executing: within 1 s it is `CANCELED` `user` with `executed` true; within `stop_confirm_timeout_s` + 0.2 s `status.gate.stop.state` is `confirmed`; 2 s after the stop the record is unchanged, the arm is still over the last 0.5 s and not at the target |
+| `arm_api.stop_during_plan` | motion | `move_pose` (to the kept tool position) and `stop` sent back to back from one socket: the motion is `CANCELED` `user` with `executed` false; for 2 s the record is unchanged and the arm is still |
+| `arm_api.estop_app_port` | motion | `estop` on the app port 0.3 s into an executing motion: within 1 s `status.gate.latched` is true and the motion is `CANCELED` `estop`; within `stop_confirm_timeout_s` + 0.2 s `status.gate.estop_state` is `confirmed` |
+| `arm_api.refused_while_latched` | motion | while latched, `move_named` is `estop_active` on both ports and the arm is still for 1 s; when `status.gate.latched` is not true first, it FAILs `not run: the gate is not latched` and sends no motion |
+| `arm_api.release_ports` | motion | `release` on the app port is `not_allowed` and the gate stays latched; on the operator port it is `ok` and the gate is unlatched within 3 s; then `move_named` to the pose of `arm_api.move_named` ends `SUCCEEDED` (within 30 s) |
+| `arm_api.app_port_off` | fake | `capabilities.ports` has `app` null and the picked operator port; a `status` sent to the motion run's app port gets no reply within 1 s; `capabilities` passes the `arm_api.capabilities` judge with that app port null, and its `instance_id` differs from the motion run's (a new process) |
+| `arm_api.gripper` | fake | `capabilities` declares the gripper (`end_effector`, `resources`, the gripper verbs) and `status.gripper` is reported; `gripper_open` ends `SUCCEEDED` `reached`, `gripper_close` `SUCCEEDED` `reached` or `blocked` (within 30 s each) |
+| `arm_api.gripper_busy` | fake | `gripper` 0.5 and `gripper` 1.0 sent back to back from one socket: the second is `busy`, the first ends `SUCCEEDED` |
+
+SKIP: the ten motion checks when the arm has no usable sim adapter (none, or a trajectory-mode one, as for L2); the
+three fake-run checks when it has no fake adapter; `arm_api.gripper` and `arm_api.gripper_busy` when the fake adapter
+declares no gripper. Each SKIP gives the reason, and no dataflow starts for a run that is skipped.
+
+The flows are written to `<workspace>/flows/arm_api_<arm>/` and `<workspace>/flows/arm_api_fake_<arm>/`. The report
+is `<work>/arm_api/report.json` (`--work` defaults to `<workspace>/conformance/<arm>`): `arm, flows{name: render id},
+ports{operator, app}, runs[{flow, adapter, exit_code, stopped, tracebacks, dora_log}], checks[{id, status, detail}]`;
+each run's dora log is `<work>/arm_api/<flow>.dora.log`. Each dataflow is stopped as Ctrl-C would stop it (one
+SIGINT; SIGTERM after 20 s, SIGKILL 5 s later).
+
+It prints one line `<PASS|FAIL|SKIP> <id> <detail>` per check, then `arm_api: PASS` (no check FAILs and at least one
+motion check ran; other SKIPs are allowed) or `arm_api: FAIL`. When all ten motion checks are SKIP it prints one more
+line, `no motion check ran: ...`, before `arm_api: FAIL`: the interface was not tried on the arm. Exit 0: PASS; 1:
+FAIL; 2: usage error (bad arguments, packages that do not load, an arm not in them, equal ports) or dora not found;
+130: interrupted (the running dataflow is stopped, no report is written).
+
 ## Test fixtures
 
 `dora_moveit/dora_moveit/conformance/ref_arm_package/` is a made-up arm packaged as a real one is; every check passes on it.

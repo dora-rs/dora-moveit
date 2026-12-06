@@ -139,4 +139,4 @@ def test_builtin_package_name_checks_like_the_path(tmp_path):
 
 def test_unknown_builtin_package_is_a_usage_error(tmp_path, capsys):
     assert run.main(["check", "--package", "builtin:nope", "--arm", "ref_arm", "--workspace", str(tmp_path)]) == 2
-    assert "known: ref_arm" in capsys.readouterr().err
+    assert "known: arm_command, ref_arm" in capsys.readouterr().err
