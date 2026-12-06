@@ -31,7 +31,7 @@ def test_stop_request_round_trip():
     assert decode_stop_request(encode_stop_request("s1", 0)) == ("s1", 0)
 
 
-@pytest.mark.parametrize("bad", ["5", -1, True, 1.5, None])
+@pytest.mark.parametrize("bad", ["5", -1, True, 1.5])
 def test_stop_request_bad_cancel_through_raises(bad):
     with pytest.raises(ContractError, match="cancel_through"):
         decode_stop_request(_raw({"id": "s1", "cancel_through": bad}))
@@ -71,3 +71,12 @@ def test_estop_request_decoding():
 ])
 def test_malformed_estop_request_is_still_an_estop(bad):
     assert decode_estop_request(_raw(bad)) == (MALFORMED_ESTOP, None)
+
+
+def test_stop_request_null_cancel_through_is_absent():
+    assert decode_stop_request(_raw({"id": "s1", "cancel_through": None})) == ("s1", None)
+
+
+def test_estop_request_null_cancel_through_is_absent():
+    assert decode_estop_request(_raw({"reason": "x", "cancel_through": None})) == ("x", None)
+    assert decode_estop_request(_raw({"cancel_through": None})) == ("estop", None)
