@@ -47,8 +47,9 @@ class GateRequests:
         self._gate_status_count += 1
 
     def _drop_pending_motion(self, kind: str) -> None:
-        """Hook for stop() / estop() (``kind``), called before the request goes out: end a motion that has not
-        sent its plan request yet, so it sends none after the stop. Nothing to do here."""
+        """Hook for stop() / estop() (``kind``), called before the request goes out: end the motion this group
+        still waits for, as not succeeded; one that has not sent its plan request yet sends none after the stop.
+        Nothing to do here."""
 
     def _adapter_stop(self) -> Optional[dict]:
         adapter = (self._gate_status or {}).get("adapter") or {}
@@ -64,9 +65,10 @@ class GateRequests:
         The stop also cancels every motion this group asked for before it: the request carries ``cancel_through``
         (the newest plan request id sent), and the executor never runs a trajectory with that id or an earlier one,
         so a plan still in the planner (``go(wait=False)``) or a Cartesian trajectory not yet at the executor does
-        not run when it arrives after the stop. A motion that has not sent its plan request yet (MoveGroup: a pose
-        target still waiting for its IK) ends as a failed plan and sends none. A motion asked for after the stop
-        runs as usual.
+        not run when it arrives after the stop. MoveGroup ends the motion it still waits for at once, as not
+        succeeded: one that has not sent its plan request yet (a pose target still waiting for its IK) or whose plan
+        is still in the planner ends as a failed plan and a late answer to it is ignored. A motion asked for after
+        the stop runs as usual.
         """
         self._drop_pending_motion("stop")
         rid = request_id("stop")

@@ -256,6 +256,10 @@ class MoveGroup(GateRequests):
                 print(f"[MoveGroup] Error reshaping trajectory: {e}")
 
     def _handle_execution_status(self, event):
+        if self._pending_pose_plan:
+            # A pose motion still waiting for its IK has sent nothing to the executor: a status now is about an
+            # earlier motion (the executor repeats its last status every tick) and must not end this one.
+            return
         status = _decode_json(event["value"])
         exec_count = status.get("execution_count", 0)
         is_executing = status.get("is_executing", True)
@@ -290,13 +294,22 @@ class MoveGroup(GateRequests):
                 self._send_plan_request(execute=True)
 
     def _drop_pending_motion(self, kind: str) -> None:
-        """Called by stop() / estop() before their request: a pose motion still waiting for its IK ends here,
-        failed, and a late ik_solution sends no plan."""
-        if self._pending_pose_plan:
-            self._pending_pose_plan = False
+        """Called by stop() / estop() before their request: the motion this group still waits for ends here, not
+        succeeded. A pose motion still waiting for its IK ends as a failed plan and a late ik_solution sends no plan.
+        A motion whose plan is still in the planner ends as a failed plan too (the executor drops the cancelled id
+        and never reports it), and a late plan_status or trajectory for it is ignored. A plan that already arrived
+        keeps its result; only the execution ends as not succeeded."""
+        awaited = self._pending_pose_plan or (self._exec_request_id is not None and not self._exec_done)
+        if not awaited:
+            return
+        if not self._plan_done:
             self._plan_success = False
-            self._plan_message = f"stopped by {kind} while waiting for IK"
+            self._plan_message = f"stopped by {kind}" + (" while waiting for IK" if self._pending_pose_plan else "")
             self._plan_done = True
+        self._pending_pose_plan = False
+        self._pending_request_id = None  # a late answer to the dropped plan is not ours
+        self._exec_success = False
+        self._exec_done = True
 
     def _handle_ik_status(self, event):
         status = _decode_json(event["value"])
@@ -324,8 +337,8 @@ class MoveGroup(GateRequests):
         """Build and send a plan_request for the current _target_joints; returns its request id.
 
         Shared by the blocking go(), the non-blocking begin_motion_async() and plan() (``execute=False``: the
-        executor ignores the planner's trajectory). The caller is responsible for resetting the plan/exec flags
-        first.
+        executor ignores the planner's trajectory). The caller is responsible for resetting the plan flags first; a
+        request that executes starts a new wait for its execution here.
         """
         rid = _next_request_id()
         self._pending_request_id = rid
@@ -333,6 +346,8 @@ class MoveGroup(GateRequests):
         if execute:
             self._exec_request_id = rid
             self._expected_exec_count += 1
+            self._exec_done = False
+            self._exec_success = False
         request = {
             "start": np.asarray(self._current_joints, dtype=float).tolist(),
             "goal": np.asarray(self._target_joints, dtype=float).tolist(),
@@ -492,8 +507,9 @@ class MoveGroup(GateRequests):
     # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
     # stop() and estop() cancel every motion this group asked for before them (they carry cancel_through =
     # _last_request_id): a plan still in the planner (go(wait=False)) or a trajectory from execute() that has not
-    # reached the executor never runs, even when it arrives after the stop was answered. A pose motion of
-    # begin_motion_async() still waiting for its IK ends as a failed plan (_drop_pending_motion).
+    # reached the executor never runs, even when it arrives after the stop was answered. The motion the group
+    # still waits for ends at once as not succeeded (_drop_pending_motion): a pose motion of begin_motion_async()
+    # still waiting for its IK, or one whose plan is still in the planner, ends as a failed plan.
 
     # ==================== Pose-space motion ==================== #
 

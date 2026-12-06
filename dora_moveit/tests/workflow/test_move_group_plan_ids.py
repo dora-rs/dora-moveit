@@ -2,10 +2,12 @@
 plans still in the planner, late answers to an earlier request are ignored."""
 
 import json
+import threading
 import time
 
 import numpy as np
 import pyarrow as pa
+import pytest
 
 from ..conftest import arm_state_event, zero_state
 from .conftest import ScriptedNode, gate_status_event
@@ -330,3 +332,96 @@ def test_ik_answer_during_stop_wait_sends_no_plan(mg_fake_node):
     assert mg.stop() is True
     assert node.sent_on("plan_request") == []
     assert mg._plan_done is True and mg._plan_success is False
+
+
+# ------------------------------------------------------------ an async pose motion is not done before it runs
+
+
+def _deliver(mg, node):
+    """Hand the group every event the scripted node has queued."""
+    while node.events:
+        mg.handle_event(node.events.pop(0))
+
+
+def test_async_pose_motion_is_not_done_before_it_runs(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    mg.go(READY, wait=False)
+    a = node.sent_on("plan_request")[-1]["request_id"]
+    mg.handle_event(_done(a))  # the previous motion finished
+    assert mg._exec_done is True
+    mg.set_pose_target(POSE)
+    mg.begin_motion_async()  # IK first: the group still remembers the previous motion's id
+    mg.handle_event(_done(a))  # the executor repeats its last status every tick
+    mg.handle_event(_status_event(execution_count=99, is_executing=False, state="succeeded", success=True))
+    assert mg._exec_done is False and mg._exec_success is False
+    node.reply = _planner_reply([[0.0] * 4, B_GOAL])
+    mg.handle_event(_ik_solution_event(B_GOAL))  # sends the plan request of this motion
+    b = node.sent_on("plan_request")[-1]["request_id"]
+    _deliver(mg, node)
+    mg.handle_event(_done(a))  # still the previous motion's status: the executor has not accepted b yet
+    assert mg._plan_done is True and mg._plan_success is True
+    assert mg._exec_done is False and mg._exec_success is False
+    mg.handle_event(_done(b))
+    assert mg._exec_done is True and mg._exec_success is True
+
+
+# ------------------------------------------------------------ stop / estop end an async motion still in the planner
+
+
+def _halt(mg, kind):
+    if kind == "stop":
+        assert mg.stop(wait=False) is True
+    else:
+        mg.estop("operator")
+
+
+@pytest.mark.parametrize("kind", ["stop", "estop"])
+def test_halt_ends_an_async_joint_motion_still_in_the_planner(mg_fake_node, kind):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    mg.begin_motion_async(B_GOAL)
+    rid = node.sent_on("plan_request")[-1]["request_id"]
+    _halt(mg, kind)
+    assert mg._exec_done is True and mg._exec_success is False
+    assert mg._plan_done is True and mg._plan_success is False and kind in mg._plan_message
+    # The planner answers after the halt; the executor drops the cancelled id and never reports it.
+    mg.handle_event(_json_event("plan_status", {"plan_id": 1, "success": True, "message": "", "request_id": rid,
+                                                "execute": True}))
+    mg.handle_event(_trajectory_event([[0.0] * 4, B_GOAL], request_id=rid))
+    assert mg._plan_done is True and mg._plan_success is False and mg._plan_trajectory is None
+    assert mg._exec_done is True and mg._exec_success is False
+
+
+@pytest.mark.parametrize("kind", ["stop", "estop"])
+def test_halt_ends_an_async_motion_that_is_executing(mg_fake_node, kind):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    node.reply = _planner_reply([[0.0] * 4, B_GOAL])
+    mg.begin_motion_async(B_GOAL)
+    _deliver(mg, node)
+    assert mg._plan_done is True and mg._plan_success is True and mg._exec_done is False
+    _halt(mg, kind)
+    assert mg._plan_success is True  # the plan itself was fine
+    assert mg._exec_done is True and mg._exec_success is False
+
+
+def test_stop_after_a_finished_motion_keeps_its_result(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    node.reply = _motion_reply()
+    assert mg.go(B_GOAL, wait=True, timeout=5.0) is True
+    assert mg.stop(wait=False) is True
+    assert mg._plan_success is True and mg._exec_done is True and mg._exec_success is True
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_blocking_go_ends_when_another_thread_stops(mg_fake_node, planned):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    if planned:  # the plan arrives; the execution never reports
+        node.reply = _planner_reply([[0.0] * 4, B_GOAL])
+    stopper = threading.Timer(0.3, lambda: mg.stop(wait=False))
+    stopper.start()
+    try:
+        t0 = time.monotonic()
+        assert mg.go(B_GOAL, wait=True, timeout=5.0) is False
+        assert time.monotonic() - t0 < 3.0
+    finally:
+        stopper.cancel()
+        stopper.join()
