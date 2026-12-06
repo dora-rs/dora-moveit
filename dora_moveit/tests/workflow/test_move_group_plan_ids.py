@@ -427,3 +427,17 @@ def test_blocking_go_ends_when_another_thread_stops(mg_fake_node, planned):
     finally:
         stopper.cancel()
         stopper.join()
+
+
+def test_joint_motion_after_an_unanswered_pose_motion(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    mg.set_pose_target(POSE)
+    mg.begin_motion_async()  # the IK node never answers
+    node.reply = _motion_reply()
+    mg.begin_motion_async(B_GOAL)
+    while node.events:
+        mg.handle_event(node.events.pop(0))
+    assert mg._exec_done is True and mg._pending_pose_plan is False
+    n = len(node.sent_on("plan_request"))
+    mg.handle_event(_ik_solution_event(B_GOAL))  # the late answer to the abandoned pose motion
+    assert len(node.sent_on("plan_request")) == n

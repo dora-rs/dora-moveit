@@ -170,6 +170,12 @@ types:
     producers: [app]
     consumers: [safety.arm_gate]
     note: '{id, position [0, 1], effort [0, 1] | null}; a gripper command from an app, forwarded as end_effector or dropped (reported in gate_status.end_effector_dropped)'
+  - name: end_effector_request/v1
+    encoding: uint8[] json
+    unit: "1 (0 closed .. 1 open)"
+    producers: [workflow.move_group]
+    consumers: [safety.arm_gate]
+    note: '{id, position [0, 1], effort [0, 1] | null}; the gate reads it as end_effector_in'
   - name: end_effector/v1
     encoding: uint8[] json
     unit: "1 (0 closed .. 1 open)"

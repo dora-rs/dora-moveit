@@ -13,6 +13,10 @@ joint name against the arm description: ROBOT_DESCRIPTION is required. ``stop()`
 ``release()`` go through the safety gate (``stop_request``, ``estop_request``, ``release_request``; answers
 on ``gate_status``).
 
+Gripper (an adapter that declares one): ``set_gripper(position, effort=None)``, ``open_gripper()`` and
+``close_gripper()`` go through the gate (``end_effector_request``) and wait for the adapter's end state
+(``"reached"``, ``"blocked"``, ``"failed"``, or ``"refused"`` with ``last_error`` saying why).
+
 Usage:
     from dora_moveit.workflow.move_group import MoveGroup
 
@@ -34,7 +38,7 @@ import pyarrow as pa
 from dora import Node
 from dora_moveit.config import load_config
 from dora_moveit.controller.state_input import StateInput, require_description
-from dora_moveit.workflow.gate_requests import GateRequests
+from dora_moveit.workflow.gripper_requests import GripperRequests
 
 CONNECT_TIMEOUT_S = 30.0  # wait for the first valid arm_joint_state
 
@@ -74,7 +78,7 @@ def _next_request_id() -> int:
 
 # --------------- MoveGroup --------------- #
 
-class MoveGroup(GateRequests):
+class MoveGroup(GripperRequests):
     """High-level motion planning interface for dora-moveit.
 
     Wraps a dora Node and provides synchronous, blocking methods
@@ -341,6 +345,7 @@ class MoveGroup(GateRequests):
         executor ignores the planner's trajectory). The caller is responsible for resetting the plan flags first; a
         request that executes starts a new wait for its execution here.
         """
+        self._pending_pose_plan = False  # a pose motion still waiting for its IK is abandoned
         rid = _next_request_id()
         self._pending_request_id = rid
         self._last_request_id = rid
@@ -689,6 +694,7 @@ class MoveGroup(GateRequests):
         if not trajectory:
             return
 
+        self._pending_pose_plan = False  # a pose motion still waiting for its IK is abandoned
         traj_flat = np.array(trajectory, dtype=np.float32).flatten()
         rid = _next_request_id()
         self._last_request_id = rid
