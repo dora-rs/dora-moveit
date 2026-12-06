@@ -2,11 +2,13 @@
 
     python -m dora_moveit.conformance.arm_l1.run --adapter "<dora node path | python -m module>" \\
         --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <id prefix>]
-        [--confirm-each]
+        [--end-effector gripper] [--confirm-each]
 
 For every scenario of the mode it writes ``DIR/<scenario>/dataflow.yml`` (the probe and the adapter under test,
 which gets ``ROBOT_DESCRIPTION`` and ``ARM_TRUTH_LOG``), runs ``dora run <yml> --stop-after <length + 3>s``, then
-judges the probe's record and the truth log. Prints one line per check and ``level: L1 PASS|FAIL`` (with
+judges the probe's record and the truth log. With ``--end-effector gripper`` (the adapter declares a gripper) the
+gripper scenarios run after the mode's, and the adapter's input ``end_effector`` is wired in every scenario; without
+it the end effector checks are SKIP. Prints one line per check and ``level: L1 PASS|FAIL`` (with
 ``(overridden: K=V)`` after it when ``--set`` changed a tolerance); the report is ``DIR/report.json``. Exit 0: no
 FAIL; 1: a check failed; 2: usage or environment error; 130: interrupted. Ctrl-C, SIGTERM or SIGHUP: a guard process
 forwards exactly one SIGINT to ``dora run``, which has up to 15 s to stop the adapter gracefully (then SIGTERM, SIGKILL
@@ -36,9 +38,10 @@ import yaml
 
 from dora_moveit.conformance._dora_guard import guarded, pdeathsig_preexec  # noqa: E402
 from dora_moveit.conformance.arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
-from dora_moveit.conformance.arm_l1.scenarios import MODE_SCENARIOS, SCENARIOS, Arm, planned_duration  # noqa: E402
+from dora_moveit.conformance.arm_l1.scenarios import (  # noqa: E402
+    EE_SCENARIOS, MODE_SCENARIOS, SCENARIOS, Arm, planned_duration)
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
-from dora_moveit.controller.truth import read_truth  # noqa: E402
+from dora_moveit.controller.truth import read_end_effector_truth, read_truth  # noqa: E402
 from dora_moveit.description.arm import load_arm_description  # noqa: E402
 
 PROBE_MODULE = "dora_moveit.conformance.arm_l1.probe"
@@ -48,6 +51,8 @@ ADAPTER_INPUTS = {
     "setpoint": ("joint_setpoint", "stop", "estop", "release"),
     "trajectory": ("joint_trajectory", "stop", "estop", "release"),
 }
+END_EFFECTORS = ("gripper",)  # what --end-effector accepts (the manifest's end_effector.kind)
+PROBE_OUTPUTS = ("joint_setpoint", "joint_trajectory", "stop", "estop", "release", "end_effector")
 # the adapter is told its inputs closed when the probe exits; only ``upstream`` needs it to keep running after
 KEEP_RUNNING = {"upstream"}
 INTERRUPT_GRACE_S = 15.0    # after Ctrl-C: how long dora run gets to stop its nodes (the adapter's graceful exit)
@@ -94,20 +99,24 @@ def adapter_node(adapter: str) -> Dict[str, object]:
 
 
 def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, object], description: Path,
-                   env: Dict[str, str]) -> Path:
+                   env: Dict[str, str], d: ContractDefaults = DEFAULTS, end_effector: Optional[str] = None) -> Path:
+    """The scenario's dataflow. The probe builds its script with ``d`` (env ``L1_DEFAULTS``); the adapter's input
+    ``end_effector`` is wired only when ``end_effector`` is given (the probe always has that output)."""
     probe = {
         "id": "l1_probe",
         "path": sys.executable,
         "args": f"-m {PROBE_MODULE}",
         "inputs": {"tick": TICK, "arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"},
-        "outputs": ["joint_setpoint", "joint_trajectory", "stop", "estop", "release"],
+        "outputs": list(PROBE_OUTPUTS),
         "env": {"L1_SCENARIO": scenario, "L1_MODE": mode, "L1_DESCRIPTION": str(description),
-                "L1_RECORD": str(scn_dir / "record.jsonl")},
+                "L1_RECORD": str(scn_dir / "record.jsonl"),
+                "L1_DEFAULTS": json.dumps(dataclasses.asdict(d), separators=(",", ":"))},
     }
+    inputs = ADAPTER_INPUTS[mode] + (("end_effector",) if end_effector else ())
     arm = dict(adapter)
     arm.update({
         "id": "arm",
-        "inputs": dict({"tick": TICK}, **{p: f"l1_probe/{p}" for p in ADAPTER_INPUTS[mode]}),
+        "inputs": dict({"tick": TICK}, **{p: f"l1_probe/{p}" for p in inputs}),
         "outputs": ["arm_joint_state", "arm_status"],
         "env": dict(env, ROBOT_DESCRIPTION=str(description), ARM_TRUTH_LOG=str(scn_dir / "truth.jsonl")),
     })
@@ -229,18 +238,26 @@ def run_scenario(dora: str, scn_dir: Path, scenario: str, length: float, denv: D
 
 
 def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenarios: Sequence[str],
-          only: Optional[str]) -> List[CheckResult]:
+          only: Optional[str], end_effector: Optional[str] = None) -> List[CheckResult]:
+    """One result per selected check. An end effector check is SKIP without ``end_effector``; otherwise it gets the
+    gripper's truth rows (``read_end_effector_truth``) as its truth."""
     records: Dict[str, Recording] = {}
     truths: Dict[str, list] = {}
+    ee_truths: Dict[str, list] = {}
     for s in scenarios:
         rp, tp = work / s / "record.jsonl", work / s / "truth.jsonl"
         records[s] = load_recording(rp, mode=mode) if rp.exists() else Recording([], mode=mode)
         truths[s] = read_truth(tp) if tp.exists() else []
+        ee_truths[s] = read_end_effector_truth(tp) if end_effector and tp.exists() else []
     results = []
     for c in CHECKS:
         if only and not c.id.startswith(only):
             continue
+        if c.needs == "end_effector" and not end_effector:
+            results.append(CheckResult(c.id, "SKIP", "the adapter declares no end effector"))
+            continue
         scn = c.scenario.get(mode)
+        scn_truths = ee_truths if c.needs == "end_effector" else truths
         if scn is None:
             results.append(c.func(Recording([], mode=mode), [], spec, lower, upper, d))
         elif scn == ALL:
@@ -254,29 +271,35 @@ def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenar
                                                      f"format with the description's names"))
         else:
             missing = [] if records[scn].events else ["no record"]
-            if not truths[scn]:
+            if not scn_truths[scn]:
                 missing.append("no truth log")
             if missing:
                 results.append(CheckResult(c.id, "FAIL", f"scenario {scn}: {' and '.join(missing)} "
                                                          f"(see {work / scn / 'dora.log'})"))
             else:
-                results.append(c.func(records[scn], truths[scn], spec, lower, upper, d))
+                results.append(c.func(records[scn], scn_truths[scn], spec, lower, upper, d))
     return results
 
 
 def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional[Dict[str, str]] = None,
            only: Optional[str] = None, log: Callable[[str], None] = print, d: ContractDefaults = DEFAULTS,
-           confirm_each: bool = False) -> dict:
+           confirm_each: bool = False, end_effector: Optional[str] = None) -> dict:
     """Run the scenarios, judge, write ``work/report.json``; returns the report.
 
     ``confirm_each``: before each scenario, name it and wait for Enter on the terminal (stdin); ``q`` stops the run
     like Ctrl-C. Refused (UsageError) when stdin is not a terminal.
+
+    ``end_effector`` (``"gripper"``, the adapter declares one): the gripper scenarios the selected end effector
+    checks need run after the mode's, and every scenario wires the adapter's input ``end_effector``. ``None``: those
+    checks are SKIP.
     """
     if confirm_each and not (sys.stdin is not None and sys.stdin.isatty()):
         raise UsageError("--confirm-each waits for Enter before each scenario and needs a terminal on stdin; "
                          "refusing to run non-interactively")
     if mode not in MODE_SCENARIOS:
         raise UsageError(f"--mode must be setpoint or trajectory, not {mode!r}")
+    if end_effector is not None and end_effector not in END_EFFECTORS:
+        raise UsageError(f"--end-effector must be one of {', '.join(END_EFFECTORS)}, not {end_effector!r}")
     description = Path(description).resolve()
     if not description.exists():
         raise UsageError(f"--description {description} does not exist")
@@ -299,9 +322,11 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     selected = [c for c in CHECKS if not only or c.id.startswith(only)]
     needed = set()
     for c in selected:
+        if c.needs == "end_effector" and not end_effector:
+            continue
         s = c.scenario.get(mode)
         needed.update(MODE_SCENARIOS[mode] if s == ALL else ([s] if s else []))
-    scenarios = [s for s in MODE_SCENARIOS[mode] if s in needed]
+    scenarios = [s for s in MODE_SCENARIOS[mode] + EE_SCENARIOS if s in needed]
 
     work = Path(work).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -314,13 +339,13 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
         scn_dir.mkdir(parents=True, exist_ok=True)
         for f in ("record.jsonl", "truth.jsonl"):  # the truth log appends: every run starts fresh
             (scn_dir / f).unlink(missing_ok=True)
-        write_dataflow(scn_dir, s, mode, node, description, dict(env or {}))
+        write_dataflow(scn_dir, s, mode, node, description, dict(env or {}), d=d, end_effector=end_effector)
         length = planned_duration(s, arm, mode, d)
         runs[s] = run_scenario(dora, scn_dir, s, length, denv)
         log(f"  ran {s} ({runs[s]['wall_s']:.1f} s, dora exit {runs[s]['exit_code']})")
 
     results = judge(mode, spec, {c: np.array(v) for c, v in lower.items()},
-                    {c: np.array(v) for c, v in upper.items()}, d, work, scenarios, only)
+                    {c: np.array(v) for c, v in upper.items()}, d, work, scenarios, only, end_effector=end_effector)
     failed = any(r.status == "FAIL" for r in results)
     overridden = {f.name: getattr(d, f.name) for f in dataclasses.fields(d)
                   if getattr(d, f.name) != getattr(DEFAULTS, f.name)}
@@ -328,8 +353,8 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     if overridden:
         level += " (overridden: " + ", ".join(f"{k}={v:g}" for k, v in overridden.items()) + ")"
     report = {"adapter": adapter, "mode": mode, "description": str(description), "env": env or {}, "only": only,
-              "level": level, "failed": failed, "defaults_overridden": overridden, "partial": bool(only),
-              "confirm_each": confirm_each, "scenarios": runs,
+              "end_effector": end_effector, "level": level, "failed": failed, "defaults_overridden": overridden,
+              "partial": bool(only), "confirm_each": confirm_each, "scenarios": runs,
               "checks": [{"id": r.id, "status": r.status, "detail": r.detail} for r in results]}
     (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
@@ -375,6 +400,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--set", action="append", default=[], metavar="K=V", dest="overrides",
                    help="override a contract tolerance, e.g. arrival_tolerance=0.04 (repeatable); recorded in the report")
     p.add_argument("--only", help="only checks whose id starts with this (and the scenarios they need)")
+    p.add_argument("--end-effector", choices=END_EFFECTORS,
+                   help="the adapter drives a gripper (input end_effector): also run the end effector checks")
     p.add_argument("--confirm-each", action="store_true",
                    help="before each scenario, name it and wait for Enter on the terminal (q + Enter stops); "
                         "use it on a real arm")
@@ -382,7 +409,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         d = parse_overrides(args.overrides)
         report = run_l1(args.adapter, args.mode, Path(args.description), Path(args.work), _env_pairs(args.env),
-                        args.only, d=d, confirm_each=args.confirm_each)
+                        args.only, d=d, confirm_each=args.confirm_each, end_effector=args.end_effector)
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

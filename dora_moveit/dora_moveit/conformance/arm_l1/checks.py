@@ -3,7 +3,8 @@
 Every check is a function ``(rec, truth, spec, lower, upper, d) -> CheckResult``:
 
 - ``rec``: the probe's ``Recording`` of one scenario (what it sent and got, see ``probe.py``);
-- ``truth``: the adapter's ground-truth log, ``read_truth()`` rows ``[(t, {chain: positions}), ...]``;
+- ``truth``: the adapter's ground-truth log, ``read_truth()`` rows ``[(t, {chain: positions}), ...]``; for the
+  end effector checks (``needs="end_effector"``) the gripper's rows, ``read_end_effector_truth()`` ``[(t, position)]``;
 - ``spec``: chain name to joint names (``chain_spec``); ``lower``, ``upper``: chain name to limit arrays;
 - ``d``: the contract's tolerances (``ContractDefaults``).
 
@@ -24,6 +25,7 @@ from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
 import numpy as np
 
 from dora_moveit.controller.messages import (
+    EE_REFUSED_PREFIX,
     ContractDefaults,
     ContractError,
     decode_state,
@@ -54,6 +56,12 @@ RELEASE_ANSWER_S = 1.0           # A6.release_explicit: release answered done wi
 LIMIT_SLACK = 0.005              # A7: truth may pass a limit by at most this (rad)
 REFUSAL_ANSWER_S = 0.5           # A7: the refusal is reported within this
 UPSTREAM_SLACK_S = 0.5           # A8: still within upstream_lost_s + this after the probe's last message
+EE_REACHED_TOL = 0.02            # E1: the contract's reference reached_tol (GripperCore's default)
+EE_REACHED_SLACK = 0.01          # E1: at 'reached' the truth is within EE_REACHED_TOL + this of the target
+EE_HOLD_EPS = 0.02               # E2-E4: the gripper may rise at most this, and range over at most this, while held
+EE_SETTLE_S = 0.2                # E2, E4: the hold is judged from confirmed + this
+EE_HOLD_MIN_S = 0.5              # E2-E4: at least this much truth observed in the hold window
+EE_REFUSAL_ANSWER_S = 0.5        # E3: each malformed command is refused within this
 
 
 @dataclass(frozen=True)
@@ -719,6 +727,178 @@ def check_upstream_lost(rec, truth, spec, lower, upper, d) -> CheckResult:
                                    f"(limit +{deadline:.1f} s)")
 
 
+# ---------------------------------------------------------------- E (end effector)
+
+class GripperTruth:
+    """The gripper's truth rows ``[(t, position)]`` (0 closed .. 1 open)."""
+
+    def __init__(self, rows):
+        self.ts = np.array([t for t, _ in rows], dtype=float)
+        self.p = np.array([p for _, p in rows], dtype=float)
+
+    def __len__(self):
+        return len(self.ts)
+
+    def at(self, t: float) -> Optional[float]:
+        """The last sample at or before ``t``."""
+        i = int(np.searchsorted(self.ts, t, side="right")) - 1
+        return float(self.p[i]) if i >= 0 else None
+
+    def window(self, t0: float, t1: float) -> Tuple[np.ndarray, np.ndarray]:
+        m = (self.ts >= t0 - 1e-9) & (self.ts <= t1 + 1e-9)
+        return self.ts[m], self.p[m]
+
+
+def _no_ee_truth(id: str) -> CheckResult:
+    return _fail(id, "no truth log of the gripper (no truth row carries end_effector)")
+
+
+def _ee(e: dict) -> dict:
+    """The ``end_effector`` field of a received ``arm_status`` (``{}`` when absent or not an object)."""
+    v = e["msg"].get("end_effector")
+    return v if isinstance(v, dict) else {}
+
+
+def _ee_commands(rec: Recording) -> List[dict]:
+    """Sent gripper commands that are JSON objects with a string id."""
+    return [e for e in rec.sent("end_effector")
+            if isinstance(e.get("msg"), dict) and isinstance(e["msg"].get("id"), str)]
+
+
+def _ee_holds(id: str, rec: Recording, truth, t_sent: float, confirmed: dict, what: str) -> CheckResult:
+    """After ``what`` (stop or estop) was sent the gripper never opens: no truth sample above the truth at that
+    moment + EE_HOLD_EPS; from the ``confirmed`` stamp + EE_SETTLE_S to the end its range is at most EE_HOLD_EPS,
+    over at least EE_HOLD_MIN_S of truth."""
+    if not truth:
+        return _no_ee_truth(id)
+    T = GripperTruth(truth)
+    t_end = rec.t_end
+    ref = T.at(t_sent)
+    if ref is None:
+        return _fail(id, f"no gripper truth sample before the {what} was sent")
+    ts, ps = T.window(t_sent, t_end)
+    k = int(np.argmax(ps)) if len(ps) else None
+    if k is not None and ps[k] > ref + EE_HOLD_EPS:
+        return _fail(id, f"the gripper opened after the {what}: from {ref:.3f} to {ps[k]:.3f} at "
+                         f"+{ts[k] - t_sent:.2f} s (allowed +{EE_HOLD_EPS})")
+    t_hold = _stamp(confirmed) + EE_SETTLE_S
+    observed = min(t_end, float(T.ts[-1])) - t_hold
+    if observed < EE_HOLD_MIN_S - 1e-6:
+        return _fail(id, f"observed only {observed:.2f} s of gripper truth from 'confirmed' + {EE_SETTLE_S} s "
+                         f"(need {EE_HOLD_MIN_S} s)")
+    _, hold = T.window(t_hold, t_end)
+    moved = float(np.max(hold) - np.min(hold)) if len(hold) else 0.0
+    if moved > EE_HOLD_EPS:
+        return _fail(id, f"the gripper moved {moved:.3f} (range) from 'confirmed' + {EE_SETTLE_S} s to the end "
+                         f"(limit {EE_HOLD_EPS})")
+    peak = float(ps[k]) if k is not None else ref
+    return CheckResult(id, "PASS", f"never opened after the {what} ({ref:.3f} then, highest after {peak:.3f}; "
+                                   f"allowed +{EE_HOLD_EPS}); range {moved:.4f} over the {observed:.2f} s from "
+                                   f"'confirmed' + {EE_SETTLE_S} s (limit {EE_HOLD_EPS})")
+
+
+def check_ee_open_close(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "E1.open_close"
+    if not truth:
+        return _no_ee_truth(id)
+    cmds = _ee_commands(rec)
+    targets = [c["msg"].get("position") for c in cmds]
+    if 1.0 not in targets or 0.0 not in targets:
+        return _fail(id, "the scenario sent no open (1.0) and close (0.0) command (scenario error)")
+    T = GripperTruth(truth)
+    tol = EE_REACHED_TOL + EE_REACHED_SLACK
+    parts = []
+    for c in cmds:
+        cid, target = c["msg"]["id"], float(c["msg"]["position"])
+        allowed = ("reached",) if target >= 1.0 else ("reached", "blocked")  # nothing blocks an open
+        end = next((e for e in rec.statuses() if e["t"] >= c["t"] and _ee(e).get("id") == cid
+                    and _ee(e).get("state") in ("reached", "blocked", "failed")), None)
+        if end is None:
+            return _fail(id, f"{cid!r} (position {target:g}) never ended reached or blocked (looked until "
+                             f"+{(rec.t_end or c['t']) - c['t']:.2f} s)")
+        state, dt = _ee(end)["state"], end["t"] - c["t"]
+        if state not in allowed:
+            return _fail(id, f"{cid!r} (position {target:g}) ended {state!r} at +{dt:.3f} s (fault "
+                             f"{_ee(end).get('fault')!r}; allowed: {' or '.join(allowed)})")
+        if dt > d.ee_timeout_s:
+            return _fail(id, f"{cid!r} answered {state!r} {dt:.3f} s after it was sent (limit {d.ee_timeout_s} s)")
+        q = T.at(_stamp(end))
+        if q is None:
+            return _fail(id, f"no gripper truth sample at {cid!r}'s {state!r}")
+        if state == "reached" and abs(q - target) > tol:
+            return _fail(id, f"{cid!r} 'reached' at +{dt:.3f} s with the truth at {q:.3f}, {abs(q - target):.3f} "
+                             f"from the target {target:g} (limit {tol:g})")
+        parts.append(f"{cid} {state} at +{dt:.2f} s (truth {q:.3f}, target {target:g})")
+    return CheckResult(id, "PASS", "; ".join(parts) + f" (limit {d.ee_timeout_s} s; 'reached' within {tol:g})")
+
+
+def check_ee_estop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "E2.estop_holds"
+    if not truth:
+        return _no_ee_truth(id)
+    est = _first_sent(rec, "estop")
+    if est is None:
+        return _fail(id, "the scenario sent no estop")
+    conf = next((e for e in rec.statuses() if e["t"] >= est["t"] and isinstance(e["msg"].get("estop"), dict)
+                 and e["msg"]["estop"].get("state") == "confirmed"), None)
+    if conf is None:
+        return _fail(id, "the estop was never confirmed")
+    return _ee_holds(id, rec, truth, est["t"], conf, "estop")
+
+
+def check_ee_malformed_refused(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "E3.malformed_refused"
+    if not truth:
+        return _no_ee_truth(id)
+    sends = rec.sent("end_effector")
+    cmds = _ee_commands(rec)
+    if not cmds:
+        return _fail(id, "the scenario sent no gripper command with an id (scenario error)")
+    refused = []
+    for c in cmds:
+        cid = c["msg"]["id"]
+        seen = [e for e in rec.statuses() if c["t"] <= e["t"] <= c["t"] + EE_REFUSAL_ANSWER_S]
+        ans = next((e for e in seen if _ee(e).get("id") == cid and isinstance(_ee(e).get("fault"), str)
+                    and _ee(e)["fault"].startswith(EE_REFUSED_PREFIX)), None)
+        if ans is None:
+            last = next((_ee(e) for e in reversed(seen) if _ee(e).get("id") == cid), None)
+            got = "no end_effector with that id" if last is None else \
+                f"last state {last.get('state')!r}, fault {last.get('fault')!r}"
+            return _fail(id, f"{cid!r} was not refused within {EE_REFUSAL_ANSWER_S} s (need its id and a fault "
+                             f"starting {EE_REFUSED_PREFIX!r}; {got})")
+        refused.append(f"{cid}: {_ee(ans)['fault']} at +{ans['t'] - c['t']:.3f} s")
+    T = GripperTruth(truth)
+    t_end = rec.t_end
+    observed = min(t_end, float(T.ts[-1])) - sends[-1]["t"]
+    if observed < EE_HOLD_MIN_S - 1e-6:
+        return _fail(id, f"observed only {observed:.2f} s of gripper truth after the last command "
+                         f"(need {EE_HOLD_MIN_S} s)")
+    _, ps = T.window(sends[0]["t"], t_end)
+    moved = float(np.max(ps) - np.min(ps)) if len(ps) else 0.0
+    if moved > EE_HOLD_EPS:
+        return _fail(id, f"the gripper moved {moved:.3f} (range) from the first malformed command to the end "
+                         f"(limit {EE_HOLD_EPS})")
+    return CheckResult(id, "PASS", f"{len(sends)} malformed commands; refused: {'; '.join(refused)} (limit "
+                                   f"{EE_REFUSAL_ANSWER_S} s); gripper range {moved:.4f} (limit {EE_HOLD_EPS})")
+
+
+def check_ee_stop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "E4.stop_holds"
+    if not truth:
+        return _no_ee_truth(id)
+    stop = _first_sent(rec, "stop")
+    if stop is None:
+        return _fail(id, "the scenario sent no stop")
+    sid = (stop.get("msg") or {}).get("id")
+    answers = [e for e in rec.statuses() if e["t"] >= stop["t"] and isinstance(e["msg"].get("stop"), dict)
+               and e["msg"]["stop"].get("id") == sid]
+    conf = next((e for e in answers if e["msg"]["stop"].get("state") == "confirmed"), None)
+    if conf is None:
+        last = answers[-1]["msg"]["stop"].get("state") if answers else None
+        return _fail(id, f"the stop {sid!r} was never confirmed (last state: {last})")
+    return _ee_holds(id, rec, truth, stop["t"], conf, "stop")
+
+
 # ---------------------------------------------------------------- registry
 
 ALL = "*"  # every scenario of the run
@@ -729,6 +909,7 @@ class Check:
     id: str
     func: Callable[..., CheckResult]
     scenario: Dict[str, str] = field(hash=False)  # mode -> scenario name; a mode not listed: SKIP
+    needs: Optional[str] = None  # "end_effector": SKIP unless the adapter declares one; judged on the gripper truth
 
 
 def _both(name: str) -> Dict[str, str]:
@@ -752,4 +933,8 @@ CHECKS: Sequence[Check] = (
     Check("A6.estop_malformed", check_estop_malformed, _both("estop_bad")),
     Check("A7.limits_refused", check_limits_refused, _both("limits")),
     Check("A8.upstream_lost", check_upstream_lost, _both("upstream")),
+    Check("E1.open_close", check_ee_open_close, _both("ee_move"), "end_effector"),
+    Check("E2.estop_holds", check_ee_estop_holds, _both("ee_estop"), "end_effector"),
+    Check("E3.malformed_refused", check_ee_malformed_refused, _both("ee_bad"), "end_effector"),
+    Check("E4.stop_holds", check_ee_stop_holds, _both("ee_stop"), "end_effector"),
 )

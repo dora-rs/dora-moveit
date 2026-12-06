@@ -109,6 +109,20 @@ def test_l1_gets_the_fake_adapters_env_with_pinned_variables(tmp_path, monkeypat
     assert next(n for n in flow["nodes"] if n["id"] == "arm")["env"]["REF_ENABLE"] == "0"
 
 
+def test_l1_runs_with_the_fake_adapters_end_effector(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run_l1(command, mode, description, work, env=None, **kwargs):
+        seen.append(kwargs.get("end_effector"))
+        return {"failed": False, "level": "L1 PASS", "checks": []}
+
+    monkeypatch.setattr(run, "run_l1", fake_run_l1)
+    run.run_level1([REF], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
+    pkg = _copy_ref(tmp_path, lambda data: data["provides"]["adapters"]["ref_fake"].pop("end_effector"))
+    run.run_level1([pkg], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
+    assert seen == ["gripper", None]
+
+
 def test_l1_placeholder_errors_are_usage_errors(tmp_path):
     def bad(data):
         data["provides"]["adapters"]["ref_fake"]["env"] = {"M": "@MODEL@"}

@@ -4,11 +4,13 @@
 
 Runs ``arm_l1/run.py``'s L1 run against the reference stand-ins (``dora_moveit/controller/reference_*.py``) on the
 reference arm ``ref_arm_package/arms/ref_arm.arm.yaml``. Good stand-ins (both modes): every check PASS, or SKIP
-for the other mode. Bad stand-ins (``REF_FAULT``): the check named in ``CASES`` must FAIL, and the run must count
-as evidence: the target scenario ran with dora exit 0 and left a record and a truth log, the check did not fail
-for lack of data, and ``A2.state_format`` PASSed (a stand-in that crashed, e.g. on a renamed fault, is not a
-catch). Prints a table; the report is ``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is
-not; 2: usage or environment error.
+for the other mode. A gripper case runs the stand-in with its fake gripper (``REF_END_EFFECTOR=gripper`` and the
+case's ``env``) and the end effector checks (``run_l1(..., end_effector="gripper")``). Bad stand-ins
+(``REF_FAULT``): the check named in ``CASES`` must FAIL, and the run must count as evidence: the target scenario
+ran with dora exit 0 and left a record and a truth log, the check did not fail for lack of data, and
+``A2.state_format`` PASSed (a stand-in that crashed, e.g. on a renamed fault, is not a catch). Prints a table; the
+report is ``DIR/selftest_report.json``. Exit 0: every case as expected; 1: a case is not; 2: usage or environment
+error.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Sequence
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 CONTROLLER = Path(__file__).resolve().parents[2] / "controller"
 
@@ -39,6 +41,8 @@ class Case(NamedTuple):
     mode: str
     fault: str                # REF_FAULT; "" for a good stand-in
     must_fail: Optional[str]  # check id that must FAIL; None: no check may FAIL
+    end_effector: bool = False  # the stand-in's fake gripper, and the end effector checks
+    env: Tuple[Tuple[str, str], ...] = ()  # more env for the stand-in
 
 
 CASES: Sequence[Case] = (
@@ -53,7 +57,20 @@ CASES: Sequence[Case] = (
     Case("ignore_limits", "setpoint", "ignore_limits", "A7.limits_refused"),
     Case("success_before_arrival", "trajectory", "success_before_arrival", "A3.traj_arrival"),
     Case("velocity_zero", "setpoint", "velocity_zero", "A2.velocity_honest"),
+    Case("good_setpoint_gripper", "setpoint", "", None, True),
+    Case("gripper_object", "setpoint", "", None, True, (("REF_GRIPPER_OBJECT", "0.4"),)),  # the close ends blocked
+    Case("gripper_opens_on_estop", "setpoint", "gripper_opens_on_estop", "E2.estop_holds", True),
+    Case("gripper_accepts_out_of_range", "setpoint", "gripper_accepts_out_of_range", "E3.malformed_refused", True),
 )
+
+
+def case_env(case: Case) -> Dict[str, str]:
+    """The stand-in's env for ``case``."""
+    env = {"REF_END_EFFECTOR": "gripper"} if case.end_effector else {}
+    env.update(case.env)
+    if case.fault:
+        env["REF_FAULT"] = case.fault
+    return env
 
 
 def _sanity(case: Case, report: dict, work: Path) -> List[str]:
@@ -124,8 +141,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for case in cases:
         t_case = time.time()
         try:
-            report = run_l1(str(STAND_INS[case.mode]), case.mode, REF_ARM, work / case.name,
-                            env={"REF_FAULT": case.fault} if case.fault else {}, log=lambda s: None)
+            report = run_l1(str(STAND_INS[case.mode]), case.mode, REF_ARM, work / case.name, env=case_env(case),
+                            log=lambda s: None, end_effector="gripper" if case.end_effector else None)
         except UsageError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2

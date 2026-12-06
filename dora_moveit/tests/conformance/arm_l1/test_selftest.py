@@ -44,3 +44,29 @@ def test_a_crashed_bad_stand_in_is_not_counted_as_caught(tmp_path):
     (tmp_path / "boot" / "truth.jsonl").unlink()
     row = selftest.judge_case(case, crashed, tmp_path)
     assert not row["ok"] and "not evidence" in row["got"]
+
+
+def test_gripper_cases():
+    by_name = {c.name: c for c in selftest.CASES}
+    assert by_name["good_setpoint"].end_effector is False and by_name["good_setpoint"].env == ()
+    assert by_name["good_setpoint_gripper"][1:] == ("setpoint", "", None, True, ())
+    assert by_name["gripper_object"][1:] == ("setpoint", "", None, True, (("REF_GRIPPER_OBJECT", "0.4"),))
+    assert by_name["gripper_opens_on_estop"].must_fail == "E2.estop_holds"
+    assert by_name["gripper_accepts_out_of_range"].must_fail == "E3.malformed_refused"
+    assert all(by_name[n].end_effector for n in ("gripper_opens_on_estop", "gripper_accepts_out_of_range"))
+
+
+def test_gripper_case_without_gripper_truth_is_not_evidence(tmp_path):
+    case = selftest.Case("gripper_opens_on_estop", "setpoint", "gripper_opens_on_estop", "E2.estop_holds", True)
+    (tmp_path / "ee_estop").mkdir()
+    for f in ("record.jsonl", "truth.jsonl"):
+        (tmp_path / "ee_estop" / f).write_text("{}\n")
+
+    def report(detail):
+        return {"checks": [{"id": "E2.estop_holds", "status": "FAIL", "detail": detail},
+                           {"id": "A2.state_format", "status": "PASS", "detail": ""}],
+                "scenarios": {"ee_estop": {"exit_code": 0}}}
+
+    assert selftest.judge_case(case, report("the gripper opened after the estop"), tmp_path)["ok"]
+    row = selftest.judge_case(case, report("scenario ee_estop: no truth log (see dora.log)"), tmp_path)
+    assert not row["ok"] and "not evidence" in row["got"]

@@ -1,5 +1,7 @@
 """The probe's scripts, without dora: what is sent when, and how waits move the clock."""
 
+import dataclasses
+import math
 from pathlib import Path
 from dora_moveit.conformance import REF_ARM_PACKAGE
 
@@ -9,6 +11,8 @@ import pytest
 from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.arm import load_arm_description
 from dora_moveit.conformance.arm_l1.scenarios import (
+    EE_MID_S,
+    EE_SCENARIOS,
     MALFORMED_ESTOP,
     MODE_SCENARIOS,
     Arm,
@@ -179,3 +183,44 @@ def test_expiry_streams_the_velocity_aware_step():
     expected = np.clip(HOME + np.where(HOME <= mid, 1, -1) * step, ARM.lower + 0.01, ARM.upper - 0.01)
     assert np.allclose(got, expected)
     assert np.max(np.abs(got - HOME)) > 0.5  # i.e. not the capped target
+
+
+# ---------------------------------------------------------------- end effector
+
+def _ee(t, id, state):
+    return (t, {"end_effector": {"kind": "gripper", "position": 0.5, "target": None, "id": id, "state": state,
+                                 "fault": None}})
+
+
+@pytest.mark.parametrize("mode", ["setpoint", "trajectory"])
+def test_ee_scenarios_build_in_both_modes(mode):
+    assert EE_SCENARIOS == ("ee_move", "ee_estop", "ee_bad", "ee_stop")
+    answers = [_ee(1.0, "l1_ee_open", "reached"), _ee(2.0, "l1_ee_close", "reached"),
+               (1.6, {"estop": {"reason": "l1_estop", "state": "confirmed"}}),
+               (1.6, {"stop": {"id": "l1_ee_stop", "state": "confirmed"}})]
+    for name in EE_SCENARIOS:
+        acts = build(name, ARM, HOME, mode, DEFAULTS)
+        assert isinstance(acts[-1], End), name
+        assert math.isfinite(script_duration(acts)), name
+        assert planned_duration(name, ARM, mode, DEFAULTS) >= script_duration(acts) - 1e-6, name
+        sent, end = play(acts, statuses=answers, until=30.0)
+        assert end is not None, name
+        ports = {p for _, p, _ in sent}
+        assert "end_effector" in ports and not ports & {"joint_setpoint", "joint_trajectory"}, name
+        if name in ("ee_estop", "ee_stop"):
+            t_close = next(t for t, p, pl in sent if p == "end_effector" and pl["id"] == "l1_ee_close")
+            t_req = next(t for t, p, _ in sent if p == ("estop" if name == "ee_estop" else "stop"))
+            assert t_close == pytest.approx(1.0, abs=0.011) and t_req - t_close == pytest.approx(EE_MID_S, abs=0.011)
+    sent, _ = play(build("ee_bad", ARM, HOME, mode, DEFAULTS))
+    ee = [pl for _, p, pl in sent if p == "end_effector"]
+    assert len(ee) == 5 and sum(isinstance(pl, bytes) for pl in ee) == 2
+    assert b"NaN" in ee[1] and ee[3] == b"not json"
+    assert ee[0] == {"id": "l1_ee_range", "position": 1.5, "effort": None}
+    assert ee[4] == {"id": "l1_ee_effort", "position": 0.0, "effort": 2.0}
+
+
+def test_ee_waits_use_ee_timeout():
+    d = dataclasses.replace(DEFAULTS, ee_timeout_s=8.0)
+    for mode in ("setpoint", "trajectory"):
+        waits = [a.timeout for a in build("ee_move", ARM, HOME, mode, d) if isinstance(a, WaitStatus)]
+        assert waits == [pytest.approx(8.2), pytest.approx(8.2)]

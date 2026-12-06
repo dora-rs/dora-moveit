@@ -514,7 +514,7 @@ dora-moveit-check check --package PKG --arm ref_arm --level 0|1|2 --workspace WS
 | Level | Needs | Proves |
 |---|---|---|
 | L0 | nothing running | the manifest, description, adapters, apps and every flow are valid; every flow renders (a package with no flow to render fails `static.render`); the arm's commands come only from `arm_gate` and the arm reads no other core node; the ports are registered; pinned variables are written, and every `read` adapter pins at least one |
-| L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (A2's checks `A1.*` to `A8.*`) |
+| L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (A2's checks `A1.*` to `A8.*`, and `E1.*` to `E4.*` when it declares a gripper) |
 | L2 | dora, `mujoco`, `dora_mujoco` | the arm's `kind: sim` adapter, with the core backbone and MoveGroup, boots still, reaches its named poses, stops, latches estop, releases and shuts down cleanly |
 
 All levels up to `--level` run, whatever the lower ones gave, so one run reports everything it can. The level
