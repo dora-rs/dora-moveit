@@ -45,10 +45,10 @@ from dora_moveit.arm_api.wire import (
     make_reply,
     parse_request,
 )
+from dora_moveit.controller.messages import EE_KINDS
 from dora_moveit.description.arm import ArmDescription
 
 POSE_REACH_TOL_M = 0.01  # a move_pose plan must end with the tool point this close to the requested position
-END_EFFECTOR_KINDS = ("gripper",)
 ESTOP_DEFAULT_REASON = "arm_api"
 ESTOP_REASON_MAX = 64
 NOTED_INPUTS = ("arm_joint_state", "gate_status")
@@ -96,8 +96,8 @@ class ArmCommandConfig:
             if not (math.isfinite(timeout) and timeout > 0):
                 raise ValueError(f"{MOTION_TIMEOUT_ENV}={timeout_text!r}: expected a positive number of seconds")
         end_effector = (env.get(END_EFFECTOR_ENV) or "").strip() or None
-        if end_effector is not None and end_effector not in END_EFFECTOR_KINDS:
-            raise ValueError(f"{END_EFFECTOR_ENV}={end_effector!r}: expected one of {END_EFFECTOR_KINDS} or empty")
+        if end_effector is not None and end_effector not in EE_KINDS:
+            raise ValueError(f"{END_EFFECTOR_ENV}={end_effector!r}: expected one of {EE_KINDS} or empty")
         return cls(operator_port, app_port, workspace, timeout, end_effector)
 
 
@@ -177,8 +177,23 @@ def _fresh_gate(state: ArmCommandState, now: float) -> Optional[dict]:
 
 
 def _log(what: str, exc: BaseException) -> None:
-    print(f"[arm_command] {what}: {type(exc).__name__}: {exc}")
-    traceback.print_exc()
+    """Print an error and its traceback. Never raises: the message is printed ASCII-escaped, and a message or a
+    traceback that cannot be printed at all is left out."""
+    try:
+        line = f"[arm_command] {what}: {type(exc).__name__}: {exc}"
+        print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        traceback.print_exc()
+    except Exception:  # noqa: BLE001 - logging must not break handle's or step's promise never to raise
+        pass
+
+
+def _estop_reason(raw) -> str:
+    """The reason forwarded with an estop: at most 64 characters of printable ASCII (anything else becomes ``?``),
+    ``"arm_api"`` when it is missing, empty or not a string. It travels on to the gate, the executor and the adapter
+    and into their logs."""
+    if not isinstance(raw, str) or not raw:
+        return ESTOP_DEFAULT_REASON
+    return "".join(c if " " <= c <= "~" else "?" for c in raw[:ESTOP_REASON_MAX])
 
 
 # ------------------------------------------------------------------ plans
@@ -206,7 +221,8 @@ def _abort_reason(reason: str) -> str:
 
 
 def _after_plan(state: ArmCommandState, rec: MotionRecord, raw_trajectory) -> None:
-    """A plan arrived for ``rec``: summarise and check it, then end the motion or send the trajectory."""
+    """A plan arrived for ``rec``: summarise and check it, then end the motion or send the trajectory (never while
+    the gate status reads latched)."""
     trajectory = _trajectory(raw_trajectory, len(state.chain.joints))
     if trajectory is None:
         rec.finish("ABORTED", "plan_failed")
@@ -221,6 +237,10 @@ def _after_plan(state: ArmCommandState, rec: MotionRecord, raw_trajectory) -> No
         return
     if rec.plan_only or len(trajectory) < 2:  # plan only, or already there: nothing to run
         rec.finish("SUCCEEDED")
+        return
+    gate = state.driver.gate_status()
+    if isinstance(gate, dict) and gate.get("latched") is True:  # the gate status just read is latched: never run
+        rec.finish("CANCELED", "estop")
         return
     sent = state.driver.execute(trajectory, wait=False)
     rec.phase = "executing"
@@ -336,10 +356,7 @@ def _dispatch(req: dict, port_kind: str, state: ArmCommandState, now: float) -> 
             return make_reply(req, "not_found", "no such motion in the history")
         return make_reply(req, "ok", motion=copy.deepcopy(rec.as_dict(now)))
     if cmd == "estop":
-        reason = req.get("reason")
-        if not isinstance(reason, str) or not reason:
-            reason = ESTOP_DEFAULT_REASON
-        driver.estop(reason[:ESTOP_REASON_MAX])
+        driver.estop(_estop_reason(req.get("reason")))
         _settle_all(state, "CANCELED", "estop")
         return make_reply(req, "ok")
     if cmd == "stop":
@@ -426,8 +443,9 @@ def step(state: ArmCommandState, now: float) -> None:
     """Advance the active motions once. Never raises.
 
     An observed gate latch settles every active motion first (CANCELED ``estop``), so a plan that arrives while
-    the gate is latched is never executed. Then each active motion reads its outcome from the driver; then a motion
-    older than ``motion_timeout_s`` stops the arm and every active motion ends ABORTED ``timeout``.
+    the gate is latched is never executed. Then each active motion reads its outcome from the driver (a motion whose
+    outcome cannot be read ends ABORTED, and when something was already sent to the arm a stop is sent too); then a
+    motion older than ``motion_timeout_s`` stops the arm and every active motion ends ABORTED ``timeout``.
     """
     try:
         gate = _fresh_gate(state, now)
@@ -443,6 +461,11 @@ def step(state: ArmCommandState, now: float) -> None:
             failed = "failed" if rec.resource == "gripper" else (
                 "plan_failed" if rec.phase == "planning" else "execution_failed")
             rec.finish("ABORTED", failed)
+            if rec.executed:  # something was sent to the arm: stop it, best effort
+                try:
+                    state.driver.stop(wait=False)
+                except Exception as stop_exc:  # noqa: BLE001
+                    _log(f"stop after motion {rec.motion_id} failed", stop_exc)
     try:
         if any(now - rec.created > state.config.motion_timeout_s for rec in state.book.active_records()):
             state.driver.stop(wait=False)  # one stop holds the arm and the gripper

@@ -14,11 +14,13 @@ CLI: arm_client.py [--port P] [--operator] [--host H] [--timeout S] capabilities
      move_named NAME | move_joints Q [Q ...] | move_pose X Y Z [--orientation QX QY QZ QW] | move_relative DX DY DZ |
      gripper POSITION | gripper_open | gripper_close | stop [MOTION_ID] | estop [--reason R] | release
      (motion and gripper commands take [--motion-id ID] [--wait S]; arm motions also [--plan-only])
-     Prints the reply JSON (with "final" after --wait); exit 0 ok, 1 rejected, 2 no reply."""
+     Prints the reply as one JSON line; with --wait the acknowledgement first, then the reply again with "final"
+     once the wait is over. Exit 0 ok, 1 rejected, 2 no reply."""
 import argparse
 import itertools
 import json
 import os
+import secrets
 import socket
 import sys
 import time
@@ -26,7 +28,12 @@ import time
 DEFAULT_APP_PORT = 9989
 DEFAULT_OPERATOR_PORT = 9988
 TERMINAL = ("SUCCEEDED", "ABORTED", "CANCELED")
-_IDS = itertools.count(1)  # one counter per process: request ids (and default motion ids) never repeat
+ESTOP_REASON_MAX = 64  # the server cuts a longer reason; cutting it here keeps the datagram small
+# Request ids (and so default motion ids) are "<prefix>-<n>": the prefix is 6 random hex digits made once per
+# process and the counter is shared by every client of the process, so ids do not repeat within a process, and a
+# restarted client (a new process, perhaps with the same pid) practically never reuses the ids of the run before.
+_PREFIX = f"c{secrets.token_hex(3)}"
+_IDS = itertools.count(1)
 
 
 class ArmApiError(Exception):
@@ -52,7 +59,7 @@ class ArmClient:
     def request(self, cmd, **fields):
         """Send ``{"cmd": cmd, "id": ..., **fields}`` and return the reply with the same id (or a null id).
         Replies with another id are skipped until the timeout; ArmApiError when none arrives or it is not JSON."""
-        rid = f"c{os.getpid() % 100000}-{next(_IDS)}"
+        rid = f"{_PREFIX}-{next(_IDS)}"
         payload = json.dumps({"cmd": cmd, "id": rid, **fields}).encode("utf-8")
         deadline = time.monotonic() + self.timeout
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -140,16 +147,23 @@ class ArmClient:
         return self.request("stop", **({} if motion_id is None else {"motion_id": motion_id}))
 
     def estop(self, reason=None):
+        """Always accepted by the server; ``reason`` is cut to 64 characters."""
+        if isinstance(reason, str):
+            reason = reason[:ESTOP_REASON_MAX]
         return self.request("estop", **({} if reason is None else {"reason": reason}))
 
     def release(self):
         return self.request("release")
 
     def wait_motion(self, motion_id, timeout=60.0, poll_s=0.2):
-        """Poll ``motion`` until the record is in TERMINAL; return it, or None after ``timeout`` seconds."""
+        """Poll ``motion`` until the record is in TERMINAL; return it, or None after ``timeout`` seconds. A poll
+        without a usable reply is skipped: polling goes on until the deadline."""
         deadline = time.monotonic() + timeout
         while True:
-            record = self.motion(motion_id).get("motion")
+            try:
+                record = self.motion(motion_id).get("motion")
+            except ArmApiError:
+                record = None
             if isinstance(record, dict) and record.get("state") in TERMINAL:
                 return record
             if time.monotonic() >= deadline:
@@ -239,14 +253,15 @@ def main(argv=None):
     client = ArmClient(port, args.host, args.timeout)
     try:
         reply = _send(client, args)
-        wait = getattr(args, "wait", None)
-        final = None
-        if reply.get("ok") and wait is not None and isinstance(reply.get("motion_id"), str):
-            final = client.wait_motion(reply["motion_id"], timeout=wait)
-            reply = dict(reply, final=final)
     except ArmApiError as exc:
         print(f"arm_client: {exc}", file=sys.stderr)
         return 2
+    wait = getattr(args, "wait", None)
+    final = None
+    if reply.get("ok") and wait is not None and isinstance(reply.get("motion_id"), str):
+        print(json.dumps(reply), flush=True)  # the acknowledgement (motion_id) first, whatever the wait brings
+        final = client.wait_motion(reply["motion_id"], timeout=wait)
+        reply = dict(reply, final=final)
     print(json.dumps(reply))
     if not reply.get("ok"):
         return 1

@@ -25,7 +25,11 @@ request and return at once. IK answers carry no request id, so the group keeps t
 order and gives each answer to the oldest one still open; this assumes the IK node answers in order, with exactly
 one ``ik_status`` per request (and an ``ik_solution`` after a success). An answer to a request that was given up
 (its pose motion stopped or replaced by a newer motion, or a ``compute_ik`` that timed out) changes nothing, and a
-request still unanswered after ``IK_ANSWER_TIMEOUT_S`` is presumed lost and forgotten.
+request still unanswered after ``IK_ANSWER_TIMEOUT_S`` is presumed lost and forgotten. ``ik_status`` and
+``ik_solution`` come on two inputs, which can arrive out of order. The matcher then fails closed: a misplaced
+answer is ignored or ends the pose motion as failed, and a solution handed to the wrong request is caught by the
+caller's end check (``arm_command``: the plan's tool point within 1 cm of the requested position), which guards
+the position only.
 
 Usage:
     from dora_moveit.workflow.move_group import MoveGroup

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import itertools
 import json
-import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -78,6 +78,7 @@ GRIPPER_IDS = ("arm_api.gripper", "arm_api.gripper_busy")
 ESTOP_REASON = "conformance"
 
 _MOTION_NUMBERS = itertools.count(1)
+_PAIR_PREFIX = f"p{secrets.token_hex(3)}"  # request_pair ids: a random prefix per process, as the client does
 _PAIR_NUMBERS = itertools.count(1)
 
 
@@ -177,7 +178,7 @@ def request_pair(port: int, first: Tuple[str, dict], second: Tuple[str, dict], t
         sock.bind(("127.0.0.1", 0))
         ids = []
         for cmd, fields in (first, second):
-            rid = f"p{os.getpid() % 100000}-{next(_PAIR_NUMBERS)}"
+            rid = f"{_PAIR_PREFIX}-{next(_PAIR_NUMBERS)}"
             ids.append(rid)
             sock.sendto(json.dumps({"cmd": cmd, "id": rid, **fields}).encode("utf-8"), (host, port))
         replies: Dict[str, dict] = {}
@@ -635,7 +636,7 @@ class _MotionRun:
 
     def refused_while_latched(self) -> str:
         w = _Watch(self.op)
-        w.poll()
+        _require(_gate(w.poll()).get("latched") is True, "not run: the gate is not latched")  # else a motion runs
         t0 = time.monotonic()
         faults = []
         for port, client in (("app", self.app), ("operator", self.op)):

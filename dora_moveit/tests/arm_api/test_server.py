@@ -133,6 +133,16 @@ def test_estop_with_a_bad_reason_still_latches(state):
     assert (m["state"], m["reason"]) == ("CANCELED", "estop")
 
 
+def test_estop_reason_is_printable_ascii(state):
+    # a client's reason travels to the gate, the executor and the adapter and into their logs
+    reason = "a\nb\u00e9\ud800c\x7f\t" + "x" * 100
+    assert ask(state, "app", cmd="estop", reason=reason)["result"] == "ok"
+    sent = called(state.driver, "estop")[-1][1][0]
+    assert sent == "a?b??c??" + "x" * 56 and len(sent) == 64
+    assert ask(state, "app", cmd="estop", reason="operator stop 1")["ok"]
+    assert called(state.driver, "estop")[-1][1][0] == "operator stop 1"
+
+
 def test_stop_cancels_and_a_late_result_is_dropped(state):
     fresh_gate(state, 0.0)
     ask(state, "app", cmd="move_named", name="ready", id="r1")
@@ -421,6 +431,17 @@ def test_a_plan_arriving_while_latched_is_never_executed(state):
     assert (motion(state, "r1")["state"], motion(state, "r1")["reason"]) == ("CANCELED", "estop")
 
 
+def test_a_plan_is_not_executed_while_the_gate_reads_latched(state):
+    fresh_gate(state, 0.0)
+    ask(state, "app", cmd="move_named", name="ready", id="r1")
+    fresh_gate(state, 0.0, latched=True)  # read at 2.5 s it is stale, so step does not settle on it first
+    state.driver.plan_answer = (True, [HOME, READY], "")
+    step(state, 2.5)
+    assert called(state.driver, "execute") == []
+    m = motion(state, "r1", now=2.5)
+    assert (m["state"], m["reason"], m["executed"]) == ("CANCELED", "estop", False)
+
+
 def test_release_on_the_operator_port(state):
     assert ask(state, "operator", cmd="release")["result"] == "gate_unknown"
     fresh_gate(state, 0.0, latched=True)
@@ -557,6 +578,50 @@ def test_no_record_when_the_motion_call_raises(state):
     assert ask(state, "app", cmd="motion", motion_id="r1")["result"] == "not_found"
     state.driver.raise_on = set()
     assert ask(state, "app", cmd="move_named", name="ready", id="r1")["ok"]
+
+
+def test_an_executing_motion_ended_by_an_error_sends_a_stop(state):
+    fresh_gate(state, 0.0)
+    ask(state, "app", cmd="move_named", name="ready", id="r1")
+    state.driver.plan_answer = (True, [HOME, READY], "")
+    step(state, 0.1)
+    assert motion(state, "r1")["executed"] is True and called(state.driver, "stop") == []
+    state.driver.raise_on = {"execution_result", "stop"}  # the stop fails as well: step still does not raise
+    step(state, 0.2)
+    m = motion(state, "r1")
+    assert (m["state"], m["reason"]) == ("ABORTED", "execution_failed")
+    assert [c[2] for c in called(state.driver, "stop")] == [{"wait": False}]
+
+
+def test_a_planning_motion_ended_by_an_error_sends_no_stop(state):
+    fresh_gate(state, 0.0)
+    ask(state, "app", cmd="move_named", name="ready", id="r1")
+    state.driver.raise_on = {"plan_result"}
+    step(state, 0.1)
+    assert motion(state, "r1")["state"] == "ABORTED" and called(state.driver, "stop") == []
+
+
+def test_log_never_raises(monkeypatch):
+    import io
+    import sys
+
+    from dora_moveit.arm_api import server
+
+    strict = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    monkeypatch.setattr(sys, "stdout", strict)
+    monkeypatch.setattr(sys, "stderr", strict)
+
+    class NoText(Exception):
+        def __str__(self):
+            raise RuntimeError("no text")
+
+    try:
+        raise ValueError("caf\u00e9 \ud800")
+    except ValueError as exc:
+        server._log("stop \ud800 failed", exc)
+    server._log("x", NoText())
+    strict.flush()
+    assert b"[arm_command] stop \\ud800 failed: ValueError: caf\\xe9 \\ud800" in strict.buffer.getvalue()
 
 
 def test_step_never_raises(state):

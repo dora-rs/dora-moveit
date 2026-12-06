@@ -2,6 +2,7 @@
 the command line."""
 
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -164,6 +165,14 @@ def test_request_pair_sends_both_before_reading():
     assert seen[0][0]["position"] == [0.1, 0.2, 0.3] and seen[0][0]["id"] != seen[1][0]["id"]
     assert (first["cmd"], first["id"]) == ("move_pose", seen[0][0]["id"])
     assert (second["cmd"], second["id"]) == ("stop", seen[1][0]["id"])
+    assert all(re.fullmatch(r"p[0-9a-f]{6}-[0-9]+", r["id"]) for r, _ in seen)
+
+
+def test_request_pair_ids_differ_between_processes():
+    code = "from dora_moveit.conformance.arm_api import suite; print(suite._PAIR_PREFIX)"
+    got = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True)
+           .stdout.strip() for _ in range(2)]
+    assert all(re.fullmatch(r"p[0-9a-f]{6}", p) for p in got) and got[0] != got[1], got
 
 
 def test_request_pair_without_a_reply_raises():
@@ -366,8 +375,43 @@ def test_cli_prints_every_check_and_the_verdict(tmp_path):
     ws = tmp_path / "ws"
     got = subprocess.run([*RUN, "--package", str(pkg), "--arm", "ref_arm", "--workspace", str(ws)],
                          capture_output=True, text=True)
-    assert got.returncode == 0, got.stdout + got.stderr
+    assert got.returncode == 1, got.stdout + got.stderr  # every check SKIP: no motion check ran
     lines = got.stdout.rstrip().splitlines()
-    assert lines[-1] == "arm_api: PASS"
-    assert [line.split()[:2] for line in lines[-14:-1]] == [["SKIP", i] for i in ARM_API_IDS]
+    assert lines[-1] == "arm_api: FAIL"
+    assert lines[-2].startswith("no motion check ran"), lines[-2]
+    assert [line.split()[:2] for line in lines[-15:-2]] == [["SKIP", i] for i in ARM_API_IDS]
     assert (ws / "conformance" / "ref_arm" / "arm_api" / "report.json").is_file()
+
+
+@pytest.mark.parametrize("motion_status,fake_status,code,verdict", [
+    ("SKIP", "PASS", 1, "arm_api: FAIL"),   # the fake run passed, but no motion check ran
+    ("PASS", "SKIP", 0, "arm_api: PASS"),
+    ("PASS", "PASS", 0, "arm_api: PASS"),
+    ("PASS", "FAIL", 1, "arm_api: FAIL"),
+])
+def test_cli_verdict_needs_a_motion_check(tmp_path, monkeypatch, capsys, motion_status, fake_status, code, verdict):
+    from dora_moveit.conformance import cli
+    from dora_moveit.conformance.arm_api.checks import FAKE_IDS
+
+    checks = [{"id": i, "status": "SKIP", "detail": "d"} for i in MOTION_IDS]
+    checks[0]["status"] = motion_status  # one motion check that ran is enough
+    checks += [{"id": i, "status": fake_status, "detail": "d"} for i in FAKE_IDS]
+    monkeypatch.setattr(cli, "run_arm_api", lambda *a, **k: {"checks": checks})
+    got = cli.main(["arm-api", "--package", "builtin:ref_arm", "--arm", "ref_arm",
+                    "--workspace", str(tmp_path / "ws")])
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert (got, lines[-1]) == (code, verdict)
+    assert any(line.startswith("no motion check ran") for line in lines) == (motion_status == "SKIP")
+
+
+def test_refused_while_latched_needs_a_latched_gate():
+    app = _FakeApp()  # its gate is not latched
+    try:
+        desc = load_package(REF_ARM_PACKAGE).arm("ref_arm")
+        client = ArmClient(app.port)
+        run = suite._MotionRun(client, client, desc, commandable_chain(desc))
+        got = suite._attempt("arm_api.refused_while_latched", run.refused_while_latched)
+    finally:
+        app.close()
+    assert (got.status, got.detail) == ("FAIL", "not run: the gate is not latched")
+    assert _commands(app.log) == []  # no motion was sent

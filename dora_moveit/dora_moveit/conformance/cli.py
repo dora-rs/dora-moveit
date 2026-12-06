@@ -49,6 +49,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from dora_moveit.conformance.arm_api.checks import MOTION_IDS  # noqa: E402
 from dora_moveit.conformance.arm_api.suite import run_arm_api  # noqa: E402
 from dora_moveit.conformance.arm_check.report import Check, level_of, write_report  # noqa: E402
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
@@ -226,6 +227,10 @@ def cmd_arm_api(args: argparse.Namespace) -> int:
     for c in report["checks"]:
         _say(Check(c["id"], c["status"], c["detail"]))
     failed = any(c["status"] == "FAIL" for c in report["checks"])
+    if not any(c["id"] in MOTION_IDS and c["status"] != "SKIP" for c in report["checks"]):
+        print(f"no motion check ran: all {len(MOTION_IDS)} are SKIP, so the arm command interface was not tried "
+              f"on this arm", flush=True)
+        failed = True
     print(f"arm_api: {'FAIL' if failed else 'PASS'}", flush=True)
     return 1 if failed else 0
 

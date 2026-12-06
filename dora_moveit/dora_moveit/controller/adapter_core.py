@@ -33,7 +33,6 @@ less than ``still_position_eps`` within ``still_window_s``. Only measurements ta
 
 from __future__ import annotations
 
-import math
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Dict, Literal, Mapping, Optional, Tuple
@@ -93,7 +92,6 @@ class SetpointAdapterCore:
         self._target: Optional[Positions] = None
         self._sp_received: Optional[float] = None
         self._sp_expires_in = 0.0
-        self._not_before = -math.inf  # setpoints received earlier than the last release are dropped
 
         self._stop: Optional[Ack] = None
         self._stop_t = 0.0
@@ -136,7 +134,7 @@ class SetpointAdapterCore:
 
     def on_setpoint(self, sp: Setpoint, now: float) -> None:
         self._update(now)
-        if self.latched or self._stop_pending() or now < self._not_before:
+        if self.latched or self._stop_pending():
             return
         try:
             q = order_by_description(sp.chains, self.spec)
@@ -207,7 +205,6 @@ class SetpointAdapterCore:
         self._estop = None
         if self._fault_latched:
             self._fault, self._fault_latched = None, False
-        self._not_before = now
         self._hold()
 
     def on_upstream_lost(self, port: str, now: float) -> None:
