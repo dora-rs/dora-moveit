@@ -5,9 +5,12 @@ Environment:
     L1_MODE         ``setpoint`` or ``trajectory``
     L1_DESCRIPTION  arm description file
     L1_RECORD       record file (JSON lines, written fresh)
+    L1_DEFAULTS     the run's contract defaults, a JSON object of every ``ContractDefaults`` field; the scripts are
+                    built with them (the built-in ``DEFAULTS`` when unset)
 
 Inputs: ``arm_joint_state``, ``arm_status`` (from the adapter), ``tick`` (a dora timer, 10 ms).
-Outputs: ``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``release`` (to the adapter).
+Outputs: ``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``release``, ``end_effector`` (to the
+adapter; ``end_effector`` is wired only when it declares a gripper).
 
 Record line: ``{"t": s, "dir": "sent"|"got", "port": str, "msg": <decoded JSON or null>, "raw": <hex, only when
 the bytes are not JSON>}``; ``t`` is this process's ``time.time()``. The script starts at the first
@@ -21,12 +24,12 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional
 
 import pyarrow as pa
 
 from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS, Arm, Ctx, Player, build
-from dora_moveit.controller.messages import DEFAULTS
+from dora_moveit.controller.messages import DEFAULTS, ContractDefaults
 from dora_moveit.description.arm import load_arm_description
 
 FIRST_STATE_TIMEOUT_S = 10.0
@@ -60,12 +63,19 @@ def _bytes(value) -> bytes:
         return b""
 
 
+def script_defaults(env: Mapping[str, str]) -> ContractDefaults:
+    """The contract defaults the scripts are built with: ``L1_DEFAULTS`` when set, else ``DEFAULTS``."""
+    raw = env.get("L1_DEFAULTS")
+    return ContractDefaults(**json.loads(raw)) if raw else DEFAULTS
+
+
 def main() -> None:
     from dora import Node
 
     name, mode = os.environ["L1_SCENARIO"], os.environ["L1_MODE"]
     if name not in SCENARIOS:
         raise SystemExit(f"L1_SCENARIO={name!r} is not a scenario ({sorted(SCENARIOS)})")
+    defaults = script_defaults(os.environ)
     arm = Arm.from_description(load_arm_description(Path(os.environ["L1_DESCRIPTION"])))
     rec = Recorder(Path(os.environ["L1_RECORD"]))
     node = Node()
@@ -91,7 +101,7 @@ def main() -> None:
                     if q is not None:
                         if ctx is None:
                             ctx = Ctx(q=q)
-                            player = Player(build(name, arm, q, mode, DEFAULTS))
+                            player = Player(build(name, arm, q, mode, defaults))
                             player.start(now)
                         ctx.q = q
                 elif port == "arm_status" and isinstance(msg, dict) and player is not None:

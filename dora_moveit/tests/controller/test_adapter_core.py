@@ -265,20 +265,33 @@ def test_refused_while_holding_keeps_the_hold(core_with_state):
     assert core.status(1.0).fault == "setpoint_refused:limits"
 
 
-def test_setpoint_after_stop_resumes_only_if_newer(core_with_state):
+def test_setpoint_after_stop_is_followed_only_once_the_stop_ends(core_with_state):
     core = core_with_state
     core.on_setpoint(sp(Q0 + 0.3, expires_in=10.0), 1.0)
     core.on_state({"main": Q0 + 0.02}, MOVING, 1.05)
     core.on_stop("s1", 1.1)
     # the setpoint from before the stop is not resumed although it has not expired
     assert _hold_at(core.command(1.2), Q0 + 0.02)
-    # a setpoint received earlier than the stop (older timestamp) does not resume
-    core.on_setpoint(sp(Q0 + 0.3, expires_in=10.0, seq=2), 1.05)
-    assert _hold_at(core.command(1.2), Q0 + 0.02)
-    # a setpoint received after the stop does
+    # setpoints that arrive while the stop is issued are dropped
+    core.on_setpoint(sp(Q0 + 0.3, expires_in=10.0, seq=2), 1.15)
     core.on_setpoint(sp(Q0 + 0.25, expires_in=10.0, seq=3), 1.25)
-    c = core.command(1.25)
+    assert _hold_at(core.command(1.25), Q0 + 0.02)
+    core.on_state({"main": Q0 + 0.03}, STILL, 1.3)
+    assert core.status(1.3).stop == Ack("s1", "confirmed")
+    # a setpoint received after the stop ended is followed
+    core.on_setpoint(sp(Q0 + 0.25, expires_in=10.0, seq=4), 1.35)
+    c = core.command(1.35)
     assert c.kind == "track" and np.allclose(c.target["main"], Q0 + 0.25)
+
+
+def test_setpoint_after_a_failed_stop_is_followed(core_with_state):
+    core = core_with_state
+    core.on_stop("s1", 1.0)
+    t = 1.0 + DEFAULTS.stop_confirm_timeout_s + 0.01
+    core.on_state({"main": Q0 + 0.05}, MOVING, t)
+    assert core.status(t).stop == Ack("s1", "failed")
+    core.on_setpoint(sp(Q0 + 0.1, expires_in=1.0), t + 0.01)
+    assert core.command(t + 0.01).kind == "track"
 
 
 def test_upstream_lost_is_stop(core_with_state):
@@ -301,18 +314,52 @@ def test_upstream_lost_of_other_inputs_changes_nothing(core_with_state):
     assert core.command(1.1).kind == "track" and core.status(1.1).stop is None
 
 
-def test_stop_overtaken_by_newer_setpoint_fails_at_once(core_with_state):
+def test_setpoint_arriving_while_the_stop_is_issued_is_dropped(core_with_state):
+    # inputs can arrive out of order: a setpoint sent before the stop may reach the adapter after it
     core = core_with_state
     core.on_setpoint(sp(Q0 + 0.3, expires_in=10.0), 1.0)
     core.on_state({"main": Q0 + 0.02}, MOVING, 1.05)
     core.on_stop("s1", 1.1)
     assert core.status(1.1).stop == Ack("s1", "issued")
     core.on_setpoint(sp(Q0 - 0.3, expires_in=10.0, seq=2), 1.12)
-    assert core.command(1.12).kind == "track"
-    assert core.status(1.12).stop == Ack("s1", "failed")
-    # a reversing arm passes zero speed while tracking: that is not the stop's stillness
+    assert _hold_at(core.command(1.12), Q0 + 0.02)  # not followed
+    assert core.status(1.12).stop == Ack("s1", "issued")  # and it does not end the stop
+    # one the adapter would refuse is dropped too: no fault
+    core.on_setpoint(sp(np.array([9.0, 0, 0, 0]), seq=3), 1.14)
+    core.refuse("format", 1.15)
+    assert core.status(1.15).fault is None
+    assert _hold_at(core.command(1.15), Q0 + 0.02)
     core.on_state({"main": Q0 + 0.03}, STILL, 1.2)
-    assert core.status(1.2).stop == Ack("s1", "failed")
+    assert core.status(1.2).stop == Ack("s1", "confirmed")
+    assert _hold_at(core.command(1.2), Q0 + 0.02)
+
+
+def test_stop_pending_while_the_stop_is_issued(core_with_state):
+    core = core_with_state
+    assert not core.stop_pending(1.0)
+    core.on_stop("s1", 1.0)
+    assert core.stop_pending(1.0)
+    core.on_state({"main": Q0}, STILL, 1.05)
+    assert not core.stop_pending(1.05)  # confirmed
+    core.on_setpoint(sp(Q0 + 0.1, expires_in=1.0), 1.1)
+    core.on_stop("s2", 1.2)
+    assert core.stop_pending(1.2)
+    # failed at the timeout, also without a new measurement
+    assert not core.stop_pending(1.2 + DEFAULTS.stop_confirm_timeout_s + 0.01)
+    assert core.status(1.2 + DEFAULTS.stop_confirm_timeout_s + 0.01).stop == Ack("s2", "failed")
+
+
+def test_a_stop_while_latched_keeps_setpoints_dropped_after_release_until_it_ends(core_with_state):
+    core = core_with_state
+    core.on_estop("op", 1.0)
+    core.on_stop("s1", 1.1)
+    core.on_release("r1", 1.2)  # still issued: the arm has not been measured since the stop
+    core.on_setpoint(sp(Q0 + 0.1, expires_in=1.0), 1.25)
+    assert _hold_at(core.command(1.25), Q0)
+    core.on_state({"main": Q0}, STILL, 1.3)
+    assert core.status(1.3).stop == Ack("s1", "confirmed")
+    core.on_setpoint(sp(Q0 + 0.1, expires_in=1.0, seq=2), 1.35)
+    assert core.command(1.35).kind == "track"
 
 
 def test_stop_confirmed_before_newer_setpoint_stays_confirmed(core_with_state):

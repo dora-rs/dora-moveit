@@ -1,4 +1,5 @@
-"""dora-mujoco as a setpoint-mode adapter of the arm controller contract 1.0 (docs/ARM_CONTROLLER_CONTRACT.md).
+"""dora-mujoco as a setpoint-mode adapter of the arm controller contract 1.1, without a gripper
+(docs/ARM_CONTROLLER_CONTRACT.md).
 
 The arm's joints are found in the MuJoCo model by the arm description's names (``JointMap``); each needs a position
 actuator. ``SetpointAdapterCore`` decides what to do; ``MujocoArmAdapter`` carries it out in the simulation and
@@ -51,6 +52,7 @@ import yaml
 
 from dora_moveit.controller.adapter_core import AdapterCommand, SetpointAdapterCore
 from dora_moveit.controller.messages import (
+    CONTRACT_VERSION,
     DEFAULTS,
     ArmStatus,
     ChainState,
@@ -508,7 +510,7 @@ def contract_node_from_env(sim, env: Mapping[str, str], out: Callable,
         set_initial_pose(sim.model, sim.data, joint_map, desc, pose)
     adapter = MujocoArmAdapter(sim, joint_map, make_core(desc), wall=wall, desc=desc)
     truth = TruthLog(Path(env["ARM_TRUTH_LOG"]) if env.get("ARM_TRUTH_LOG") else None)
-    print(f"[dora-mujoco] arm controller contract 1.0, setpoint mode: {desc.name}, chains "
+    print(f"[dora-mujoco] arm controller contract {CONTRACT_VERSION}, setpoint mode: {desc.name}, chains "
           + ", ".join(f"{c}={list(n)}" for c, n in joint_map.mujoco_names.items())
           + (f", initial pose {pose!r}" if pose else ""))
     return ContractNode(adapter, out, truth, clock, wall, step_fn=getattr(sim, "step_simulation", None))

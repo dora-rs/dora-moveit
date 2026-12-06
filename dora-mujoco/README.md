@@ -137,7 +137,7 @@ nodes:
 ## Arm controller contract (`ROBOT_DESCRIPTION`)
 
 With `ROBOT_DESCRIPTION` set to an arm description file (`docs/ARM_DESCRIPTION.md`), the node is also a
-**setpoint-mode adapter** of the arm controller contract 1.0 (`docs/ARM_CONTROLLER_CONTRACT.md`): the arm is
+**setpoint-mode adapter** of the arm controller contract 1.1 (`docs/ARM_CONTROLLER_CONTRACT.md`): the arm is
 addressed by the description's chain and joint names, and the node keeps the contract's stop, estop and release
 rules (`dora_mujoco/arm_adapter.py`, on `dora_moveit.controller.adapter_core.SetpointAdapterCore`). Without
 `ROBOT_DESCRIPTION` nothing of this is active and the node behaves as before.
@@ -145,7 +145,7 @@ rules (`dora_mujoco/arm_adapter.py`, on `dora_moveit.controller.adapter_core.Set
 | Direction | Port | Content |
 |---|---|---|
 | in | `tick` | the control cycle (`dora/timer/millis/10`); the physics advances on `tick` only |
-| in | `joint_setpoint`, `stop`, `estop`, `release` | contract messages (UTF-8 JSON in `uint8[]`) |
+| in | `joint_setpoint`, `stop`, `estop`, `release` | contract messages (UTF-8 JSON in `uint8[]`); no gripper, so no `end_effector` |
 | out | `arm_joint_state` | every tick: positions and measured velocities (`qvel`) of the description's joints |
 | out | `arm_status` | on every change, else every 0.1 s |
 | in | `control_input` | **ignored** in this mode (one warning) |

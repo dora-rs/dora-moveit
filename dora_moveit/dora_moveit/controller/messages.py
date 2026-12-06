@@ -1,4 +1,4 @@
-"""Messages of the arm controller contract 1.0 (docs/ARM_CONTROLLER_CONTRACT.md).
+"""Messages of the arm controller contract 1.1 (docs/ARM_CONTROLLER_CONTRACT.md).
 
 Every message is UTF-8 JSON in a uint8 Arrow array. Units: rad, rad/s, s. Joints are addressed by chain name
 and joint name; a message whose names do not match the arm description is rejected whole, never matched by
@@ -11,12 +11,12 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 import pyarrow as pa
 
-CONTRACT_VERSION = "1.0"
+CONTRACT_VERSION = "1.1"
 
 MODES = ("setpoint", "trajectory")
 TIMINGS = ("exact", "controller")
@@ -24,6 +24,11 @@ ESTOP_STATES = ("issued", "confirmed")
 STOP_STATES = ("issued", "confirmed", "failed")
 RELEASE_STATES = ("done", "refused")
 EXECUTION_STATES = ("accepted", "running", "succeeded", "failed", "cancelled", "stopped")
+EE_KINDS = ("gripper",)
+EE_STATES = ("idle", "moving", "reached", "blocked", "failed")
+# The ``arm_status`` fault of a gripper command the adapter refused: ``end_effector_refused:<reason>``.
+EE_REFUSED_PREFIX = "end_effector_refused:"
+EE_REFUSAL_REASONS = ("format", "not_finite", "out_of_range", "estop_latched")
 
 MALFORMED_ESTOP = "malformed_estop"
 DEFAULT_ESTOP_REASON = "estop"
@@ -73,11 +78,33 @@ ARM_CONTROLLER_FIELDS: Tuple[str, ...] = (
     "arm_status.execution.state",
     "arm_status.execution.reason",
     "arm_status.fault",
+    "end_effector.id",
+    "end_effector.position",
+    "end_effector.effort",
+    "arm_status.end_effector",
+    "arm_status.end_effector.kind",
+    "arm_status.end_effector.position",
+    "arm_status.end_effector.target",
+    "arm_status.end_effector.id",
+    "arm_status.end_effector.state",
+    "arm_status.end_effector.fault",
 )
 
 
 class ContractError(ValueError):
     """A message does not follow the contract; the text says which part."""
+
+
+class _NonFinite(ContractError):
+    """A NaN or Infinity token in a message."""
+
+
+class EndEffectorRefused(ContractError):
+    """A gripper command the adapter must refuse; ``reason`` is ``format``, ``not_finite`` or ``out_of_range``."""
+
+    def __init__(self, reason: str, detail: str):
+        super().__init__(f"end_effector: {detail}")
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -94,6 +121,7 @@ class ContractDefaults:
     status_max_interval_s: float = 0.2
     upstream_lost_s: float = 1.0
     start_limit_tolerance: float = 0.05
+    ee_timeout_s: float = 5.0
 
 
 DEFAULTS = ContractDefaults()
@@ -161,6 +189,23 @@ class ExecState:
 
 
 @dataclass(frozen=True)
+class EndEffectorCommand:
+    id: str
+    position: float  # 0 closed .. 1 fully open
+    effort: Optional[float]  # 0..1 of the adapter's maximum grip; None: the adapter's default
+
+
+@dataclass(frozen=True)
+class EndEffectorState:
+    kind: str
+    position: float
+    target: Optional[float]
+    id: Optional[str]
+    state: str
+    fault: Optional[str]
+
+
+@dataclass(frozen=True)
 class ArmStatus:
     stamp: float
     contract: str
@@ -172,9 +217,10 @@ class ArmStatus:
     release: Optional[Ack]
     execution: Optional[ExecState]
     fault: Optional[str]
+    end_effector: Optional[EndEffectorState] = None
 
 
-Message = Union[JointState, Setpoint, Trajectory, ArmStatus]
+Message = Union[JointState, Setpoint, Trajectory, ArmStatus, EndEffectorCommand]
 
 
 # ---------------------------------------------------------------- encoding
@@ -204,15 +250,22 @@ def encode(msg: Message) -> pa.Array:
             "goal_time_tolerance": msg.goal_time_tolerance,
             "chains": {name: list(names) for name, names in msg.chains.items()},
             "points": [{"t": p.t, "chains": {n: list(v) for n, v in p.chains.items()}} for p in msg.points]})
+    if isinstance(msg, EndEffectorCommand):
+        return _bytes_array({"id": msg.id, "position": msg.position, "effort": msg.effort})
     if isinstance(msg, ArmStatus):
-        return _bytes_array({
+        body = {
             "stamp": msg.stamp, "contract": msg.contract, "mode": msg.mode, "timing": msg.timing,
             "enabled": msg.enabled,
             "estop": _opt(msg.estop, lambda e: {"reason": e.reason, "state": e.state}),
             "stop": _opt(msg.stop, lambda a: {"id": a.id, "state": a.state}),
             "release": _opt(msg.release, lambda a: {"id": a.id, "state": a.state}),
             "execution": _opt(msg.execution, lambda x: {"id": x.id, "state": x.state, "reason": x.reason}),
-            "fault": msg.fault})
+            "fault": msg.fault}
+        if msg.end_effector is not None:
+            e = msg.end_effector
+            body["end_effector"] = {"kind": e.kind, "position": e.position, "target": e.target, "id": e.id,
+                                    "state": e.state, "fault": e.fault}
+        return _bytes_array(body)
     raise TypeError(f"cannot encode {type(msg).__name__}")
 
 
@@ -228,10 +281,10 @@ def encode_estop(reason: str = DEFAULT_ESTOP_REASON) -> pa.Array:
 # ---------------------------------------------------------------- decoding
 
 def _parse_constant(token: str):
-    raise ContractError(f"non-finite number {token} in message")
+    raise _NonFinite(f"non-finite number {token} in message")
 
 
-def _loads(value, what: str) -> Any:
+def _loads(value, what: str, parse_constant: Callable[[str], Any] = _parse_constant) -> Any:
     if value is None:
         raise ContractError(f"{what}: no data")
     try:
@@ -239,7 +292,7 @@ def _loads(value, what: str) -> Any:
             raw = bytes(value)
         else:
             raw = bytes(value.to_pylist()) if isinstance(value, (pa.Array, pa.ChunkedArray)) else bytes(value)
-        return json.loads(raw.decode("utf-8"), parse_constant=_parse_constant)
+        return json.loads(raw.decode("utf-8"), parse_constant=parse_constant)
     except ContractError:
         raise
     except (ValueError, TypeError, AttributeError, pa.ArrowException) as exc:
@@ -394,7 +447,7 @@ def _ack(value: Any, path: str, states: Tuple[str, ...]) -> Optional[Ack]:
 def decode_status(value) -> ArmStatus:
     p = "arm_status"
     d = _obj(_loads(value, p), p, ("stamp", "contract", "mode", "timing", "enabled", "estop", "stop", "release",
-                                   "execution", "fault"))
+                                   "execution", "fault"), ("end_effector",))
     if not isinstance(d["enabled"], bool):
         raise ContractError(f"{p}.enabled: expected a boolean")
     timing = d["timing"]
@@ -411,6 +464,17 @@ def decode_status(value) -> ArmStatus:
                               _enum(x["state"], f"{p}.execution.state", EXECUTION_STATES),
                               _str(x["reason"], f"{p}.execution.reason"))
     fault = None if d["fault"] is None else _str(d["fault"], f"{p}.fault")
+    end_effector = None
+    if d.get("end_effector") is not None:
+        pe = f"{p}.end_effector"
+        e = _obj(d["end_effector"], pe, ("kind", "position", "target", "id", "state", "fault"))
+        end_effector = EndEffectorState(
+            kind=_enum(e["kind"], f"{pe}.kind", EE_KINDS),
+            position=_num(e["position"], f"{pe}.position"),
+            target=None if e["target"] is None else _num(e["target"], f"{pe}.target"),
+            id=None if e["id"] is None else _str(e["id"], f"{pe}.id"),
+            state=_enum(e["state"], f"{pe}.state", EE_STATES),
+            fault=None if e["fault"] is None else _str(e["fault"], f"{pe}.fault"))
     return ArmStatus(
         stamp=_num(d["stamp"], f"{p}.stamp"),
         contract=_str(d["contract"], f"{p}.contract"),
@@ -418,7 +482,52 @@ def decode_status(value) -> ArmStatus:
         timing=timing, enabled=d["enabled"], estop=estop,
         stop=_ack(d["stop"], f"{p}.stop", STOP_STATES),
         release=_ack(d["release"], f"{p}.release", RELEASE_STATES),
-        execution=execution, fault=fault)
+        execution=execution, fault=fault, end_effector=end_effector)
+
+
+def _ee_unit(value: Any, path: str) -> float:
+    """A gripper number in [0, 1]; a non-number is ``format``, a NaN or infinity ``not_finite``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise EndEffectorRefused("format", f"{path}: expected a number")
+    try:
+        f = float(value)
+    except OverflowError:
+        raise EndEffectorRefused("not_finite", f"{path}: integer out of range") from None
+    if not math.isfinite(f):
+        raise EndEffectorRefused("not_finite", f"{path}: not a finite number")
+    if not 0.0 <= f <= 1.0:
+        raise EndEffectorRefused("out_of_range", f"{path}: {f} is outside [0, 1]")
+    return f
+
+
+def decode_end_effector(value) -> EndEffectorCommand:
+    """A gripper command; ``EndEffectorRefused`` (with its ``reason``) when the adapter must refuse it."""
+    try:
+        raw = _loads(value, "end_effector")
+    except _NonFinite as exc:
+        raise EndEffectorRefused("not_finite", str(exc)) from exc
+    except ContractError as exc:
+        raise EndEffectorRefused("format", str(exc)) from exc
+    try:
+        d = _obj(raw, "end_effector", ("id", "position", "effort"))
+        id_ = _str(d["id"], "end_effector.id")
+    except ContractError as exc:
+        raise EndEffectorRefused("format", str(exc)) from exc
+    position = _ee_unit(d["position"], "end_effector.position")
+    effort = None if d["effort"] is None else _ee_unit(d["effort"], "end_effector.effort")
+    return EndEffectorCommand(id_, position, effort)
+
+
+def end_effector_id(value) -> Optional[str]:
+    """The ``id`` of a gripper command when it is a JSON object with a string id; never raises. A NaN or an infinity
+    elsewhere in the command does not hide its id (the refusal of a non-finite command reports it)."""
+    try:
+        d = _loads(value, "end_effector", parse_constant=float)
+    except Exception:  # noqa: BLE001 - best effort
+        return None
+    if isinstance(d, dict) and isinstance(d.get("id"), str):
+        return d["id"]
+    return None
 
 
 def decode_request(value) -> str:

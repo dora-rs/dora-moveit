@@ -14,11 +14,12 @@ Rules:
   adapter then holds the current measured position. The next valid setpoint clears a fault that does not latch.
 - A setpoint older than its ``expires_in`` makes the adapter hold the position measured at that moment.
 - ``stop``: hold the current measured position, ``stop = (id, issued)``; ``confirmed`` once the arm is still,
-  ``failed`` if it is not within ``stop_confirm_timeout_s``. Only setpoints received after the stop are followed;
-  one that resumes tracking while the stop is still ``issued`` settles it as ``failed`` at once (stillness counts
-  for a stop only while the adapter holds for it). A repeated ``stop`` with the id of the current stop, while the
-  adapter still holds for it (``issued`` or ``confirmed``, no setpoint followed since), changes nothing: the gate
-  re-sends a stop until it is answered.
+  ``failed`` if it is not within ``stop_confirm_timeout_s``. While the stop is ``issued`` every setpoint is dropped:
+  not followed, not refused (no fault), and the stop goes on (``stop_pending``). Inputs can arrive out of order, so
+  such a setpoint may have been sent before the stop. Once the stop is ``confirmed`` or ``failed`` setpoints are
+  followed again; the setpoint from before the stop is not resumed. A repeated ``stop`` with the id of the current
+  stop, while the adapter still holds for it (``issued`` or ``confirmed``, no setpoint followed since), changes
+  nothing: the gate re-sends a stop until it is answered.
 - ``estop`` and a latching fault: ``estop = (reason, issued)``, ``command`` is ``estop``; ``confirmed`` once still.
   While latched every setpoint is dropped without a fault. Only ``release`` clears the latch: then hold the
   current measured position, ``release = (id, done)``. A release with nothing latched is ``done`` and changes
@@ -92,7 +93,7 @@ class SetpointAdapterCore:
         self._target: Optional[Positions] = None
         self._sp_received: Optional[float] = None
         self._sp_expires_in = 0.0
-        self._not_before = -math.inf  # setpoints received earlier than the last stop or release are dropped
+        self._not_before = -math.inf  # setpoints received earlier than the last release are dropped
 
         self._stop: Optional[Ack] = None
         self._stop_t = 0.0
@@ -108,6 +109,11 @@ class SetpointAdapterCore:
     @property
     def latched(self) -> bool:
         return self._estop is not None
+
+    def stop_pending(self, now: float) -> bool:
+        """A stop is ``issued`` at ``now``: setpoints and trajectories that arrive now are dropped, not followed."""
+        self._update(now)
+        return self._stop_pending()
 
     def on_state(self, q: Mapping[str, np.ndarray], v: Mapping[str, Optional[np.ndarray]], now: float) -> None:
         self._q = _copy(q)
@@ -130,7 +136,7 @@ class SetpointAdapterCore:
 
     def on_setpoint(self, sp: Setpoint, now: float) -> None:
         self._update(now)
-        if self.latched or now < self._not_before:
+        if self.latched or self._stop_pending() or now < self._not_before:
             return
         try:
             q = order_by_description(sp.chains, self.spec)
@@ -145,16 +151,15 @@ class SetpointAdapterCore:
             return
         if not self._fault_latched:
             self._fault = None
-        if self._stop is not None and self._stop.state == "issued":
-            self._stop = Ack(self._stop.id, "failed")  # overtaken: the arm moves on, it never held for this stop
         self._stop_holding = False
         self._kind, self._target = "track", q
         self._sp_received, self._sp_expires_in = now, sp.expires_in
 
     def refuse(self, reason: str, now: float) -> None:
-        """Refuse a setpoint (also one the adapter could not decode): report it, stop following."""
+        """Refuse a setpoint (also one the adapter could not decode): report it, stop following. Dropped instead,
+        with no fault, while latched or while a stop is ``issued``."""
         self._update(now)
-        if self.latched:
+        if self.latched or self._stop_pending():
             return
         self._fault = REFUSED_PREFIX + reason
         if self._kind == "track":
@@ -172,7 +177,6 @@ class SetpointAdapterCore:
             return  # the same stop again (re-sent): the hold, its timer and its answer stay
         self._stop, self._stop_t = Ack(id, "issued"), now
         self._stop_holding = True
-        self._not_before = now
         if not self.latched:  # while latched the estop's hold target stays
             self._hold()
 
@@ -228,6 +232,9 @@ class SetpointAdapterCore:
                          fault=self._fault)
 
     # ------------------------------------------------------------ internals
+
+    def _stop_pending(self) -> bool:
+        return self._stop is not None and self._stop.state == "issued" and self._stop_holding
 
     def _hold(self) -> None:
         """Hold the current measured position (nothing yet measured: send nothing)."""

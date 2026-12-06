@@ -1,6 +1,7 @@
 """L1 checks on synthetic recordings: for every check one recording that must PASS and one that must FAIL."""
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -11,6 +12,10 @@ from dora_moveit.conformance.arm_l1.checks import (
     CheckResult,
     Recording,
     check_boot_still,
+    check_ee_estop_holds,
+    check_ee_malformed_refused,
+    check_ee_open_close,
+    check_ee_stop_holds,
     check_estop_latched,
     check_estop_malformed,
     check_estop_two_step,
@@ -28,6 +33,7 @@ from dora_moveit.conformance.arm_l1.checks import (
     check_velocity_honest,
     load_recording,
 )
+from dora_moveit.conformance.arm_l1.run import judge
 
 NAMES = ("j1", "j2")
 SPEC_MAP = {"main": NAMES}
@@ -123,7 +129,8 @@ def test_registry_ids_are_the_briefs():
     assert ids == ["A1.boot_still", "A2.state_format", "A2.state_rate", "A2.status_rate", "A2.velocity_honest",
                    "A3.follow", "A3.traj_arrival", "A4.expiry_stop", "A5.stop_two_step", "A5.stop_holds",
                    "A6.estop_two_step", "A6.estop_latched", "A6.release_explicit", "A6.estop_malformed",
-                   "A7.limits_refused", "A8.upstream_lost"]
+                   "A7.limits_refused", "A8.upstream_lost",
+                   "E1.open_close", "E2.estop_holds", "E3.malformed_refused", "E4.stop_holds"]
 
 
 # ---------------------------------------------------------------- A1, A2
@@ -459,6 +466,355 @@ def test_upstream_lost_counts_from_the_probe_exit():
     runs_on = truth_moving_until(Q0, 0.2, T0 + 4.1, end=T0 + 4.5)  # finishes the trajectory instead
     assert check_upstream_lost(r, stops, *SPEC).status == "PASS"
     assert check_upstream_lost(r, runs_on, *SPEC).status == "FAIL"
+
+
+# ---------------------------------------------------------------- E (end effector)
+
+E_IDS = ["E1.open_close", "E2.estop_holds", "E3.malformed_refused", "E4.stop_holds"]
+E_FUNCS = (check_ee_open_close, check_ee_estop_holds, check_ee_malformed_refused, check_ee_stop_holds)
+TAU = 0.2  # the synthetic gripper is first order, like the reference stand-in's
+
+
+def ee_truth(f, start=T0, end=T0 + 3.0, dt=DT):
+    n = int(round((end - start) / dt))
+    return [(start + k * dt, float(f(start + k * dt))) for k in range(n + 1)]
+
+
+def ee_status(t, id=None, state="idle", position=0.5, target=None, fault=None):
+    return status(t, end_effector={"kind": "gripper", "position": position, "target": target, "id": id,
+                                   "state": state, "fault": fault})
+
+
+def ee_cmd(t, id, position, effort=None):
+    return sent(t, "end_effector", {"id": id, "position": position, "effort": effort})
+
+
+def gripper(t_open=T0 + 0.1, t_close=T0 + 0.9, t_hold=None, after_hold=None):
+    """0.5 until ``t_open``, toward 1.0, from ``t_close`` toward 0.0; frozen from ``t_hold`` (or ``after_hold(t,
+    held)``)."""
+    def f(t):
+        def free(t):
+            if t < t_open:
+                return 0.5
+            if t < t_close:
+                return 1.0 - 0.5 * math.exp(-(t - t_open) / TAU)
+            return free(t_close - 1e-12) * math.exp(-(t - t_close) / TAU)
+        if t_hold is None or t < t_hold:
+            return free(t)
+        held = free(t_hold)
+        return held if after_hold is None else after_hold(t, held)
+    return f
+
+
+def _move_record(open_answer=(T0 + 0.8, "reached"), close_answer=(T0 + 1.8, "reached")):
+    ev = [ee_cmd(T0 + 0.1, "l1_ee_open", 1.0), ee_status(T0 + 0.11, "l1_ee_open", "moving", target=1.0)]
+    ev.append(ee_status(open_answer[0], "l1_ee_open", open_answer[1], target=1.0))
+    ev += [ee_cmd(T0 + 0.9, "l1_ee_close", 0.0), ee_status(T0 + 0.91, "l1_ee_close", "moving", target=0.0)]
+    ev.append(ee_status(close_answer[0], "l1_ee_close", close_answer[1], target=0.0))
+    ev.append(end_at(max(close_answer[0], open_answer[0]) + 0.5))
+    return rec(ev)
+
+
+def test_e1_pass_and_late_answer_fails():
+    truth = ee_truth(gripper(), end=T0 + 8.0)
+    r = check_ee_open_close(_move_record(), truth, *SPEC)
+    assert r.status == "PASS", r.detail
+    late = _move_record(open_answer=(T0 + 0.1 + DEFAULTS.ee_timeout_s + 0.3, "reached"),
+                        close_answer=(T0 + 0.1 + DEFAULTS.ee_timeout_s + 1.0, "reached"))
+    r = check_ee_open_close(late, truth, *SPEC)
+    assert r.status == "FAIL" and "l1_ee_open" in r.detail and "limit" in r.detail, r.detail
+    never = rec([e for e in _move_record().events if (e["msg"] or {}).get("end_effector", {}).get("state")
+                 not in ("reached",)])
+    assert check_ee_open_close(never, truth, *SPEC).status == "FAIL"
+
+
+def test_e1_blocked_close_passes_blocked_open_fails():
+    on_object = ee_truth(gripper(t_hold=T0 + 1.1))   # the close stops on an object at about 0.37
+    assert check_ee_open_close(_move_record(close_answer=(T0 + 1.5, "blocked")), on_object, *SPEC).status == "PASS"
+    r = check_ee_open_close(_move_record(open_answer=(T0 + 0.8, "blocked")), ee_truth(gripper()), *SPEC)
+    assert r.status == "FAIL" and "blocked" in r.detail, r.detail
+    failed = _move_record(close_answer=(T0 + 1.0, "failed"))
+    assert check_ee_open_close(failed, ee_truth(gripper()), *SPEC).status == "FAIL"
+
+
+def test_e1_reached_far_from_target_fails():
+    early = _move_record(open_answer=(T0 + 0.3, "reached"))   # truth 0.82 then
+    r = check_ee_open_close(early, ee_truth(gripper()), *SPEC)
+    assert r.status == "FAIL" and "l1_ee_open" in r.detail and "0.03" in r.detail, r.detail
+
+
+def _ee_field(id, state, position=0.45, target=None, fault=None):
+    return {"kind": "gripper", "position": position, "target": target, "id": id, "state": state, "fault": fault}
+
+
+def _hold_record(port, request, answer_field, end=T0 + 2.3, close_end=None, latched=("failed", None, "estop_latched")):
+    """Open, close at T0+0.9 (moving at T0+0.91), the stop or estop at T0+1.05 (issued at T0+1.06, confirmed from
+    T0+1.3). From the issued status on, every status reports the close as ``close_end`` ``(state, fault)`` (default:
+    failed with ``stopped`` / ``estop``, as the contract says). Estop: a command at T0+1.5, answered at T0+1.51 with
+    ``latched`` ``(state, target, reason)`` (None: not answered)."""
+    state, fault = close_end or ("failed", "estop" if port == "estop" else "stopped")
+    ee = _ee_field("l1_ee_close", state, target=None if state == "failed" else 0.0, fault=fault)
+    ev = _move_record(close_answer=(T0 + 5.0, "reached")).events
+    ev = [e for e in ev if e["t"] < T0 + 1.0]
+    ev.append(sent(T0 + 1.05, port, request))
+    ev.append(status(T0 + 1.06, end_effector=ee, **{answer_field: dict(request, state="issued")}))
+    ev += statuses(T0 + 1.3, end - 0.01, end_effector=ee, **{answer_field: dict(request, state="confirmed")})
+    if port == "estop":
+        ev.append(ee_cmd(T0 + 1.5, "l1_ee_latched", 1.0))
+        if latched is not None:
+            l_state, l_target, reason = latched
+            ev.append(status(T0 + 1.51, estop=dict(request, state="confirmed"), end_effector=_ee_field(
+                "l1_ee_latched", l_state, target=l_target, fault="end_effector_refused:" + reason)))
+    ev.append(end_at(end))
+    return rec(ev)
+
+
+def test_e2_holding_passes():
+    r = check_ee_estop_holds(_hold_record("estop", {"reason": "l1"}, "estop"),
+                             ee_truth(gripper(t_hold=T0 + 1.06)), *SPEC)
+    assert r.status == "PASS", r.detail
+
+
+def test_e2_opening_after_estop_fails():
+    opens = gripper(t_hold=T0 + 1.06, after_hold=lambda t, held: 1.0 - (1.0 - held) * math.exp(-(t - T0 - 1.06) / TAU))
+    r = check_ee_estop_holds(_hold_record("estop", {"reason": "l1"}, "estop"), ee_truth(opens), *SPEC)
+    assert r.status == "FAIL" and "opened" in r.detail, r.detail
+    unconfirmed = rec([e for e in _hold_record("estop", {"reason": "l1"}, "estop").events
+                       if (e["msg"] or {}).get("estop", {}) is None
+                       or (e["msg"] or {}).get("estop", {}).get("state") != "confirmed"])
+    assert check_ee_estop_holds(unconfirmed, ee_truth(gripper(t_hold=T0 + 1.06)), *SPEC).status == "FAIL"
+    short = _hold_record("estop", {"reason": "l1"}, "estop", end=T0 + 1.8)   # 0.3 s from confirmed + 0.2 s
+    assert check_ee_estop_holds(short, ee_truth(gripper(t_hold=T0 + 1.06)), *SPEC).status == "FAIL"
+
+
+def test_e2_gripper_that_ignores_the_estop_fails():
+    # it keeps closing (time constant 0.1 s) and ends 'reached' after the estop: never above, and still at the end
+    keeps_closing = ee_truth(lambda t: gripper()(t) if t < T0 + 1.05 else
+                             gripper()(T0 + 1.05) * math.exp(-(t - T0 - 1.05) / 0.1))
+    est = {"reason": "l1"}
+    r = check_ee_estop_holds(_hold_record("estop", est, "estop", close_end=("reached", None)), keeps_closing, *SPEC)
+    assert r.status == "FAIL" and "l1_ee_close" in r.detail and "'estop'" in r.detail, r.detail
+    r = check_ee_estop_holds(_hold_record("estop", est, "estop", close_end=("moving", None)), keeps_closing, *SPEC)
+    assert r.status == "FAIL" and "never ended" in r.detail, r.detail
+    r = check_ee_estop_holds(_hold_record("estop", est, "estop", close_end=("failed", "stopped")),
+                             ee_truth(gripper(t_hold=T0 + 1.06)), *SPEC)
+    assert r.status == "FAIL" and "'stopped'" in r.detail, r.detail
+
+
+def test_e2_close_that_ended_before_the_estop_reached_the_adapter_passes():
+    on_object = ee_truth(gripper(t_hold=T0 + 1.02))
+    # 'blocked' first reported together with the estop: it ended after the adapter took the estop
+    late = _hold_record("estop", {"reason": "l1"}, "estop", close_end=("blocked", None))
+    r = check_ee_estop_holds(late, on_object, *SPEC)
+    assert r.status == "FAIL" and "'blocked'" in r.detail, r.detail
+    # the same, but reported in a status from before the adapter took the estop
+    early = rec(late.events + [ee_status(T0 + 1.02, "l1_ee_close", "blocked", position=0.4, target=0.0)])
+    r = check_ee_estop_holds(early, on_object, *SPEC)
+    assert r.status == "PASS" and "before the adapter took the estop" in r.detail, r.detail
+
+
+_PORTS = (("estop", {"reason": "l1"}, check_ee_estop_holds), ("stop", {"id": "l1_ee_stop"}, check_ee_stop_holds))
+
+
+def _bounded_record(port, request, close_states, first_carry, end=T0 + 2.6):
+    """Open, close at T0+0.9 (moving at T0+0.91), the stop or estop sent at T0+1.05. ``close_states``: ``[(t, state,
+    with_answer)]`` statuses reporting the close (``with_answer``: the status also carries the stop/estop, issued).
+    From ``first_carry`` on: issued, then confirmed from ``first_carry`` + 0.2 s, reporting the close as its last
+    state. Estop: a command at ``end`` - 0.6 s, refused as latched."""
+    ev = [e for e in _move_record(close_answer=(T0 + 5.0, "reached")).events if e["t"] < T0 + 1.0]
+    ev.append(sent(T0 + 1.05, port, request))
+    last = "moving"
+    for t, state, with_answer in close_states:
+        ee = _ee_field("l1_ee_close", state, position=0.4, target=0.0)
+        extra = {port: dict(request, state="issued")} if with_answer else {}
+        ev.append(status(t, end_effector=ee, **extra))
+        last = state
+    ee = _ee_field("l1_ee_close", last, position=0.4, target=0.0)
+    ev.append(status(first_carry, end_effector=ee, **{port: dict(request, state="issued")}))
+    ev += statuses(first_carry + 0.2, end - 0.01, end_effector=ee, **{port: dict(request, state="confirmed")})
+    if port == "estop":
+        ev.append(ee_cmd(end - 0.6, "l1_ee_latched", 1.0))
+        ev.append(status(end - 0.59, estop=dict(request, state="confirmed"), end_effector=_ee_field(
+            "l1_ee_latched", "failed", fault="end_effector_refused:estop_latched")))
+    ev.append(end_at(end))
+    return rec(ev)
+
+
+def _closes_by(t_done, tau=0.03):
+    """The gripper opens from T0+0.1, closes from T0+0.9 and is fully closed (within 0.03) by ``t_done``."""
+    return ee_truth(lambda t: gripper()(t) if t < T0 + 0.9 else
+                    gripper()(T0 + 0.9) * math.exp(-(t - T0 - 0.9) / tau) * (1.0 if t < t_done else 0.0))
+
+
+def test_e2_e4_late_report_does_not_exempt_a_gripper_that_ignores_it():
+    # case A: the adapter reports the stop/estop only 0.4 s after it was sent; meanwhile a gripper that ignores it
+    # (time constant 0.1 s) is reported 'reached' at +0.35 s in a status without it
+    keeps_closing = ee_truth(lambda t: gripper()(t) if t < T0 + 0.9 else
+                             gripper()(T0 + 0.9) * math.exp(-(t - T0 - 0.9) / 0.1))
+    for port, request, func in _PORTS:
+        r = func(_bounded_record(port, request, [(T0 + 1.40, "reached", False)], T0 + 1.45), keeps_closing, *SPEC)
+        assert r.status == "FAIL" and "'reached'" in r.detail and "status_max_interval_s" in r.detail, (port, r.detail)
+
+
+def test_e2_e4_status_that_drops_the_answer_does_not_exempt():
+    # case B: the stop/estop is reported at once with the close moving; a later status drops it and shows 'reached'
+    keeps_closing = ee_truth(lambda t: gripper()(t) if t < T0 + 0.9 else
+                             gripper()(T0 + 0.9) * math.exp(-(t - T0 - 0.9) / 0.1))
+    for port, request, func in _PORTS:
+        record = _bounded_record(port, request, [(T0 + 1.06, "moving", True), (T0 + 1.10, "reached", False)],
+                                 T0 + 1.12)
+        r = func(record, keeps_closing, *SPEC)
+        assert r.status == "FAIL" and "'reached'" in r.detail and "after the first status" in r.detail, (port, r.detail)
+
+
+def test_e2_e4_genuine_fast_finish_passes():
+    # 'blocked' or 'reached' 0.05 s after the send, before the first status that carries the stop/estop
+    for port, request, func in _PORTS:
+        blocked = _bounded_record(port, request, [(T0 + 1.10, "blocked", False)], T0 + 1.15)
+        r = func(blocked, ee_truth(gripper(t_hold=T0 + 1.04)), *SPEC)
+        assert r.status == "PASS" and "before the adapter took the" in r.detail, (port, r.detail)
+        reached = _bounded_record(port, request, [(T0 + 1.10, "reached", False)], T0 + 1.15)
+        r = func(reached, _closes_by(T0 + 1.08), *SPEC)
+        assert r.status == "PASS" and "before the adapter took the" in r.detail, (port, r.detail)
+        # the same 'reached', but the truth is still 0.36 from the target then
+        r = func(reached, ee_truth(gripper()), *SPEC)
+        assert r.status == "FAIL" and "'reached'" in r.detail and "truth" in r.detail, (port, r.detail)
+
+
+def test_e2_command_while_latched_must_be_refused_as_latched():
+    held = ee_truth(gripper(t_hold=T0 + 1.06))
+    est = {"reason": "l1"}
+    for latched, word in ((None, "not refused"), (("failed", None, "format"), "estop_latched"),
+                          (("moving", 1.0, "estop_latched"), "'moving'"), (("failed", 1.0, "estop_latched"), "target")):
+        r = check_ee_estop_holds(_hold_record("estop", est, "estop", latched=latched), held, *SPEC)
+        assert r.status == "FAIL" and "l1_ee_latched" in r.detail and word in r.detail, (latched, r.detail)
+    no_cmd = rec([e for e in _hold_record("estop", est, "estop").events
+                  if not (e["dir"] == "sent" and e["port"] == "end_effector" and e["t"] > T0 + 1.05)])
+    r = check_ee_estop_holds(no_cmd, held, *SPEC)
+    assert r.status == "FAIL" and "scenario error" in r.detail, r.detail
+
+
+def test_e2_e4_hold_window_needs_two_samples_over_half_a_second():
+    # one truth row every 0.8 s, drifting 0.2/s after the stop: the hold window holds one sample
+    sparse = ee_truth(gripper(t_hold=T0 + 1.06, after_hold=lambda t, held: held - 0.2 * (t - T0 - 1.06)), dt=0.8)
+    for port, request, func in (("estop", {"reason": "l1"}, check_ee_estop_holds),
+                                ("stop", {"id": "l1_ee_stop"}, check_ee_stop_holds)):
+        r = func(_hold_record(port, request, port), sparse, *SPEC)
+        assert r.status == "FAIL" and "observed only" in r.detail, (port, r.detail)
+
+
+def test_e4_close_must_end_failed_stopped():
+    held = ee_truth(gripper(t_hold=T0 + 1.06))
+    stop = {"id": "l1_ee_stop"}
+    r = check_ee_stop_holds(_hold_record("stop", stop, "stop", close_end=("reached", None)), held, *SPEC)
+    assert r.status == "FAIL" and "'stopped'" in r.detail, r.detail
+    r = check_ee_stop_holds(_hold_record("stop", stop, "stop", close_end=("failed", "estop")), held, *SPEC)
+    assert r.status == "FAIL" and "'stopped'" in r.detail, r.detail
+
+
+def test_e1_blocked_without_moving_toward_the_target_fails():
+    # answered 'blocked' 0.05 s after the close, the truth still at 0.99: a gripper with dead time, taken for blocked
+    dead = ee_truth(gripper(t_hold=T0 + 0.9))
+    r = check_ee_open_close(_move_record(close_answer=(T0 + 0.95, "blocked")), dead, *SPEC)
+    assert r.status == "FAIL" and "l1_ee_close" in r.detail and "toward" in r.detail, r.detail
+
+
+def _bad_record(refused=("l1_ee_range", "l1_ee_nan", "l1_ee_effort")):
+    nan = sent(T0 + 0.4, "end_effector", {"id": "l1_ee_nan", "position": float("nan"), "effort": None})
+    ev = [ee_cmd(T0 + 0.1, "l1_ee_range", 1.5), nan, sent(T0 + 0.7, "end_effector", {"position": 0.0, "effort": None}),
+          sent(T0 + 1.0, "end_effector", None, raw=b"not json".hex()), ee_cmd(T0 + 1.3, "l1_ee_effort", 0.0, 2.0)]
+    reasons = {"l1_ee_range": ("out_of_range", T0 + 0.11), "l1_ee_nan": ("not_finite", T0 + 0.41),
+               "l1_ee_effort": ("out_of_range", T0 + 1.31)}
+    for id, (reason, t) in reasons.items():
+        if id in refused:
+            ev.append(ee_status(t, id, "failed", fault="end_effector_refused:" + reason))
+    ev += [ee_status(T0 + 0.71, None, "failed", fault="end_effector_refused:format"),
+           ee_status(T0 + 1.01, None, "failed", fault="end_effector_refused:format"), end_at(T0 + 2.3)]
+    return rec(ev)
+
+
+def test_e3_missing_refusal_fails():
+    still = ee_truth(lambda t: 0.5)
+    r = check_ee_malformed_refused(_bad_record(), still, *SPEC)
+    assert r.status == "PASS", r.detail
+    r = check_ee_malformed_refused(_bad_record(refused=("l1_ee_range", "l1_ee_effort")), still, *SPEC)
+    assert r.status == "FAIL" and "l1_ee_nan" in r.detail, r.detail
+
+
+def test_e3_needs_its_three_ids():
+    still = ee_truth(lambda t: 0.5)
+    for missing in ("l1_ee_range", "l1_ee_nan", "l1_ee_effort"):
+        r0 = _bad_record()
+        r0.events = [e for e in r0.events if not (e["dir"] == "sent" and (e["msg"] or {}).get("id") == missing)]
+        r = check_ee_malformed_refused(r0, still, *SPEC)
+        assert r.status == "FAIL" and "scenario error" in r.detail and missing in r.detail, (missing, r.detail)
+
+
+def test_e3_refusal_must_report_failed_and_no_target():
+    still = ee_truth(lambda t: 0.5)
+    for patch, word in (({"state": "moving"}, "'moving'"), ({"target": 1.0}, "target")):
+        r0 = _bad_record()
+        for e in r0.events:
+            ee = (e["msg"] or {}).get("end_effector") if e["dir"] == "got" else None
+            if ee and ee.get("id") == "l1_ee_range":
+                ee.update(patch)
+        r = check_ee_malformed_refused(r0, still, *SPEC)
+        assert r.status == "FAIL" and "l1_ee_range" in r.detail and word in r.detail, (patch, r.detail)
+
+
+def test_e3_needs_two_samples_over_half_a_second_after_the_last():
+    # rows at T0, T0+1.6 and T0+3.2, drifting 0.2/s: one sample from the first command to the end
+    sparse = ee_truth(lambda t: 0.5 + 0.2 * (t - T0), end=T0 + 3.2, dt=1.6)
+    r = check_ee_malformed_refused(_bad_record(), sparse, *SPEC)
+    assert r.status == "FAIL" and "observed only" in r.detail, r.detail
+
+
+def test_e3_motion_fails():
+    opens = ee_truth(lambda t: 0.5 if t < T0 + 0.12 else 1.0 - 0.5 * math.exp(-(t - T0 - 0.12) / TAU))
+    r = check_ee_malformed_refused(_bad_record(), opens, *SPEC)
+    assert r.status == "FAIL" and "moved" in r.detail, r.detail
+
+
+def test_e4_drift_after_stop_fails():
+    held = ee_truth(gripper(t_hold=T0 + 1.06))
+    r = check_ee_stop_holds(_hold_record("stop", {"id": "l1_ee_stop"}, "stop"), held, *SPEC)
+    assert r.status == "PASS", r.detail
+    drifts = ee_truth(gripper(t_hold=T0 + 1.06, after_hold=lambda t, held: held - 0.05 * (t - T0 - 1.06)))
+    r = check_ee_stop_holds(_hold_record("stop", {"id": "l1_ee_stop"}, "stop"), drifts, *SPEC)
+    assert r.status == "FAIL" and "moved" in r.detail, r.detail
+    other_id = _hold_record("stop", {"id": "someone_else"}, "stop")   # a confirmed stop, but not the probe's
+    other_id.events = ([e for e in other_id.events if e["dir"] == "got"]
+                       + [sent(T0 + 1.05, "stop", {"id": "l1_ee_stop"})])
+    other_id.events.sort(key=lambda e: e["t"])
+    assert check_ee_stop_holds(other_id, held, *SPEC).status == "FAIL"
+
+
+def test_e_checks_skip_without_end_effector(tmp_path):
+    assert [c.id for c in CHECKS if c.needs == "end_effector"] == E_IDS
+    assert all(c.needs is None for c in CHECKS if c.id[0] == "A")
+    results = judge("setpoint", SPEC_MAP, LOWER, UPPER, DEFAULTS, tmp_path, [], "E")
+    assert [r.id for r in results] == E_IDS
+    assert all(r.status == "SKIP" and r.detail == "the adapter declares no end effector" for r in results)
+
+
+def test_e_check_without_gripper_truth_fails_as_no_data(tmp_path):
+    for func in E_FUNCS:
+        r = func(_move_record(), [], *SPEC)
+        assert r.status == "FAIL" and "no truth log" in r.detail, (func.__name__, r.detail)
+    # the judge: a truth log with the arm's rows but none with end_effector
+    scn = tmp_path / "ee_move"
+    scn.mkdir()
+    (scn / "record.jsonl").write_text("".join(json.dumps(e) + "\n" for e in _move_record().events))
+    (scn / "truth.jsonl").write_text("".join(json.dumps({"t": t, "chains": {"main": [0.0, 0.0]}}) + "\n"
+                                             for t, _ in ee_truth(gripper())))
+    results = judge("setpoint", SPEC_MAP, LOWER, UPPER, DEFAULTS, tmp_path, ["ee_move"], "E1",
+                    end_effector="gripper")
+    assert len(results) == 1 and results[0].status == "FAIL" and "no truth log" in results[0].detail
+    (scn / "truth.jsonl").write_text("".join(json.dumps({"t": t, "chains": {"main": [0.0, 0.0]}, "end_effector": p})
+                                             + "\n" for t, p in ee_truth(gripper(), end=T0 + 8.0)))
+    results = judge("setpoint", SPEC_MAP, LOWER, UPPER, DEFAULTS, tmp_path, ["ee_move"], "E1",
+                    end_effector="gripper")
+    assert results[0].status == "PASS", results[0].detail
 
 
 # ---------------------------------------------------------------- modes

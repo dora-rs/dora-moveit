@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from dora_moveit.conformance import REF_ARM_PACKAGE
-from dora_moveit.controller.messages import ContractDefaults
+from dora_moveit.controller.messages import EE_KINDS, ContractDefaults
 from dora_moveit.description.arm import ArmDescription, load_arm_description
 from dora_moveit.description.versions import (
     InterfaceVersion,
@@ -52,6 +52,8 @@ PACKAGE_MANIFEST_FIELDS: Tuple[str, ...] = (
     "provides.adapters.model",
     "provides.adapters.model_build",
     "provides.adapters.pinned",
+    "provides.adapters.end_effector",
+    "provides.adapters.end_effector.kind",
     "provides.apps",
     "provides.apps.path",
     "provides.apps.module",
@@ -76,7 +78,7 @@ _TOP_REQUIRED = ("manifest_version", "package", "requires", "provides")
 _TOP_OPTIONAL = ("verified",)
 _PROVIDES_KEYS = ("arms", "adapters", "apps", "fragments", "flows")
 _ADAPTER_KEYS = ("arm", "kind", "mode", "path", "module", "args", "env", "inputs", "outputs", "tolerances", "model",
-                 "model_build", "pinned")
+                 "model_build", "pinned", "end_effector")
 _APP_KEYS = ("path", "module", "args", "env", "uses", "vars", "inputs")
 _FLOW_KEYS = ("adapter", "app", "fragments", "set", "planner", "backbone")
 _KINDS = ("real", "fake", "sim", "read")
@@ -122,6 +124,7 @@ class Adapter:
     model: Optional[Path] = None
     model_build: Optional[str] = None
     pinned: Tuple[str, ...] = ()
+    end_effector: Optional[str] = None  # "gripper" when the adapter declares one (manifest 1.2)
 
 
 @dataclass(frozen=True)
@@ -239,7 +242,21 @@ def _path_or_module(source: Path, root: Path, where: str, raw: Dict[str, Any]) -
     return _rel_path(source, root, f"{where}.path", raw["path"]), None
 
 
-def _parse_adapters(source: Path, root: Path, raw: Any, arms: Dict[str, Path]) -> Dict[str, Adapter]:
+def _parse_end_effector(source: Path, where: str, raw: Any, kind: str, manifest: Tuple[int, int]) -> str:
+    where = f"{where}.end_effector"
+    if manifest < (1, 2):
+        _fail(source, f"{where}: needs manifest_version 1.2 (this manifest is {format_version(manifest)})")
+    if kind == "read":
+        _fail(source, f"{where}: not allowed when kind is read")
+    ee = _entry(source, where, raw, ("kind",))
+    ee_kind = ee.get("kind")
+    if ee_kind not in EE_KINDS:
+        _fail(source, f"{where}.kind: {ee_kind!r}, expected one of {list(EE_KINDS)}")
+    return ee_kind
+
+
+def _parse_adapters(source: Path, root: Path, raw: Any, arms: Dict[str, Path],
+                    manifest: Tuple[int, int]) -> Dict[str, Adapter]:
     out: Dict[str, Adapter] = {}
     for name, a in _mapping(source, "provides.adapters", raw).items():
         where = f"provides.adapters.{name}"
@@ -272,6 +289,8 @@ def _parse_adapters(source: Path, root: Path, raw: Any, arms: Dict[str, Path]) -
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0:
                 _fail(source, f"{where}.tolerances.{key}: expected a positive finite number, got {val!r}")
         build = a.get("model_build")
+        end_effector = (_parse_end_effector(source, where, a["end_effector"], kind, manifest)
+                        if "end_effector" in a else None)
         out[str(name)] = Adapter(
             name=str(name), arm=arm, kind=kind, mode=mode, path=path, module=module,
             args=_str(source, f"{where}.args", a.get("args"), ""),
@@ -280,7 +299,7 @@ def _parse_adapters(source: Path, root: Path, raw: Any, arms: Dict[str, Path]) -
             outputs=_str_list(source, f"{where}.outputs", a.get("outputs")),
             tolerances={str(k): float(v) for k, v in tol.items()},
             model=model, model_build=None if build is None else _str(source, f"{where}.model_build", build),
-            pinned=_str_list(source, f"{where}.pinned", a.get("pinned")))
+            pinned=_str_list(source, f"{where}.pinned", a.get("pinned")), end_effector=end_effector)
     return out
 
 
@@ -419,7 +438,7 @@ def load_package(path: Path, versions: Optional[Dict[str, InterfaceVersion]] = N
             _fail(source, f"provides.arms.{arm_name}: {rel} does not exist")
         arms[str(arm_name)] = target
 
-    adapters = _parse_adapters(source, root, provides.get("adapters"), arms)
+    adapters = _parse_adapters(source, root, provides.get("adapters"), arms, have)
     apps = _parse_apps(source, root, provides.get("apps"))
     fragments = _parse_fragments(source, root, provides.get("fragments"))
     flows = _parse_flows(source, provides.get("flows"), adapters, apps, fragments)

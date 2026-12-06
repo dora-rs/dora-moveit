@@ -1,5 +1,43 @@
 # Interface changes
 
+## 2026-12-05 (manifest 1.2, port types 2.2)
+
+- **`package_manifest` 1.2** (was 1.1). Minor: one optional key. `provides.adapters.<name>.end_effector`
+  `{kind: gripper}` declares that the adapter has a gripper; refused on a `kind: read` adapter and in a manifest
+  older than 1.2. Only an adapter that declares it gets the gripper wiring in a rendered dataflow; every other flow
+  renders as before.
+- **`port_types` 2.2** (was 2.1). Minor: new optional ports and fields. Ports `end_effector` (gate to arm),
+  `end_effector_in` (app to gate) and `end_effector_request` (MoveGroup output, wired to the gate's
+  `end_effector_in`); optional fields `arm_status.end_effector`, `gate_status.end_effector_dropped` and
+  `gate_status.adapter.end_effector`. A flow whose adapter declares no gripper does not use them.
+
+## 2026-12-05 (contract 1.1)
+
+- **`arm_controller_contract` 1.1** (was 1.0). Minor: an optional input and an optional status field; a 1.0 adapter
+  stays valid.
+  - New optional input `end_effector` `{id, position, effort}` (`position` and `effort` in [0, 1], `effort` may be
+    null) and new optional `arm_status` field `end_effector` `{kind, position, target, id, state, fault}`
+    (`kind` `gripper`; `state` `idle`, `moving`, `reached`, `blocked` or `failed`). An adapter has both or neither.
+  - A refused gripper command is reported as `fault` `end_effector_refused:<reason>` (`format`, `not_finite`,
+    `out_of_range`, `estop_latched`); a `stop` or `estop` ends a moving command as `failed` with `fault`
+    `stopped` or `estop`.
+  - New default `ee_timeout_s` (5.0 s). Set it for an L1 run with `--set ee_timeout_s=…` (`run.py` and
+    `dora-moveit-check`); it is not a manifest tolerance (the executor does not read it, so the renderer refuses it).
+  - `arm_status.contract` is the MAJOR.MINOR of the contract the adapter keeps; a consumer accepts any 1.x.
+    Adapters built on `SetpointAdapterCore` (and dora-mujoco) now report `"1.1"`, with or without a gripper.
+  - A setpoint or trajectory that reaches an adapter while its `stop` is `issued` is dropped: not followed (a
+    trajectory is not started), not refused, and the stop goes on to `confirmed` or `failed` as before. It used to
+    end the stop as `failed` at once. Messages on different inputs can arrive in a different order than they were
+    sent, so such a message may have been sent before the stop. Nothing on the wire changes (`port_types` stays
+    2.2). `SetpointAdapterCore` drops it and offers `stop_pending(now)`; the trajectory stand-in and dora-mujoco
+    follow.
+  - The gate's stop hold lasts while the adapter reports the stop `issued`: the adapter's first report of the stop
+    id moves the hold's deadline, only later, to that report + `stop_confirm_timeout_s` + 0.5 s; without a report
+    it stays at the time of forwarding + `stop_confirm_timeout_s` + 0.5 s. A trajectory-mode adapter built on
+    `SetpointAdapterCore` must check `stop_pending(now)` before it starts a trajectory. Known limit: a command sent
+    before a stop that arrives after the adapter answered the stop is followed; closing that needs a marker on
+    `stop`, which a later contract version may add.
+
 ## 2026-12-05
 
 - **`port_types` 2.1** (was 2.0). Minor: optional fields only; a message without them behaves as before.
