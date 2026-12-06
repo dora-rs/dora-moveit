@@ -7,7 +7,7 @@
 - **Plan request ids.** Planners copy `request_id` and `execute` into `plan_status` and the `trajectory` metadata. The executor ignores `execute: false`, and a `halt` can carry `cancel_through`, after which the executor never runs an id at or below it. `execution_status` reports the `request_id` of the trajectory last accepted. Port types go to 2.1 (see `contracts/CHANGELOG.md`); every new field is optional.
 - **Behaviour change: the orientation of a pose target is now matched.** An app that passed `[x, y, z, 0, 0, 0]` without meaning an orientation should pass `[x, y, z]` (to `set_pose_target`, `ik_request` or as a Cartesian waypoint); with `dls` the tool then keeps its current orientation. `MoveGroup.set_pose_target` now accepts 3 values (position only) besides 6 and 7; `compute_ik` refuses a seed with a 3-value pose (`ValueError`).
 - **Behaviour change: `plan()` no longer moves the arm.** It only plans; `execute()` always sends a `cartesian_trajectory`.
-- A stop now cancels plans still in flight, and the next motion after a stop or a failed plan no longer stalls.
+- A stop now cancels plans still in flight, and the next motion after a stop or a failed plan no longer stalls. `stop()` and `estop()` end the motion `MoveGroup` waits for at once, as not succeeded (a plan still in the planner included), and a pose motion of `begin_motion_async()` no longer reports success before it runs. A NaN, zero or negative `max_joint_step_rad` or `max_relative_step_m` is refused (`bad_params`) instead of switching its guard off.
 
 ## 2026-12-05 — dora run gets exactly one SIGINT when the conformance runner is killed
 
