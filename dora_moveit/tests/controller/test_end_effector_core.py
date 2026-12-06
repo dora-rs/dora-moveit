@@ -110,3 +110,45 @@ def test_effort_is_the_last_accepted():
     assert g.effort is None
     g.on_command(_cmd("a", 0.0, 0.3), 0.0, latched=False)
     assert g.effort == 0.3
+
+
+def test_sparse_measurements_are_not_a_stall():
+    # one measurement every 0.5 s: the stall window (0.3 s) holds a single sample, but the gripper moved
+    g = GripperCore(1.0)
+    g.on_command(_cmd("c", 0.0), 0.0, latched=False)
+    for k, p in enumerate((0.8, 0.6, 0.4), start=1):
+        g.on_measure(p, 0.5 * k)
+        assert g.status().state == "moving", (k, p)
+    g.on_measure(0.4, 2.0)  # no motion over a covered window: blocked
+    assert g.status().state == "blocked" and g.command() == pytest.approx(0.4)
+
+
+def test_dead_time_is_not_a_stall():
+    # 20 Hz measurements; the gripper starts moving only 0.35 s after the command
+    g = GripperCore(1.0)
+    g.on_command(_cmd("c", 0.0), 0.0, latched=False)
+    p = 1.0
+    for k in range(1, 61):
+        t = 0.05 * k
+        if t > 0.35:
+            p *= 0.75
+        g.on_measure(p, t)
+        assert g.status().state in ("moving", "reached"), (t, g.status().state)
+    assert g.status().state == "reached"
+
+
+def test_no_motion_at_all_is_blocked_after_the_start_grace():
+    # closing on an object it already holds: never moves, blocked once START_GRACE_S has passed
+    from dora_moveit.controller.end_effector_core import START_GRACE_S
+
+    g = GripperCore(0.4)
+    g.on_command(_cmd("c", 0.0), 0.0, latched=False)
+    t = 0.0
+    while t < START_GRACE_S - 0.06:
+        t = round(t + 0.05, 6)
+        g.on_measure(0.4, t)
+        assert g.status().state == "moving", t
+    for _ in range(3):
+        t = round(t + 0.05, 6)
+        g.on_measure(0.4, t)
+    assert g.status().state == "blocked" and g.command() == pytest.approx(0.4)
