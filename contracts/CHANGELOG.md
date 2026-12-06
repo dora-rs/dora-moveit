@@ -21,7 +21,10 @@
   - A refused gripper command is reported as `fault` `end_effector_refused:<reason>` (`format`, `not_finite`,
     `out_of_range`, `estop_latched`); a `stop` or `estop` ends a moving command as `failed` with `fault`
     `stopped` or `estop`.
-  - New default `ee_timeout_s` (5.0 s); it is also a valid manifest tolerance name and an L1 `--set` name.
+  - New default `ee_timeout_s` (5.0 s). Set it for an L1 run with `--set ee_timeout_s=…` (`run.py` and
+    `dora-moveit-check`); it is not a manifest tolerance (the executor does not read it, so the renderer refuses it).
+  - `arm_status.contract` is the MAJOR.MINOR of the contract the adapter keeps; a consumer accepts any 1.x.
+    Adapters built on `SetpointAdapterCore` (and dora-mujoco) now report `"1.1"`, with or without a gripper.
 
 ## 2026-12-05
 

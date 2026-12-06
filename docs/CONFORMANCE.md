@@ -40,7 +40,7 @@ package code and are trusted like the adapter.
 
 `--level 1` runs A2's L1 (`arm_l1/run.py`, see `CONFORMANCE_L1.md`) against the arm's `kind: fake` adapter: its
 `module` (as `python -m`) or `path`, `args`, `env` and `mode`, in `<work>/L1`. `--set` is passed on with A2's
-meaning. Check ids are A2's `A1.*`–`A8.*`, plus `E1.*`–`E4.*` for an adapter that declares a gripper
+meaning. Check ids are L1's `A1.*`–`A8.*`, plus `E1.*`–`E4.*` for an adapter that declares a gripper
 (`end_effector: {kind: gripper}`; SKIP otherwise); the L1 report goes verbatim under `levels.L1`, and L1 counts as PASS
 when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: one `SKIP L1` with the reason.
 

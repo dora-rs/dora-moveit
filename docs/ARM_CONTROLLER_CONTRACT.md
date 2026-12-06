@@ -22,6 +22,13 @@ The adapter's package manifest requires `arm_controller_contract: ">=1.0,<2"`. M
 fields, enum values and optional ports; a major version is needed when a field is removed or renamed, an
 optional one becomes required, or a meaning or unit changes.
 
+`arm_status.contract` is the MAJOR.MINOR of the contract the adapter keeps (`CONTRACT_VERSION` in `messages.py`,
+`"1.1"` for this document). A consumer accepts any version with the same major and reads no behaviour from the
+minor: a `"1.0"` adapter and a `"1.1"` adapter are read alike, and a `"1.1"` adapter without a gripper is valid. An
+adapter built on `SetpointAdapterCore` reports the core's `CONTRACT_VERSION`, so it says `"1.1"` from this version
+on, with or without a gripper. The other direction does not hold: a 1.0 core refuses an `arm_status` that carries
+`end_effector` (an unknown key), so an adapter that reports `end_effector` needs a 1.1 core.
+
 ## Ports
 
 All messages are UTF-8 JSON in a `uint8[]` Arrow array. The adapter works in one of two modes, fixed by the
@@ -101,7 +108,8 @@ Defaults (an arm may change them; `DEFAULTS` in `messages.py`):
 An adapter that drives a gripper offers the input `end_effector` and the field `end_effector` in `arm_status`.
 **Both or neither**: an adapter with the input reports the field, and an adapter without a gripper has neither.
 The package manifest declares it with `end_effector: {kind: gripper}` (`package_manifest` 1.2). A 1.0 adapter is
-still a valid 1.1 adapter; a status without the field encodes byte for byte as in 1.0.
+still a valid 1.1 adapter; a status without the field encodes byte for byte as in 1.0, apart from the `contract`
+value (see "Version").
 
 Input `end_effector`: `{"id": str, "position": number, "effort": number | null}`, no other keys. `position` is in
 [0, 1]: 1 fully open, 0 closed. `effort` is in [0, 1], a fraction of the adapter's maximum grip, or `null` for the
@@ -138,6 +146,16 @@ application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoin
 adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After
 forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed`
 or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
+
+- **Gripper commands.** With a gripper the gate also has the input `end_effector_in` (from `MoveGroup` or an
+  application) and the output `end_effector` (to the adapter). It decodes each command with the contract's decoder
+  and forwards it unchanged, or drops it: `estop_latched` while an estop is latched, `stop_pending` while a
+  forwarded stop is not answered yet, `malformed:<reason>` (`format`, `not_finite`, `out_of_range`) for a command
+  the adapter would refuse. A drop sends no `halt` and changes neither the latch nor the pending stop; it is counted
+  in `dropped`, sets `last_drop` to `end_effector:<reason>` and is reported in the optional `gate_status` field
+  `end_effector_dropped: {"id": str | null, "reason": str}`. That field is absent until the first drop and then
+  stays, showing the latest drop, until the next one replaces it (match it to a command by `id`).
+  `gate_status.adapter.end_effector` relays the adapter's gripper state.
 
 - **Held-back motion is ended, not paused.** When the gate drops a setpoint or trajectory because a stop is pending
   or an estop is latched, it also sends `halt` (`{"reason": "stop_pending"}` or `{"reason": "estop_latched"}`;

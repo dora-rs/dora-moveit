@@ -172,9 +172,9 @@ non-finite values (item 15: L1 sends only an out-of-limit value; `adapter_core` 
 reference core), link loss (items 17, 18). For the gripper: an arm fault leaving it holding, a gripper hardware fault
 latching an estop, the gripper disabled at exit, the effort actually applied (and the grip kept while `blocked`), a
 newer command replacing a moving one, a refused command stopping a gripper that was moving (`ee_bad` sends its
-commands to a gripper at rest), the gripper holding when an upstream source is lost (`A8.upstream_lost` judges the
-arm only), and whether an adapter reports `blocked` correctly on its real hardware (dead time, slow measurements:
-`E1.open_close` only rejects a `blocked` that did not move toward the target).
+commands to a gripper at rest), the gripper holding when an upstream source is lost (the `upstream` scenario
+judges the arm only), and whether an adapter reports `blocked` correctly on its real hardware (dead time, slow
+measurements: `E1.open_close` only rejects a `blocked` that did not move toward the target).
 
 ## Selftest
 

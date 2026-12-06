@@ -1,4 +1,4 @@
-"""dora-mujoco as a setpoint adapter of the arm controller contract 1.0 (no dora: the node's parts are driven here)."""
+"""dora-mujoco as a setpoint adapter of the arm controller contract 1.1 (no dora: the node's parts are driven here)."""
 
 from __future__ import annotations
 

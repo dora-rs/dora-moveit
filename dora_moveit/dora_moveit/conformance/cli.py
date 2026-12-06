@@ -14,7 +14,7 @@ reached is the last of an unbroken run of levels with every check PASS.
 - L0: static checks, no dora (``arm_check/static_checks.py``).
 - L1: A2's L1 run (``arm_l1/run.py``, ``python -m dora_moveit.conformance.arm_l1.run``) against the arm's ``kind: fake`` adapter (its ``path`` or ``module``, ``args``,
   ``env`` and ``mode``), in ``<work>/L1``; its report goes verbatim under ``levels.L1``. It counts as PASS when no
-  check FAILs (as in A2, a check of the other mode is SKIP). An adapter that declares a gripper (``end_effector``)
+  check FAILs (a check of the other mode is SKIP). An adapter that declares a gripper (``end_effector``)
   also gets the end effector checks. No fake adapter: L1 is one SKIP with the reason.
 - L2: the arm's ``kind: sim`` adapter, the core backbone and the core's L2 app in one dataflow
   (``arm_l2/suite.py``), in ``<work>/L2``; six checks. No sim adapter, or a trajectory-mode one: six SKIPs.
