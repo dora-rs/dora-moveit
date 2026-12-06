@@ -25,7 +25,10 @@ Usage:
 """
 
 import json
+import threading
 import time
+from typing import Optional
+
 import numpy as np
 import pyarrow as pa
 from dora import Node
@@ -34,6 +37,9 @@ from dora_moveit.controller.state_input import StateInput, require_description
 from dora_moveit.workflow.gate_requests import GateRequests
 
 CONNECT_TIMEOUT_S = 30.0  # wait for the first valid arm_joint_state
+
+_request_id_lock = threading.Lock()
+_last_issued_request_id = -1
 
 
 # --------------- Helpers --------------- #
@@ -53,6 +59,17 @@ def _decode_json(value) -> dict:
     else:
         raw = bytes(value)
     return json.loads(raw.decode("utf-8"))
+
+
+def _next_request_id() -> int:
+    """A new plan request id: above every id issued before in this process (any MoveGroup) and at least the wall
+    clock in microseconds, so an app restarted within the same dataflow stays above the ids it sent before (the
+    executor never runs an id at or below one a stop cancelled). Across restarts this holds only while the wall
+    clock does not step back."""
+    global _last_issued_request_id
+    with _request_id_lock:
+        _last_issued_request_id = max(_last_issued_request_id + 1, time.time_ns() // 1000)
+        return _last_issued_request_id
 
 
 # --------------- MoveGroup --------------- #
@@ -94,7 +111,12 @@ class MoveGroup(GateRequests):
 
         # Execution tracking
         self._expected_exec_count = 0
-        self._plan_routed = False  # True when planner→executor has the trajectory
+        self._pending_request_id = None  # the plan request whose plan_status and trajectory this group waits for
+        self._last_request_id = None  # the newest request id sent (plan or trajectory); stop() cancels up to it
+        self._exec_request_id: Optional[int] = None  # the motion whose execution this group waits for
+
+        self.last_error = ""  # why the last Cartesian or relative move failed
+        self._dls = None  # the Cartesian-path solver, created on first use
 
         # Dora node (single-threaded access only). Accept an injected node so an
         # external owner (e.g. a SPEC vendor node) can share one Node per process.
@@ -196,14 +218,24 @@ class MoveGroup(GateRequests):
     _scene_done = False
     _scene_success = False
 
+    def _other_request(self, ids) -> bool:
+        """A plan_status or trajectory that answers another request than the pending one (a late answer to an
+        earlier request): it carries a request_id that is not ours. One without an id is taken as ours."""
+        rid = ids.get("request_id")
+        return rid is not None and rid != self._pending_request_id
+
     def _handle_plan_status(self, event):
         status = _decode_json(event["value"])
+        if self._other_request(status):
+            return
         self._plan_success = status.get("success", False)
         self._plan_message = status.get("message", status.get("error", ""))
         if not self._plan_success:
             self._plan_done = True
 
     def _handle_trajectory(self, event):
+        if self._other_request(event.get("metadata") or {}):
+            return
         value = event["value"]
         if hasattr(value, "to_numpy"):
             traj_flat = value.to_numpy()
@@ -220,16 +252,27 @@ class MoveGroup(GateRequests):
                 self._plan_success = True
                 self._plan_done = True
                 # Note: do NOT increment _expected_exec_count here.
-                # The caller (go/plan) increments it before sending plan_request.
+                # _send_plan_request increments it for a request that executes.
             except Exception as e:
                 print(f"[MoveGroup] Error reshaping trajectory: {e}")
 
     def _handle_execution_status(self, event):
+        if self._pending_pose_plan:
+            # A pose motion still waiting for its IK has sent nothing to the executor: a status now is about an
+            # earlier motion (the executor repeats its last status every tick) and must not end this one.
+            return
         status = _decode_json(event["value"])
         exec_count = status.get("execution_count", 0)
         is_executing = status.get("is_executing", True)
 
-        if exec_count >= self._expected_exec_count and not is_executing:
+        if self._exec_request_id is not None and status.get("request_id") is not None:
+            # The executor says which request it ran last: only ours ends the wait. A cancelled or failed plan,
+            # which the executor never counts, does not stall the next motion.
+            done = status["request_id"] == self._exec_request_id and not is_executing
+        else:
+            # No id to match (an executor without request ids, or a trajectory that carried none): count.
+            done = exec_count >= self._expected_exec_count and not is_executing
+        if done:
             # success only when the executor says so and the execution ended as succeeded (measured arrival)
             self._exec_success = status.get("success") is True and status.get("state", "succeeded") == "succeeded"
             self._exec_done = True
@@ -249,7 +292,25 @@ class MoveGroup(GateRequests):
                 self._pending_pose_plan = False
                 self._target_joints = np.asarray(self._ik_solution, dtype=float)
                 self._target_pose = None
-                self._send_plan_request()
+                self._send_plan_request(execute=True)
+
+    def _drop_pending_motion(self, kind: str) -> None:
+        """Called by stop() / estop() before their request: the motion this group still waits for ends here, not
+        succeeded. A pose motion still waiting for its IK ends as a failed plan and a late ik_solution sends no plan.
+        A motion whose plan is still in the planner ends as a failed plan too (the executor drops the cancelled id
+        and never reports it), and a late plan_status or trajectory for it is ignored. A plan that already arrived
+        keeps its result; only the execution ends as not succeeded."""
+        awaited = self._pending_pose_plan or (self._exec_request_id is not None and not self._exec_done)
+        if not awaited:
+            return
+        if not self._plan_done:
+            self._plan_success = False
+            self._plan_message = f"stopped by {kind}" + (" while waiting for IK" if self._pending_pose_plan else "")
+            self._plan_done = True
+        self._pending_pose_plan = False
+        self._pending_request_id = None  # a late answer to the dropped plan is not ours
+        self._exec_success = False
+        self._exec_done = True
 
     def _handle_ik_status(self, event):
         status = _decode_json(event["value"])
@@ -273,20 +334,31 @@ class MoveGroup(GateRequests):
 
     # ==================== Joint-space motion ==================== #
 
-    def _send_plan_request(self):
-        """Build and send a plan_request for the current _target_joints.
+    def _send_plan_request(self, execute: bool = True) -> int:
+        """Build and send a plan_request for the current _target_joints; returns its request id.
 
-        Shared by the blocking go() and the non-blocking begin_motion_async().
-        The caller is responsible for resetting the plan/exec flags first.
+        Shared by the blocking go(), the non-blocking begin_motion_async() and plan() (``execute=False``: the
+        executor ignores the planner's trajectory). The caller is responsible for resetting the plan flags first; a
+        request that executes starts a new wait for its execution here.
         """
-        self._expected_exec_count += 1
+        rid = _next_request_id()
+        self._pending_request_id = rid
+        self._last_request_id = rid
+        if execute:
+            self._exec_request_id = rid
+            self._expected_exec_count += 1
+            self._exec_done = False
+            self._exec_success = False
         request = {
             "start": np.asarray(self._current_joints, dtype=float).tolist(),
             "goal": np.asarray(self._target_joints, dtype=float).tolist(),
             "planner": self._planner_id,
             "max_time": self._planning_time,
+            "request_id": rid,
+            "execute": execute,
         }
         self._node.send_output("plan_request", _encode_json(request))
+        return rid
 
     def begin_motion_async(self, joint_goal=None):
         """Non-blocking motion: fire the plan (and IK first for pose targets) and
@@ -321,6 +393,7 @@ class MoveGroup(GateRequests):
             self._ik_solution = None
             self._ik_message = ""
             self._pending_pose_plan = True
+            self._pending_request_id = None  # no plan is ours until the IK answers
             self._node.send_output(
                 "ik_request",
                 pa.array(np.asarray(self._target_pose, dtype=np.float32),
@@ -333,7 +406,7 @@ class MoveGroup(GateRequests):
                 "No target set. Call set_joint_value_target() or "
                 "set_named_target() first."
             )
-        self._send_plan_request()
+        self._send_plan_request(execute=True)
 
     def go(self, joint_goal=None, wait=True, timeout=30.0):
         """Plan and execute motion to a joint-space goal.
@@ -374,7 +447,7 @@ class MoveGroup(GateRequests):
         self._exec_success = False
         # Increment exec count + send plan request (planner forwards trajectory
         # to the executor via the dataflow).
-        self._send_plan_request()
+        self._send_plan_request(execute=True)
 
         if not wait:
             return True
@@ -433,20 +506,25 @@ class MoveGroup(GateRequests):
         self._custom_poses[name] = np.asarray(values, dtype=float).copy()
 
     # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
-    # stop() does not cancel a motion that is still in the planner (go(wait=False)): if its trajectory reaches the
-    # executor after the stop was answered, it runs. Request ids that cancel it come in a later work package.
+    # stop() and estop() cancel every motion this group asked for before them (they carry cancel_through =
+    # _last_request_id): a plan still in the planner (go(wait=False)) or a trajectory from execute() that has not
+    # reached the executor never runs, even when it arrives after the stop was answered. The motion the group
+    # still waits for ends at once as not succeeded (_drop_pending_motion): a pose motion of begin_motion_async()
+    # still waiting for its IK, or one whose plan is still in the planner, ends as a failed plan.
 
     # ==================== Pose-space motion ==================== #
 
     def set_pose_target(self, pose):
-        """Set end-effector pose target (IK solved internally on go()).
+        """Set end-effector pose target (IK solved on go() or begin_motion_async()).
 
         Args:
-            pose: [x,y,z,r,p,y] (6D) or [x,y,z,qw,qx,qy,qz] (7D).
+            pose: [x,y,z] (position only), [x,y,z,r,p,y] (6D) or [x,y,z,qw,qx,qy,qz] (7D). With 3 values the
+                ik_request carries the position only: the default ``dls`` solver keeps the tool's current
+                orientation; with ``tracik``, ``de`` or ``simple`` the orientation is free.
         """
         pose = np.asarray(pose, dtype=float)
-        if len(pose) not in (6, 7):
-            raise ValueError(f"Pose must be 6 or 7 elements, got {len(pose)}")
+        if len(pose) not in (3, 6, 7):
+            raise ValueError(f"Pose must have 3, 6 or 7 values, got {len(pose)}")
         self._target_pose = pose.copy()
         self._target_joints = None
 
@@ -458,12 +536,18 @@ class MoveGroup(GateRequests):
     def compute_ik(self, pose, seed=None, timeout=5.0):
         """Compute inverse kinematics without planning/executing.
 
+        ``pose`` takes 3 (position only), 6 or 7 values, as set_pose_target(). ``seed`` (joint values) goes with
+        a 6-value pose; a 7-value pose is sent without it, and a 3-value pose with a seed raises ValueError (the
+        IK node has no message for it).
+
         Returns:
-            List of 7 joint angles, or None if IK failed.
+            List of joint angles, or None if IK failed.
         """
         pose = np.asarray(pose, dtype=np.float32)
 
         if seed is not None:
+            if len(pose) == 3:
+                raise ValueError("a seed needs a 6- or 7-value pose")
             seed = np.asarray(seed, dtype=np.float32)
             if len(pose) == 6:
                 data = np.concatenate([pose, seed])
@@ -501,104 +585,130 @@ class MoveGroup(GateRequests):
 
     # ==================== Cartesian path planning ==================== #
 
-    def compute_cartesian_path(self, waypoints, eef_step=0.01, jump_threshold=0.0):
+    def _dls_solver(self):
+        """The group's damped-least-squares solver, created on first use from its config."""
+        if self._dls is None:
+            from dora_moveit.ik_solver.dls import DLSIKSolver
+            self._dls = DLSIKSolver(config=self._config)
+        return self._dls
+
+    def compute_cartesian_path(self, waypoints, eef_step=0.01, jump_threshold=0.0, max_joint_step_rad=0.2):
         """Plan a Cartesian path through a list of waypoints.
 
-        Linearly interpolates between the current EE pose and each waypoint
-        in Cartesian space, solving IK at each interpolated point.
+        Moves the tool in straight steps from the current pose through each waypoint, solving IK at each
+        step from the previous step's joints. The path ends early when a step has no solution or when a
+        step changes a joint by more than ``max_joint_step_rad`` (the reason is left in ``last_error``).
+        The steps of a segment are counted from its position distance only (no angular stepping): a waypoint
+        that only turns the tool is one step and may end the path as "joint_jump".
 
         Args:
-            waypoints: List of poses, each [x,y,z,r,p,y] (6D).
+            waypoints: List of poses, each [x,y,z] (orientation held), [x,y,z,roll,pitch,yaw] or
+                [x,y,z,qw,qx,qy,qz]; orientation is interpolated along each segment.
             eef_step: Max distance (meters) between interpolated points.
             jump_threshold: Reserved for ROS compatibility (unused).
+            max_joint_step_rad: Largest joint change allowed in one step: a positive number (inf turns the guard
+                off); NaN, zero or a negative value plans nothing ("bad_params").
 
         Returns:
             Tuple of (trajectory, fraction):
                 trajectory: List of joint configs (list of lists).
                 fraction: Float 0.0-1.0 indicating how much of the path succeeded.
         """
-        from dora_moveit.ik_solver.advanced_ik_solver import (
-            ForwardKinematics, TracIKSolver, IKRequest,
-        )
+        path = self._cartesian_path(waypoints, eef_step, max_joint_step_rad)
+        return path.trajectory, path.fraction
 
-        config = self._config
-        fk = ForwardKinematics(config=config)
-        ik_solver = TracIKSolver(config=config)
+    def _cartesian_path(self, waypoints, eef_step, max_joint_step_rad):
+        from dora_moveit.workflow.cartesian import cartesian_path
 
         if self._current_joints is None:
             raise RuntimeError("No joint state received yet.")
+        solver = self._dls_solver()
+        path = cartesian_path(solver.fk, solver, np.asarray(self._current_joints, dtype=float), waypoints,
+                              eef_step=eef_step, max_joint_step_rad=max_joint_step_rad)
+        self.last_error = path.reason
+        return path
 
-        # Start from current joint config
-        current_q = np.asarray(self._current_joints, dtype=float)
-        current_pos, current_rot = fk.compute_fk(current_q)
+    def plan_relative_path(self, dx, dy, dz, max_relative_step_m=0.10, eef_step=0.01, max_joint_step_rad=0.2):
+        """Plan a straight move of (dx, dy, dz) metres in the base frame, holding the tool orientation.
 
-        trajectory = [current_q.tolist()]
-        total_segments = len(waypoints)
-        completed_segments = 0
+        Refusals ("bad_params" for a non-finite move, or a ``max_relative_step_m``, ``eef_step`` or
+        ``max_joint_step_rad`` that is not a positive number, NaN included; "step_too_long" past
+        ``max_relative_step_m``) return the start with fraction 0.0 and set ``last_error``. An infinite limit
+        turns that limit off. A zero move returns the start with fraction 1.0.
+        """
+        from dora_moveit.workflow.cartesian import CartesianPath
 
-        for wp in waypoints:
-            wp = np.asarray(wp, dtype=float)
-            target_pos = wp[:3]
+        if self._current_joints is None:
+            raise RuntimeError("No joint state received yet.")
+        start = np.asarray(self._current_joints, dtype=float)
+        delta = np.array([dx, dy, dz], dtype=float)
+        positive = max_relative_step_m > 0 and eef_step > 0 and max_joint_step_rad > 0  # False for NaN
+        if not (np.all(np.isfinite(delta)) and positive):
+            self.last_error = "bad_params"
+            return CartesianPath([start.tolist()], 0.0, "bad_params", 0.0)
+        length = float(np.linalg.norm(delta))
+        if length > max_relative_step_m:
+            self.last_error = "step_too_long"
+            return CartesianPath([start.tolist()], 0.0, "step_too_long", 0.0)
+        if length == 0.0:
+            self.last_error = ""
+            return CartesianPath([start.tolist()], 1.0, "", 0.0)
+        position, _ = self._dls_solver().fk.compute_fk(start)
+        return self._cartesian_path([list(np.asarray(position, dtype=float) + delta)], eef_step,
+                                    max_joint_step_rad)
 
-            # Interpolate linearly in Cartesian space
-            dist = np.linalg.norm(target_pos - current_pos)
-            n_steps = max(int(np.ceil(dist / eef_step)), 1)
+    def shift_pose_target(self, dx, dy, dz, wait=True, timeout=30.0, max_relative_step_m=0.10):
+        """Move the tool by (dx, dy, dz) metres in the base frame (usually x forward, y left, z up), orientation
+        held. The move is planned and run here: no go() is needed afterwards.
 
-            segment_ok = True
-            for step in range(1, n_steps + 1):
-                alpha = step / n_steps
-                interp_pos = current_pos + alpha * (target_pos - current_pos)
-
-                # Solve IK using previous solution as seed
-                request = IKRequest(
-                    target_position=interp_pos,
-                    seed_joints=current_q.copy(),
-                )
-                result = ik_solver.solve(request)
-
-                if not result.success:
-                    print(f"[MoveGroup] Cartesian path IK failed at step {step}/{n_steps}, "
-                          f"error={result.error:.4f}")
-                    segment_ok = False
-                    break
-
-                current_q = result.joint_positions.copy()
-                trajectory.append(current_q.tolist())
-
-            if not segment_ok:
-                break
-
-            completed_segments += 1
-            current_pos = target_pos.copy()
-
-        fraction = completed_segments / total_segments if total_segments > 0 else 0.0
-        return trajectory, fraction
+        Returns True when the move was executed (or was zero); False when it was refused, could not be
+        planned, or failed to execute. ``last_error`` says why ("" after a success).
+        """
+        path = self.plan_relative_path(dx, dy, dz, max_relative_step_m=max_relative_step_m)
+        if path.fraction < 1.0:
+            self.last_error = path.reason
+            return False
+        if len(path.trajectory) < 2:
+            self.last_error = ""
+            return True
+        if not self.execute(path.trajectory, wait=wait, timeout=timeout):
+            self.last_error = "execution_failed"
+            return False
+        self.last_error = ""
+        return True
 
     def _send_trajectory_to_executor(self, trajectory):
-        """Send a pre-computed joint trajectory directly to the executor.
+        """Send a joint trajectory directly to the executor.
 
-        Used by compute_cartesian_path results. Sends the trajectory as a
-        flat float32 array (same format as the planner output) on the
-        'cartesian_trajectory' output, which must be connected to the
-        trajectory executor's 'trajectory' input in the dataflow YAML.
+        Used by execute() for every trajectory (from plan() or compute_cartesian_path()). Sends the
+        trajectory as a flat float32 array (same format as the planner output) on the
+        'cartesian_trajectory' output, which must be connected to the trajectory executor's
+        'cartesian_trajectory' input in the dataflow YAML. The metadata carries a fresh request_id, so
+        a stop() sent before it reaches the executor cancels it.
         """
         if not trajectory:
             return
 
         traj_flat = np.array(trajectory, dtype=np.float32).flatten()
+        rid = _next_request_id()
+        self._last_request_id = rid
+        self._exec_request_id = rid
         self._expected_exec_count += 1
         self._exec_done = False
         self._exec_success = False
         self._node.send_output(
             "cartesian_trajectory",
             pa.array(traj_flat, type=pa.float32()),
-            {"num_waypoints": len(trajectory), "num_joints": self._num_joints},
+            {"num_waypoints": len(trajectory), "num_joints": self._num_joints, "request_id": rid},
         )
 
     # ==================== Plan / Execute separately ==================== #
 
     def plan(self, joint_goal=None, timeout=10.0):
         """Plan a trajectory without executing.
+
+        The plan_request carries ``execute: false``: the executor ignores the planner's trajectory. Pass
+        the result to execute() to run it.
 
         Returns:
             Tuple of (success: bool, trajectory: list[list[float]]).
@@ -615,34 +725,19 @@ class MoveGroup(GateRequests):
         self._plan_done = False
         self._plan_trajectory = None
         self._plan_success = False
-        # Increment exec count: planner output auto-routes to executor via dataflow
-        self._expected_exec_count += 1
-
-        request = {
-            "start": np.asarray(self._current_joints, dtype=float).tolist(),
-            "goal": np.asarray(self._target_joints, dtype=float).tolist(),
-            "planner": self._planner_id,
-            "max_time": self._planning_time,
-        }
-        self._node.send_output("plan_request", _encode_json(request))
+        self._send_plan_request(execute=False)
 
         if not self._poll_until(lambda: self._plan_done, timeout=timeout):
             return False, []
 
         if self._plan_success and self._plan_trajectory:
-            traj = [wp.tolist() for wp in self._plan_trajectory]
-            self._plan_routed = True  # executor already has it via dataflow
-            return True, traj
+            return True, [wp.tolist() for wp in self._plan_trajectory]
         return False, []
 
     def execute(self, trajectory, wait=True, timeout=30.0):
-        """Execute a trajectory.
+        """Execute a trajectory (from plan() or compute_cartesian_path()).
 
-        For trajectories from plan(): executor already received it via
-        dataflow (planner→executor). This just waits for completion.
-
-        For trajectories from compute_cartesian_path(): sends trajectory
-        directly to executor via 'cartesian_trajectory' output.
+        Sends it to the executor on the 'cartesian_trajectory' output, with a fresh request id.
 
         Args:
             trajectory: The trajectory (list of joint configs).
@@ -655,16 +750,7 @@ class MoveGroup(GateRequests):
         if not trajectory:
             return False
 
-        if not self._plan_routed:
-            # Trajectory not from planner (e.g. compute_cartesian_path)
-            # Send it directly to the executor
-            self._send_trajectory_to_executor(trajectory)
-        else:
-            # Trajectory came from plan() → already in executor
-            self._exec_done = False
-            self._exec_success = False
-
-        self._plan_routed = False
+        self._send_trajectory_to_executor(trajectory)
 
         if not wait:
             return True

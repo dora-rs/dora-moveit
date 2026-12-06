@@ -29,7 +29,7 @@ def test_contracts_dir_is_in_the_package(monkeypatch):
 def test_contracts_found_from_any_cwd(tmp_path, monkeypatch):
     monkeypatch.delenv(CONTRACTS_ENV, raising=False)
     monkeypatch.chdir(tmp_path)
-    assert load_versions()["port_types"].version == (2, 0)
+    assert load_versions()["port_types"].version == (2, 1)
     load_arm_description(REF_ARM)
 
 
@@ -51,7 +51,7 @@ def test_versions_unchanged(monkeypatch):
     assert got == {
         "arm_description": ((1, 0), "969a59d006e3fd7d"),
         "package_manifest": ((1, 1), "114e901ced237dc0"),
-        "port_types": ((2, 0), "459f8cf714eb84d8"),
+        "port_types": ((2, 1), "459f8cf714eb84d8"),
         "arm_controller_contract": ((1, 0), "6eda66bc0df778ab"),
     }
 

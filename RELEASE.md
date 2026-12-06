@@ -1,5 +1,14 @@
 # Release Notes
 
+## 2026-12-05 — IK holds the orientation; relative moves; plans can be made without moving and cancelled in flight
+
+- **IK holds the orientation.** The IK node's default solver is now `dls`, a damped-least-squares solver that starts from the current joints and holds the tool orientation (`tracik`, `de` and `simple` stay selectable through `IK_SOLVER_TYPE`). `ik_request` also accepts 3 values (position only).
+- **Cartesian paths** use `dls` with a joint-jump guard. `MoveGroup.compute_cartesian_path` accepts 3, 6 or 7 values per waypoint and honours the orientation. New: `MoveGroup.plan_relative_path`, `shift_pose_target(dx, dy, dz)` (base frame, at most 0.10 m per call) and `last_error`.
+- **Plan request ids.** Planners copy `request_id` and `execute` into `plan_status` and the `trajectory` metadata. The executor ignores `execute: false`, and a `halt` can carry `cancel_through`, after which the executor never runs an id at or below it. `execution_status` reports the `request_id` of the trajectory last accepted. Port types go to 2.1 (see `contracts/CHANGELOG.md`); every new field is optional.
+- **Behaviour change: the orientation of a pose target is now matched.** An app that passed `[x, y, z, 0, 0, 0]` without meaning an orientation should pass `[x, y, z]` (to `set_pose_target`, `ik_request` or as a Cartesian waypoint); with `dls` the tool then keeps its current orientation. `MoveGroup.set_pose_target` now accepts 3 values (position only) besides 6 and 7; `compute_ik` refuses a seed with a 3-value pose (`ValueError`).
+- **Behaviour change: `plan()` no longer moves the arm.** It only plans; `execute()` always sends a `cartesian_trajectory`.
+- A stop now cancels plans still in flight, and the next motion after a stop or a failed plan no longer stalls. `stop()` and `estop()` end the motion `MoveGroup` waits for at once, as not succeeded (a plan still in the planner included), and a pose motion of `begin_motion_async()` no longer reports success before it runs. A NaN, zero or negative `max_joint_step_rad` or `max_relative_step_m` is refused (`bad_params`) instead of switching its guard off.
+
 ## 2026-12-05 — dora run gets exactly one SIGINT when the conformance runner is killed
 
 When the level 1 or level 2 runner was killed with SIGKILL, `dora run` could receive two SIGINTs: the kernel sends the parent-death signal on every reparenting and the runner is multi-threaded. dora-rs 1.1 exits at once on the second one, so an adapter node of a real arm could miss its graceful stop. Both runners now start `dora run` under a small single-threaded guard process that forwards exactly one SIGINT.

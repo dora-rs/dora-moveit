@@ -35,6 +35,8 @@ class IKResult:
     error: float  # Position error
     iterations: int
     message: str = ""
+    orientation_error: float = 0.0  # rad, the angle of R_goal @ R.T (solvers that report it)
+    reason: str = ""  # failure reason: "ik_no_solution", "ik_limits" or "bad_request"; "" on success
 
 
 class ForwardKinematics:

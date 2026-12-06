@@ -18,6 +18,7 @@ from dora_moveit.description.arm import load_arm_description
 REPO = Path(__file__).resolve().parents[2]
 REF_ARM_DESCRIPTION = REF_ARM_PACKAGE / "arms" / "ref_arm.arm.yaml"
 DUAL_DESCRIPTION = Path(__file__).resolve().parent / "fixtures" / "dual_ref_arm.arm.yaml"
+SIX_JOINT_DESCRIPTION = Path(__file__).resolve().parent / "fixtures" / "six_joint_arm.arm.yaml"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 if str(FIXTURES) not in sys.path:
     sys.path.insert(0, str(FIXTURES))  # my_arm_config for ROBOT_CONFIG_MODULE tests
@@ -42,6 +43,12 @@ def ref_arm_description_env(monkeypatch):
 def dual_description_env(monkeypatch):
     """ROBOT_DESCRIPTION = a two-chain description; returns its chain spec."""
     return _use_description(monkeypatch, DUAL_DESCRIPTION)
+
+
+@pytest.fixture
+def six_joint_description_env(monkeypatch):
+    """ROBOT_DESCRIPTION = a single-chain six-joint test arm (for the IK tests); returns its chain spec."""
+    return _use_description(monkeypatch, SIX_JOINT_DESCRIPTION)
 
 
 class FakeArrow:

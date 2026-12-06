@@ -1,0 +1,27 @@
+# Six-joint test arm for the IK tests: invented test values, not any real hardware.
+format: arm_description
+version: "1.0"
+name: six_joint_arm
+collision_margin: 0.015
+chains:
+  main:
+    mount: {parent: world, xyz: [0, 0, 0], rpy: [0, 0, 0]}
+    joints:
+      - {name: j1, type: revolute, lower: -2.9, upper: 2.9, velocity: 2.0, effort: 30.0, acceleration: 6.0,
+         origin: {xyz: [0, 0, 0.15], rpy: [0, 0, 0]}}
+      - {name: j2, type: revolute, lower: -2.0, upper: 2.0, velocity: 1.5, effort: 30.0, acceleration: 4.0,
+         origin: {xyz: [0, 0, 0.05], rpy: [-1.5708, 0, 0]}}
+      - {name: j3, type: revolute, lower: -2.5, upper: 2.5, velocity: 2.0, effort: 15.0, acceleration: 6.0,
+         origin: {xyz: [0, -0.25, 0], rpy: [0, 0, 0]}}
+      - {name: j4, type: revolute, lower: -2.9, upper: 2.9, velocity: 3.0, effort: 8.0, acceleration: 8.0,
+         origin: {xyz: [0, -0.2, 0], rpy: [1.5708, 0, 0]}}
+      - {name: j5, type: revolute, lower: -2.0, upper: 2.0, velocity: 3.0, effort: 8.0, acceleration: 8.0,
+         origin: {xyz: [0, 0, 0.05], rpy: [-1.5708, 0, 0]}}
+      - {name: j6, type: revolute, lower: -2.9, upper: 2.9, velocity: 3.0, effort: 5.0, acceleration: 8.0,
+         origin: {xyz: [0, -0.05, 0], rpy: [1.5708, 0, 0]}}
+    collision:
+      - {link: base, shape: sphere, size: [0.06]}
+    tool: {xyz: [0, 0, 0.08]}
+    named_poses:
+      home: [0.4, 0.2, 1.5, 0.4, -0.8, 1.5]
+      ready: [0.3, -0.1, -1.5, 0.1, -0.9, -1.7]

@@ -2,6 +2,27 @@
 
 ## 2026-12-05
 
+- **`port_types` 2.1** (was 2.0). Minor: optional fields only; a message without them behaves as before.
+  - `plan_request`: optional `request_id` (an int that keeps increasing for the whole life of the dataflow, across
+    every producer: the executor keeps one cancel watermark for all of them) and `execute` (default true; false
+    plans only). The planners copy both onto `plan_status`, a failure included, and onto the `trajectory`
+    metadata (`request_id` only when the request had one); a malformed value gets `plan_status`
+    `success: false` without them.
+  - `trajectory` and `cartesian_trajectory` metadata: `request_id`, `execute`. The executor ignores
+    `execute: false` and never runs a trajectory whose `request_id` is at or below a cancelled one.
+  - `stop_request` `{id, cancel_through?}`, `estop_request` `{reason, cancel_through?}`, `halt`
+    `{reason, cancel_through?}`: the gate passes an app's `cancel_through` (its newest plan request id) on in the
+    `halt`, so a plan still in the planner when the app stops never runs; `"cancel_through": null` is the same as
+    absent. The adapter's `stop` `{id}` and `estop` `{reason}` keep their 1.0 fields.
+  - `execution_status`: `request_id`, the id of the trajectory last accepted for execution (null without one).
+    `MoveGroup` waits for its own request id instead of counting executions, so a cancelled or failed plan does
+    not stall the next motion; it still counts when a status has no `request_id` or a null one.
+  - `ik_request` (single arm) also takes 3 values `[x, y, z]`: a position-only request; the `dls` solver holds
+    the orientation at the seed's, `tracik`, `de` and `simple` leave it free.
+- `arm_controller_contract` (1.0), `package_manifest` (1.1) and `arm_description` (1.0) are unchanged.
+- Not a versioned interface: the IK node's default solver is now `dls` (`IK_SOLVER_TYPE`; `tracik`, `de` and
+  `simple` stay selectable), so render ids change. `MoveGroup.plan()` plans only (`execute: false`);
+  `MoveGroup.execute()` sends the trajectory on `cartesian_trajectory`.
 - Location only: `versions.yaml` and `port_types.yaml` moved to `dora_moveit/dora_moveit/contracts/` (they ship
   inside the package). No interface version and no file content changed; the `doc:` path of `port_types` in
   `versions.yaml` follows the move.

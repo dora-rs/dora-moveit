@@ -9,10 +9,14 @@ clamped to it, and so are waypoints within that tolerance past the same limit of
 interpolated from that reading); further out, or past any other limit, the execution fails.
 It sends nothing until the first trajectory arrives.
 
-Inputs: ``trajectory``, ``cartesian_trajectory`` (float32 waypoints, metadata ``num_waypoints``, ``num_joints``;
-the chains concatenated in description order), ``arm_joint_state``, ``arm_status``, ``halt``, ``tick``.
+Inputs: ``trajectory``, ``cartesian_trajectory`` (float32 waypoints, metadata ``num_waypoints``, ``num_joints``
+and optionally ``request_id`` (int) and ``execute`` (bool, default true); the chains concatenated in description
+order), ``arm_joint_state``, ``arm_status``, ``halt`` (``{"reason"}``, optionally with ``cancel_through``: an int,
+every request id up to it is cancelled and never runs), ``tick``. A trajectory with ``execute`` false is a plan
+only and is ignored.
 Outputs: ``setpoint_out`` (setpoint mode, every tick while running) or ``trajectory_out`` (trajectory mode, once
-per execution), and ``execution_status`` (every tick).
+per execution), and ``execution_status`` (every tick; its ``request_id`` is that of the trajectory last accepted
+for execution, null before any or when it had none).
 
 Environment: ROBOT_DESCRIPTION (required), ARM_CONTROLLER_MODE, ARM_CONTROLLER_TIMING, EXEC_VELOCITY_SCALE,
 EXEC_ACCEL_SCALE, ARRIVAL_TOLERANCE, ARRIVAL_TIMEOUT_S, SETPOINT_EXPIRY_S, START_LIMIT_TOLERANCE
@@ -161,6 +165,8 @@ class TrajectoryExecutor:
         self._state = "idle"
         self._reason = ""
         self._hash: Optional[int] = None
+        self._request_id: Optional[int] = None  # of the trajectory last accepted for execution
+        self._cancel_through = -1  # request ids up to this one are cancelled; only grows
         self._path: Optional[TimedPath] = None
         self._t0: Optional[float] = None
         self._t = 0.0
@@ -195,12 +201,19 @@ class TrajectoryExecutor:
         self._state_error = None
         self._q, self._q_at = q, now
 
-    def on_trajectory(self, flat: np.ndarray, num_waypoints: int, num_joints: int, now: float) -> None:
+    def on_trajectory(self, flat: np.ndarray, num_waypoints: int, num_joints: int, now: float,
+                      request_id: Optional[int] = None, execute: bool = True) -> None:
+        if not execute:
+            print(f"[Executor] trajectory (request {request_id}) is a plan only; not executed")
+            return
+        if request_id is not None and request_id <= self._cancel_through:
+            print(f"[Executor] trajectory (request {request_id}) was cancelled; not executed")
+            return
         arr = np.asarray(flat, dtype=float).ravel()
         h = hash((arr.tobytes(), int(num_waypoints), int(num_joints)))
         if self._state in ACTIVE and h == self._hash:
             return  # the same trajectory again while it runs
-        self._begin(h)
+        self._begin(h, request_id)
 
         if num_joints != self.n or num_waypoints < 1 or arr.size != num_waypoints * num_joints:
             return self._end("failed", f"bad_trajectory:{num_waypoints}x{num_joints} waypoints, "
@@ -237,7 +250,9 @@ class TrajectoryExecutor:
         print(f"[Executor] {self._id} accepted: {len(self._path.waypoints)} waypoints, "
               f"{self._path.duration:.2f} s ({self.cfg.mode} mode)")
 
-    def on_halt(self, reason: str, now: float) -> None:
+    def on_halt(self, reason: str, now: float, cancel_through: Optional[int] = None) -> None:
+        if cancel_through is not None:
+            self._cancel_through = max(self._cancel_through, cancel_through)
         if self._state in ACTIVE:
             self._end("stopped", reason)
 
@@ -294,6 +309,7 @@ class TrajectoryExecutor:
         return {
             "is_executing": self._state in ACTIVE,
             "execution_count": self._count,
+            "request_id": self._request_id,
             "current_waypoint": current,
             "total_waypoints": total,
             "progress": progress,
@@ -305,10 +321,11 @@ class TrajectoryExecutor:
 
     # ------------------------------------------------------------ internals
 
-    def _begin(self, h: int) -> None:
+    def _begin(self, h: int, request_id: Optional[int]) -> None:
         if self._state in ACTIVE:
             print(f"[Executor] {self._id} replaced by a new trajectory")
         self._count += 1
+        self._request_id = request_id
         self._id = f"exec-{self._count}"
         self._state, self._reason, self._hash = "idle", "", h
         self._path, self._t0, self._t = None, None, 0.0
@@ -379,6 +396,18 @@ def _halt_reason(value) -> str:
     return "halt"
 
 
+def _halt_cancel(value) -> Optional[int]:
+    """The ``cancel_through`` of a ``halt`` message (an int >= 0), else None. Never raises."""
+    try:
+        d = json.loads(bytes(value.to_pylist()).decode("utf-8"))
+        c = d.get("cancel_through") if isinstance(d, dict) else None
+        if isinstance(c, int) and not isinstance(c, bool) and c >= 0:
+            return c
+    except Exception:  # noqa: BLE001 - a malformed halt still halts
+        pass
+    return None
+
+
 def _meta_int(metadata: Mapping, key: str, default: int) -> int:
     try:
         return int(metadata.get(key, default))
@@ -394,7 +423,11 @@ def handle_event(node, executor: TrajectoryExecutor, event: dict, now: float) ->
         metadata = event.get("metadata") or {}
         num_joints = _meta_int(metadata, "num_joints", executor.n)
         num_waypoints = _meta_int(metadata, "num_waypoints", len(flat) // max(num_joints, 1))
-        executor.on_trajectory(flat, num_waypoints, num_joints, now)
+        request_id = metadata.get("request_id")
+        if isinstance(request_id, bool) or not isinstance(request_id, int):
+            request_id = None
+        execute = metadata.get("execute", True) is not False
+        executor.on_trajectory(flat, num_waypoints, num_joints, now, request_id, execute)
     elif input_id == "arm_joint_state":
         try:
             executor.on_state(decode_state(event["value"]), now)
@@ -406,7 +439,7 @@ def handle_event(node, executor: TrajectoryExecutor, event: dict, now: float) ->
         except ContractError as exc:
             print(f"[Executor] arm_status ignored: {exc}")
     elif input_id == "halt":
-        executor.on_halt(_halt_reason(event["value"]), now)
+        executor.on_halt(_halt_reason(event["value"]), now, _halt_cancel(event["value"]))
     elif input_id == "tick":
         for port, msg in executor.tick(now):
             if port == "setpoint_out":

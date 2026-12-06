@@ -200,7 +200,7 @@ def test_core_env_is_pinned_against_the_shell(monkeypatch, tmp_path):
     assert nodes["arm_gate"]["env"] == {**base, "ARM_GATE_MODE": "local"}
     assert nodes["planning_scene"]["env"] == {**base, "ROBOT_CONFIG_MODULE": ""}
     assert nodes["planner"]["env"] == {**base, "PLANNER_TYPE": "simple", "ROBOT_CONFIG_MODULE": ""}
-    assert nodes["ik_solver"]["env"] == {**base, "IK_SOLVER_TYPE": "tracik", "ROBOT_CONFIG_MODULE": ""}
+    assert nodes["ik_solver"]["env"] == {**base, "IK_SOLVER_TYPE": "dls", "ROBOT_CONFIG_MODULE": ""}
     assert nodes["trajectory_executor"]["env"] == {
         **base, "ROBOT_CONFIG_MODULE": "", "ARM_CONTROLLER_MODE": "setpoint", "ARM_CONTROLLER_TIMING": "exact",
         "EXEC_VELOCITY_SCALE": "0.5", "EXEC_ACCEL_SCALE": "0.5",

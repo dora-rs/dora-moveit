@@ -5,9 +5,10 @@ trajectory from start to goal (no collision checking), so the dora-moveit2 stack
 runs in obstacle-free simulation without the OMPL Python bindings (which
 conda-forge ships C++-only). Matches the OMPL planner's dora I/O contract exactly:
 
-  in : plan_request   (uint8 JSON: {"start":[...], "goal":[...], "max_time":...})
-  out: plan_status    (uint8 JSON status dict, metadata {"success": bool})
-       trajectory     (flattened float32, metadata {"num_waypoints","num_joints"})
+  in : plan_request   (uint8 JSON: {"start":[...], "goal":[...], "max_time":..., optionally "request_id": int,
+                       "execute": bool})
+  out: plan_status    (uint8 JSON status dict, metadata {"success": bool}; carries request_id and execute)
+       trajectory     (flattened float32, metadata {"num_waypoints","num_joints","execute"} and "request_id")
 
 scene_update events are accepted and ignored (no collision model in this planner).
 """
@@ -19,6 +20,8 @@ import time
 import numpy as np
 import pyarrow as pa
 from dora import Node
+
+from dora_moveit.motion_planner.plan_ids import error_status, plan_ids, trajectory_metadata, with_ids
 
 DEFAULT_WAYPOINTS = 50
 
@@ -51,10 +54,22 @@ def main() -> None:
         input_id = event["id"]
 
         if input_id == "plan_request":
+            ids = None  # the request's ids, once read: a failure after that carries them
             try:
                 value = event["value"]
                 request_bytes = bytes(value.to_pylist()) if hasattr(value, "to_pylist") else bytes(value)
                 request_data = json.loads(request_bytes.decode("utf-8"))
+                try:
+                    ids = plan_ids(request_data)
+                except ValueError as exc:
+                    plan_count += 1
+                    status = error_status(plan_count, str(exc))
+                    node.send_output(
+                        "plan_status",
+                        pa.array(list(json.dumps(status).encode("utf-8")), type=pa.uint8()),
+                        metadata={"success": False},
+                    )
+                    continue
 
                 plan_count += 1
                 t0 = time.time()
@@ -68,7 +83,7 @@ def main() -> None:
                     "num_nodes": len(trajectory),
                     "message": "linear interpolation (simple planner)",
                 }
-                status_bytes = json.dumps(status).encode("utf-8")
+                status_bytes = json.dumps(with_ids(status, ids)).encode("utf-8")
                 node.send_output(
                     "plan_status",
                     pa.array(list(status_bytes), type=pa.uint8()),
@@ -78,13 +93,13 @@ def main() -> None:
                 node.send_output(
                     "trajectory",
                     pa.array(traj_flat, type=pa.float32()),
-                    metadata={"num_waypoints": len(trajectory), "num_joints": len(trajectory[0])},
+                    metadata=trajectory_metadata(len(trajectory), len(trajectory[0]), ids),
                 )
             except Exception as e:  # noqa: BLE001
                 import traceback
 
                 traceback.print_exc()
-                status = {"plan_id": plan_count, "success": False, "message": str(e)}
+                status = error_status(plan_count, str(e), ids)
                 node.send_output(
                     "plan_status",
                     pa.array(list(json.dumps(status).encode("utf-8")), type=pa.uint8()),

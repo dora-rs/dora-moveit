@@ -10,7 +10,7 @@ This is a pluggable IK solver - can be swapped with any IK implementation:
 - Machine Learning IK
 - External IK service
 
-Input: target_pose (6D: x, y, z, roll, pitch, yaw) or (7D: x, y, z, qw, qx, qy, qz)
+Input: target_pose (3D: x, y, z, orientation held at the seed's; 6D: x, y, z, roll, pitch, yaw; or 7D: x, y, z, qw, qx, qy, qz)
 Output: joint positions of the arm (one value per joint of the description's first chain)
 
 Dora Integration:
@@ -33,6 +33,7 @@ from dora_moveit.config import load_config
 from dora_moveit.config import is_dual_arm, get_arm_config
 from dora_moveit.controller.state_input import StateInput, description_from_env
 from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
+from dora_moveit.ik_solver.dls import DLSIKSolver
 from dora_moveit.ik_solver.advanced_ik_solver import TracIKSolver, DifferentialEvolutionIKSolver, IKRequest, IKResult
 
 
@@ -40,10 +41,19 @@ def _json_default(o):
     """Coerce numpy scalars/arrays so json.dumps can serialize IK status dicts
     (the solvers return numpy bools/floats that are not JSON-serializable)."""
     if isinstance(o, np.generic):
-        return o.item()
+        return _finite(o.item())
     if isinstance(o, np.ndarray):
-        return o.tolist()
+        return _finite(o.tolist())
     raise TypeError(f"Object of type {o.__class__.__name__} is not JSON serializable")
+
+
+def _finite(value):
+    """Strict JSON has no Infinity or NaN: a float that is not finite becomes None (null), at any depth."""
+    if isinstance(value, float):
+        return value if np.isfinite(value) else None
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return value
 
 
 class NumericalIKSolver:
@@ -258,7 +268,7 @@ class IKOperator:
     Dora operator for Inverse Kinematics.
 
     Inputs:
-        - ik_request: Target pose [x, y, z, roll, pitch, yaw] or [x, y, z, qw, qx, qy, qz]
+        - ik_request: Target pose [x, y, z], [x, y, z, roll, pitch, yaw] or [x, y, z, qw, qx, qy, qz]
         - joint_state: Current joint positions (for seeding)
 
     Outputs:
@@ -266,15 +276,18 @@ class IKOperator:
         - ik_status: JSON with success/error info
     """
 
-    def __init__(self, num_joints: int = 7, solver_type: str = "tracik"):
+    def __init__(self, num_joints: int = 7, solver_type: str = DEFAULT_SOLVER_TYPE):
         """
         Initialize IK operator.
 
         Args:
             num_joints: Number of joints
-            solver_type: "tracik" (default), "de" (differential evolution), or "simple"
+            solver_type: "dls" (default), "tracik", "de" (differential evolution), or "simple"
         """
-        if solver_type == "tracik":
+        if solver_type == "dls":
+            self.solver = DLSIKSolver()
+            print("[IK] Using DLS solver")
+        elif solver_type == "tracik":
             self.solver = TracIKSolver()
             print("[IK] Using TracIK solver (advanced)")
         elif solver_type == "de":
@@ -301,7 +314,7 @@ class IKOperator:
         Process an IK request.
         
         Args:
-            pose_data: Target pose array (6D or 7D)
+            pose_data: Target pose array (3D position only, 6D, 7D or 13D with seed joints)
             
         Returns:
             Tuple of (joint_solution or None, status_dict)
@@ -310,7 +323,12 @@ class IKOperator:
         
         # Parse pose (6D, 7D, or 13D with seed joints)
         seed = self.current_joints
-        if len(pose_data) == 13:
+        if len(pose_data) == 3:
+            # [x, y, z]: orientation held at the seed's
+            position = pose_data[:3]
+            orientation = None
+            orientation_type = "rpy"
+        elif len(pose_data) == 13:
             # [x, y, z, roll, pitch, yaw, seed_j1..seed_j7]
             position = pose_data[:3]
             orientation = pose_data[3:6]
@@ -329,7 +347,8 @@ class IKOperator:
         else:
             return None, {
                 "success": False,
-                "error": f"Invalid pose length: {len(pose_data)}. Expected 6, 7, or 13",
+                "reason": "bad_request",
+                "error": f"Invalid pose length: {len(pose_data)}. Expected 3, 6, 7 or 13",
                 "request_id": self.request_count
             }
 
@@ -346,11 +365,13 @@ class IKOperator:
         
         status = {
             "success": result.success,
-            "error": float(result.error),
+            "reason": result.reason,
+            "error": _finite(float(result.error)),
+            "orientation_error": _finite(float(result.orientation_error)),
             "iterations": result.iterations,
             "message": result.message,
             "request_id": self.request_count,
-            "target_position": position.tolist()
+            "target_position": _finite(np.asarray(position, dtype=float).tolist())
         }
         
         if result.success:
@@ -365,7 +386,7 @@ def main():
 
     node = Node()
     config = load_config()
-    # Solver selectable via IK_SOLVER_TYPE env (default "tracik" for back-compat).
+    # Solver selectable via IK_SOLVER_TYPE env (default "dls").
     # "de" / "simple" use the pure-numpy NumericalIKSolver — no tracikpy needed.
     solver_type = os.environ.get("IK_SOLVER_TYPE", DEFAULT_SOLVER_TYPE)
     ik_op = IKOperator(num_joints=config.NUM_JOINTS, solver_type=solver_type)

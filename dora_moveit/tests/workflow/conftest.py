@@ -28,6 +28,7 @@ class ScriptedNode:
     def __init__(self, events=()):
         self.events = list(events)
         self.sent = []  # (output_id, value)
+        self.sent_metadata = []  # the metadata of each send, in step with ``sent`` ({} when none was given)
         self.reply = None  # callable(output_id, value) -> list of events
 
     def next(self, timeout=0.1):
@@ -35,6 +36,7 @@ class ScriptedNode:
 
     def send_output(self, output_id, value, metadata=None):
         self.sent.append((output_id, value))
+        self.sent_metadata.append(dict(metadata or {}))
         if self.reply is not None:
             self.events.extend(self.reply(output_id, value) or [])
 

@@ -4,13 +4,17 @@
 Inputs: ``setpoint_in``, ``trajectory_in`` (from the executor), ``stop_request``, ``estop_request``,
 ``release_request``, ``arm_status`` (from the adapter), ``tick``.
 Outputs: ``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``release`` (to the adapter), ``halt``
-(to the executor, ``{"reason": str}``), ``gate_status``.
+(to the executor, ``{"reason": str}``, optionally with ``cancel_through``), ``gate_status``.
 
 Rules:
 - An estop latches the gate (local mode: an ``estop_request`` or an adapter status with ``estop``; external mode:
   the adapter status, and also an ``estop_request``, which is forwarded and latches at once). While latched,
   setpoints and trajectories are dropped and counted.
 - ``stop_request`` is forwarded with its id unchanged and also halts the executor; it does not latch.
+- A ``stop_request`` or ``estop_request`` may carry ``cancel_through`` (the app's newest plan request id); its
+  ``halt`` carries it on, so the executor never runs a plan of that app that was still in the planner. The adapter
+  gets ``stop {"id"}`` and ``estop {"reason"}`` only. A malformed ``stop_request`` is still a stop (id
+  ``malformed_stop``) and a malformed ``estop_request`` still an estop (``malformed_estop``), both without it.
 - Local mode: ``release_request`` is forwarded while latched; the gate unlatches when the adapter reports no
   ``estop`` and ``release`` done for that id. External mode: a release is not forwarded; the gate unlatches when
   the adapter's ``estop`` clears (the whole machine released it).
@@ -60,7 +64,6 @@ from dora_moveit.controller.messages import (
     Setpoint,
     Trajectory,
     chain_spec,
-    decode_estop,
     decode_request,
     decode_setpoint,
     decode_status,
@@ -69,6 +72,7 @@ from dora_moveit.controller.messages import (
     order_by_description,
     valid_expires_in,
 )
+from dora_moveit.safety.request_messages import decode_estop_request, decode_stop_request
 
 Outputs = List[Tuple[str, object]]
 MODE_CHOICES = ("local", "external")
@@ -76,6 +80,10 @@ STOP_ANSWER_MARGIN_S = 0.5
 MALFORMED_STOP = "malformed_stop"
 RESEND_S = 0.2       # interval of re-sending an estop or stop the adapter has not acknowledged
 _EPS = 1e-9
+
+
+def _halt(reason: str, cancel_through: Optional[int]) -> dict:
+    return {"reason": reason} if cancel_through is None else {"reason": reason, "cancel_through": cancel_through}
 
 
 class ArmGate:
@@ -178,15 +186,16 @@ class ArmGate:
 
     # ------------------------------------------------------------ requests
 
-    def on_estop_request(self, reason: str, now: float) -> Outputs:
+    def on_estop_request(self, reason: str, now: float, cancel_through: Optional[int] = None) -> Outputs:
         self._latch(reason)
         self._adapter_estop_seen = False
         self._estop_sent_at = now
-        return self._finish([("estop", {"reason": reason}), ("halt", {"reason": f"estop:{reason}"})], now)
+        return self._finish([("estop", {"reason": reason}), ("halt", _halt(f"estop:{reason}", cancel_through))],
+                            now)
 
-    def on_stop_request(self, id: str, now: float) -> Outputs:
+    def on_stop_request(self, id: str, now: float, cancel_through: Optional[int] = None) -> Outputs:
         self._forward_stop(id, now)
-        return self._finish([("stop", {"id": id}), ("halt", {"reason": f"stop:{id}"})], now)
+        return self._finish([("stop", {"id": id}), ("halt", _halt(f"stop:{id}", cancel_through))], now)
 
     def on_release_request(self, id: str, now: float) -> Outputs:
         out: Outputs = []
@@ -344,13 +353,14 @@ def handle_event(node, gate: ArmGate, event: dict, now: float) -> None:
             out = gate.note_invalid_input(input_id, str(exc), now)
     elif input_id == "stop_request":
         try:
-            sid = decode_request(event["value"])
+            sid, cancel = decode_stop_request(event["value"])
         except ContractError as exc:
             print(f"[Gate] malformed stop_request treated as a stop: {exc}")
-            sid = MALFORMED_STOP
-        out = gate.on_stop_request(sid, now)
+            sid, cancel = MALFORMED_STOP, None
+        out = gate.on_stop_request(sid, now, cancel)
     elif input_id == "estop_request":
-        out = gate.on_estop_request(decode_estop(event["value"]), now)  # never raises: bad message = estop
+        reason, cancel = decode_estop_request(event["value"])  # never raises: bad message = estop
+        out = gate.on_estop_request(reason, now, cancel)
     elif input_id == "release_request":
         try:
             out = gate.on_release_request(decode_request(event["value"]), now)
