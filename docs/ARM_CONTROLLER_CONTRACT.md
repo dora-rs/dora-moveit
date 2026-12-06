@@ -219,10 +219,10 @@ only. Items 19 to 22 apply only to an adapter that declares a gripper; their che
 | 16 | Upstream lost | The source of setpoints, trajectories or estop ends: still within `upstream_lost_s` | at rest by `upstream_lost_s` + 0.5 s after the source exits (includes Dora's InputClosed delivery) | `A8.upstream_lost` |
 | 17 | Link lost | `fault: link_lost` and a latched estop | — | review; real arm |
 | 18 | Motor behaviour on link loss | Hold or fall: declared by the package | — | review (see remaining risks) |
-| 19 | Gripper opens and closes | Only with a declared gripper: a command ends `reached` (a close may end `blocked`) for its id | answered within `ee_timeout_s`; at `reached`, gripper truth within 0.03 of the target (`reached_tol` 0.02 + 0.01) | `E1.open_close` |
-| 20 | Gripper holds on estop | Estop while the gripper closes: it holds where it is and never opens, also on a command sent while latched | gripper truth never more than 0.02 above its value when the estop was sent; range ≤ 0.02 from `confirmed` + 0.2 s on (at least 0.5 s observed) | `E2.estop_holds` |
-| 21 | Bad gripper commands refused | Out of range, non-finite, without an id, not JSON, effort out of range: refused whole, the gripper stays | each command with an id answered with that id and `fault` `end_effector_refused:*` within 0.5 s; gripper truth range ≤ 0.02 | `E3.malformed_refused` |
-| 22 | Gripper holds on stop | Stop while the gripper closes: it holds and never opens | as `E2.estop_holds` | `E4.stop_holds` |
+| 19 | Gripper opens and closes | Only with a declared gripper: a command ends `reached` (a close may end `blocked`) for its id | answered within `ee_timeout_s`; at `reached`, gripper truth within 0.03 of the target (`reached_tol` 0.02 + 0.01); at `blocked`, moved more than 0.02 toward the target since the command | `E1.open_close` |
+| 20 | Gripper holds on estop | Estop while the gripper closes: the command ends `failed` (`estop`), the gripper holds where it is and never opens; a command sent while latched is refused (`estop_latched`) | gripper truth never more than 0.02 above its value when the estop was sent; range ≤ 0.02 from `confirmed` + 0.2 s on (truth samples spanning at least 0.5 s); the latched command refused within 0.5 s | `E2.estop_holds` |
+| 21 | Bad gripper commands refused | Out of range, non-finite, without an id, not JSON, effort out of range: refused whole, the gripper stays | each command with an id answered with that id, `state: "failed"`, `target: null` and `fault` `end_effector_refused:*` within 0.5 s; gripper truth range ≤ 0.02 | `E3.malformed_refused` |
+| 22 | Gripper holds on stop | Stop while the gripper closes: the command ends `failed` (`stopped`), the gripper holds and never opens | as `E2.estop_holds` | `E4.stop_holds` |
 
 ## Remaining risks
 

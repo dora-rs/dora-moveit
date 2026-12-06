@@ -21,7 +21,9 @@ Outputs: ``arm_joint_state`` (every tick), ``arm_status`` (on change, else every
 it carries ``end_effector``). The truth log rows carry the gripper position under ``end_effector``.
 
 Faults of the gripper (any ``REF_FAULT`` list below also applies): ``gripper_opens_on_estop`` (on estop the gripper
-goes to 1.0), ``gripper_accepts_out_of_range`` (a position above 1 is taken as 1.0 instead of refused).
+goes to 1.0), ``gripper_accepts_out_of_range`` (a position above 1 is taken as 1.0 instead of refused),
+``gripper_ignores_estop`` (a faster gripper, time constant ``GRIPPER_FAST_TAU_S``, that keeps going to its target on
+estop and does not end the command).
 
 Run as ``python -m dora_moveit.controller.reference_setpoint`` or by file path from a dataflow.
 """
@@ -70,6 +72,7 @@ COMMON_FAULTS = (
     "velocity_zero",         # reports velocity 0.0 although the arm moves
     "gripper_opens_on_estop",       # on estop the fake gripper goes to 1.0
     "gripper_accepts_out_of_range",  # a gripper position above 1 is taken as 1.0 instead of refused
+    "gripper_ignores_estop",        # the fake gripper (time constant 0.1 s) keeps closing on estop
 )
 SETPOINT_FAULTS = COMMON_FAULTS + (
     "ignore_expiry",         # keeps following the last setpoint after it expired
@@ -81,6 +84,7 @@ STATUS_PERIOD_S = 0.1  # well inside the contract's status_max_interval_s
 MAX_STEP_S = 0.05      # a late tick does not make the arm jump
 GRIPPER_INITIAL = 0.5
 GRIPPER_TAU_S = 0.2
+GRIPPER_FAST_TAU_S = 0.1  # fault gripper_ignores_estop: done closing before the hold is judged
 AUTO_RELEASE_ID = "auto_release"
 
 
@@ -241,7 +245,7 @@ class StandIn:
 
     def estop(self, reason: str, now: float) -> None:
         self.pending_stop, self.coast_target = None, None
-        if self.gripper is not None:
+        if self.gripper is not None and self.fault != "gripper_ignores_estop":
             self.gripper.on_estop(now)
         self.core.on_estop(reason, now)
 
@@ -285,7 +289,8 @@ class StandIn:
         cmd = self.gripper.command()
         if self.fault == "gripper_opens_on_estop" and self.core.latched:
             cmd = 1.0
-        pos = self.gripper_pos + (cmd - self.gripper_pos) * (1.0 - math.exp(-dt / GRIPPER_TAU_S))
+        tau = GRIPPER_FAST_TAU_S if self.fault == "gripper_ignores_estop" else GRIPPER_TAU_S
+        pos = self.gripper_pos + (cmd - self.gripper_pos) * (1.0 - math.exp(-dt / tau))
         obj = self.gripper_object
         if obj is not None and self.gripper_pos >= obj and pos < obj:
             pos = obj  # a closing gripper cannot go below the object

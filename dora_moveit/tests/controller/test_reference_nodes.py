@@ -585,6 +585,17 @@ def test_stand_in_gripper_fault_opens_on_estop(tmp_path):
     assert rows[-1][1] > _ee_at(rows, 1.65) + 0.3
 
 
+def test_stand_in_gripper_fault_ignores_estop(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 3.0, fault="gripper_ignores_estop",
+            at=_closing(once(1.65, _ev("estop", encode_estop("op")))), extra_env=GRIPPER)
+    rows = _ee_truth(r)
+    assert 0.05 < _ee_at(rows, 1.65) < 0.5   # still closing at the estop, faster than the good one
+    assert rows[-1][1] < 0.02                 # and kept closing to the end
+    ee = r.statuses[-1][1].end_effector
+    assert (ee.id, ee.state, ee.fault) == ("c", "reached", None)
+    assert r.statuses[-1][1].estop is not None
+
+
 def test_stand_in_gripper_fault_accepts_out_of_range(tmp_path):
     bad = _ev("end_effector", u8(b'{"id": "x", "position": 1.5, "effort": null}'))
     good = Run(reference_setpoint, tmp_path, 1.0, at=once(0.1, bad), extra_env=GRIPPER)

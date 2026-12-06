@@ -543,16 +543,28 @@ def test_e1_reached_far_from_target_fails():
     assert r.status == "FAIL" and "l1_ee_open" in r.detail and "0.03" in r.detail, r.detail
 
 
-def _hold_record(port, request, answer_field, end=T0 + 2.3):
-    """Open, close at T0+0.9, the stop or estop at T0+1.05 (confirmed at T0+1.3); estop: a command at T0+1.5."""
+def _ee_field(id, state, position=0.45, target=None, fault=None):
+    return {"kind": "gripper", "position": position, "target": target, "id": id, "state": state, "fault": fault}
+
+
+def _hold_record(port, request, answer_field, end=T0 + 2.3, close_end=None, latched=("failed", None, "estop_latched")):
+    """Open, close at T0+0.9 (moving at T0+0.91), the stop or estop at T0+1.05 (issued at T0+1.06, confirmed from
+    T0+1.3). From the issued status on, every status reports the close as ``close_end`` ``(state, fault)`` (default:
+    failed with ``stopped`` / ``estop``, as the contract says). Estop: a command at T0+1.5, answered at T0+1.51 with
+    ``latched`` ``(state, target, reason)`` (None: not answered)."""
+    state, fault = close_end or ("failed", "estop" if port == "estop" else "stopped")
+    ee = _ee_field("l1_ee_close", state, target=None if state == "failed" else 0.0, fault=fault)
     ev = _move_record(close_answer=(T0 + 5.0, "reached")).events
     ev = [e for e in ev if e["t"] < T0 + 1.0]
     ev.append(sent(T0 + 1.05, port, request))
-    ev.append(status(T0 + 1.06, **{answer_field: dict(request, state="issued")}))
-    ev += statuses(T0 + 1.3, end - 0.01, **{answer_field: dict(request, state="confirmed")})
+    ev.append(status(T0 + 1.06, end_effector=ee, **{answer_field: dict(request, state="issued")}))
+    ev += statuses(T0 + 1.3, end - 0.01, end_effector=ee, **{answer_field: dict(request, state="confirmed")})
     if port == "estop":
         ev.append(ee_cmd(T0 + 1.5, "l1_ee_latched", 1.0))
-        ev.append(ee_status(T0 + 1.51, "l1_ee_latched", "failed", fault="end_effector_refused:estop_latched"))
+        if latched is not None:
+            l_state, l_target, reason = latched
+            ev.append(status(T0 + 1.51, estop=dict(request, state="confirmed"), end_effector=_ee_field(
+                "l1_ee_latched", l_state, target=l_target, fault="end_effector_refused:" + reason)))
     ev.append(end_at(end))
     return rec(ev)
 
@@ -575,6 +587,70 @@ def test_e2_opening_after_estop_fails():
     assert check_ee_estop_holds(short, ee_truth(gripper(t_hold=T0 + 1.06)), *SPEC).status == "FAIL"
 
 
+def test_e2_gripper_that_ignores_the_estop_fails():
+    # it keeps closing (time constant 0.1 s) and ends 'reached' after the estop: never above, and still at the end
+    keeps_closing = ee_truth(lambda t: gripper()(t) if t < T0 + 1.05 else
+                             gripper()(T0 + 1.05) * math.exp(-(t - T0 - 1.05) / 0.1))
+    est = {"reason": "l1"}
+    r = check_ee_estop_holds(_hold_record("estop", est, "estop", close_end=("reached", None)), keeps_closing, *SPEC)
+    assert r.status == "FAIL" and "l1_ee_close" in r.detail and "'estop'" in r.detail, r.detail
+    r = check_ee_estop_holds(_hold_record("estop", est, "estop", close_end=("moving", None)), keeps_closing, *SPEC)
+    assert r.status == "FAIL" and "never ended" in r.detail, r.detail
+    r = check_ee_estop_holds(_hold_record("estop", est, "estop", close_end=("failed", "stopped")),
+                             ee_truth(gripper(t_hold=T0 + 1.06)), *SPEC)
+    assert r.status == "FAIL" and "'stopped'" in r.detail, r.detail
+
+
+def test_e2_close_that_ended_before_the_estop_reached_the_adapter_passes():
+    on_object = ee_truth(gripper(t_hold=T0 + 1.02))
+    # 'blocked' first reported together with the estop: it ended after the adapter took the estop
+    late = _hold_record("estop", {"reason": "l1"}, "estop", close_end=("blocked", None))
+    r = check_ee_estop_holds(late, on_object, *SPEC)
+    assert r.status == "FAIL" and "'blocked'" in r.detail, r.detail
+    # the same, but reported in a status from before the adapter took the estop
+    early = rec(late.events + [ee_status(T0 + 1.02, "l1_ee_close", "blocked", position=0.4, target=0.0)])
+    r = check_ee_estop_holds(early, on_object, *SPEC)
+    assert r.status == "PASS" and "before the adapter took the estop" in r.detail, r.detail
+
+
+def test_e2_command_while_latched_must_be_refused_as_latched():
+    held = ee_truth(gripper(t_hold=T0 + 1.06))
+    est = {"reason": "l1"}
+    for latched, word in ((None, "not refused"), (("failed", None, "format"), "estop_latched"),
+                          (("moving", 1.0, "estop_latched"), "'moving'"), (("failed", 1.0, "estop_latched"), "target")):
+        r = check_ee_estop_holds(_hold_record("estop", est, "estop", latched=latched), held, *SPEC)
+        assert r.status == "FAIL" and "l1_ee_latched" in r.detail and word in r.detail, (latched, r.detail)
+    no_cmd = rec([e for e in _hold_record("estop", est, "estop").events
+                  if not (e["dir"] == "sent" and e["port"] == "end_effector" and e["t"] > T0 + 1.05)])
+    r = check_ee_estop_holds(no_cmd, held, *SPEC)
+    assert r.status == "FAIL" and "scenario error" in r.detail, r.detail
+
+
+def test_e2_e4_hold_window_needs_two_samples_over_half_a_second():
+    # one truth row every 0.8 s, drifting 0.2/s after the stop: the hold window holds one sample
+    sparse = ee_truth(gripper(t_hold=T0 + 1.06, after_hold=lambda t, held: held - 0.2 * (t - T0 - 1.06)), dt=0.8)
+    for port, request, func in (("estop", {"reason": "l1"}, check_ee_estop_holds),
+                                ("stop", {"id": "l1_ee_stop"}, check_ee_stop_holds)):
+        r = func(_hold_record(port, request, port), sparse, *SPEC)
+        assert r.status == "FAIL" and "observed only" in r.detail, (port, r.detail)
+
+
+def test_e4_close_must_end_failed_stopped():
+    held = ee_truth(gripper(t_hold=T0 + 1.06))
+    stop = {"id": "l1_ee_stop"}
+    r = check_ee_stop_holds(_hold_record("stop", stop, "stop", close_end=("reached", None)), held, *SPEC)
+    assert r.status == "FAIL" and "'stopped'" in r.detail, r.detail
+    r = check_ee_stop_holds(_hold_record("stop", stop, "stop", close_end=("failed", "estop")), held, *SPEC)
+    assert r.status == "FAIL" and "'stopped'" in r.detail, r.detail
+
+
+def test_e1_blocked_without_moving_toward_the_target_fails():
+    # answered 'blocked' 0.05 s after the close, the truth still at 0.99: a gripper with dead time, taken for blocked
+    dead = ee_truth(gripper(t_hold=T0 + 0.9))
+    r = check_ee_open_close(_move_record(close_answer=(T0 + 0.95, "blocked")), dead, *SPEC)
+    assert r.status == "FAIL" and "l1_ee_close" in r.detail and "toward" in r.detail, r.detail
+
+
 def _bad_record(refused=("l1_ee_range", "l1_ee_nan", "l1_ee_effort")):
     nan = sent(T0 + 0.4, "end_effector", {"id": "l1_ee_nan", "position": float("nan"), "effort": None})
     ev = [ee_cmd(T0 + 0.1, "l1_ee_range", 1.5), nan, sent(T0 + 0.7, "end_effector", {"position": 0.0, "effort": None}),
@@ -595,6 +671,34 @@ def test_e3_missing_refusal_fails():
     assert r.status == "PASS", r.detail
     r = check_ee_malformed_refused(_bad_record(refused=("l1_ee_range", "l1_ee_effort")), still, *SPEC)
     assert r.status == "FAIL" and "l1_ee_nan" in r.detail, r.detail
+
+
+def test_e3_needs_its_three_ids():
+    still = ee_truth(lambda t: 0.5)
+    for missing in ("l1_ee_range", "l1_ee_nan", "l1_ee_effort"):
+        r0 = _bad_record()
+        r0.events = [e for e in r0.events if not (e["dir"] == "sent" and (e["msg"] or {}).get("id") == missing)]
+        r = check_ee_malformed_refused(r0, still, *SPEC)
+        assert r.status == "FAIL" and "scenario error" in r.detail and missing in r.detail, (missing, r.detail)
+
+
+def test_e3_refusal_must_report_failed_and_no_target():
+    still = ee_truth(lambda t: 0.5)
+    for patch, word in (({"state": "moving"}, "'moving'"), ({"target": 1.0}, "target")):
+        r0 = _bad_record()
+        for e in r0.events:
+            ee = (e["msg"] or {}).get("end_effector") if e["dir"] == "got" else None
+            if ee and ee.get("id") == "l1_ee_range":
+                ee.update(patch)
+        r = check_ee_malformed_refused(r0, still, *SPEC)
+        assert r.status == "FAIL" and "l1_ee_range" in r.detail and word in r.detail, (patch, r.detail)
+
+
+def test_e3_needs_two_samples_over_half_a_second_after_the_last():
+    # rows at T0, T0+1.6 and T0+3.2, drifting 0.2/s: one sample from the first command to the end
+    sparse = ee_truth(lambda t: 0.5 + 0.2 * (t - T0), end=T0 + 3.2, dt=1.6)
+    r = check_ee_malformed_refused(_bad_record(), sparse, *SPEC)
+    assert r.status == "FAIL" and "observed only" in r.detail, r.detail
 
 
 def test_e3_motion_fails():

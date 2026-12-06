@@ -61,6 +61,7 @@ CASES: Sequence[Case] = (
     Case("gripper_object", "setpoint", "", None, True, (("REF_GRIPPER_OBJECT", "0.4"),)),  # the close ends blocked
     Case("gripper_opens_on_estop", "setpoint", "gripper_opens_on_estop", "E2.estop_holds", True),
     Case("gripper_accepts_out_of_range", "setpoint", "gripper_accepts_out_of_range", "E3.malformed_refused", True),
+    Case("gripper_ignores_estop", "setpoint", "gripper_ignores_estop", "E2.estop_holds", True),
 )
 
 

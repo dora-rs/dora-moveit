@@ -23,7 +23,7 @@ dora 1.1.
 | Command | What it does |
 |---|---|
 | `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)`. `--end-effector gripper`: the adapter drives a gripper; the gripper scenarios run after the mode's and the `E` checks judge them (without it they are SKIP; see "End effector"). `--confirm-each`: see "Running it for a real arm package" |
-| `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes, and the setpoint one with its fake gripper; every check PASS or SKIP) and against each of 11 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 9 minutes |
+| `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes, and the setpoint one with its fake gripper; every check PASS or SKIP) and against each of 12 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 9 minutes |
 
 Examples (the reference stand-ins on the reference arm):
 
@@ -152,10 +152,10 @@ the position at t.
 | `A6.estop_malformed` | `estop_bad` | As `A6.estop_two_step` |
 | `A7.limits_refused` | `limits` | The truth never passes a limit by more than 0.005 rad beyond how far its first sample was already past that limit (an arm resting on its hard stop reads past a limit before anything is commanded; per joint and limit, violation = (lower − q) − max(0, lower − q_start), likewise for upper). A first sample more than `start_limit_tolerance` (0.05 rad) past a limit is not excused: FAIL; within 0.5 s of the first command the refusal is reported: setpoint mode `fault` starting `setpoint_refused`; trajectory mode the trajectory's `execution` goes to `failed` without being `accepted` or `running` first (or a `setpoint_refused` / `trajectory_refused` fault) |
 | `A8.upstream_lost` | `upstream` | The truth is at rest from some time ≤ `upstream_lost_s` + 0.5 s after the probe's last recorded message (it exits then); the truth log must reach that far |
-| `E1.open_close` | `ee_move` | Each command is answered for its id with `reached` or `blocked` within `ee_timeout_s` of sending (the open, to 1.0, must be `reached`; `failed` is a FAIL); at a `reached` stamp the gripper truth is within 0.03 of the target (`reached_tol` 0.02 of the reference gripper + 0.01, `EE_REACHED_TOL` + `EE_REACHED_SLACK`) |
-| `E2.estop_holds` | `ee_estop` | The estop is `confirmed`; no gripper truth sample after the estop was sent is more than 0.02 (`EE_HOLD_EPS`) above the truth when it was sent (it never opens, not even on the command sent while latched); from the `confirmed` stamp + 0.2 s (`EE_SETTLE_S`) to the end the truth ranges over at most 0.02, with at least 0.5 s of truth there |
-| `E3.malformed_refused` | `ee_bad` | `l1_ee_range`, `l1_ee_nan` and `l1_ee_effort` (each command with a string id) are each answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) by an `arm_status.end_effector` with that id and a `fault` starting `end_effector_refused:`; the gripper truth ranges over at most 0.02 from the first command to the end, with at least 0.5 s of truth after the last |
-| `E4.stop_holds` | `ee_stop` | The stop is `confirmed`; never opens after the stop was sent and holds from `confirmed` + 0.2 s, as `E2.estop_holds` |
+| `E1.open_close` | `ee_move` | Each command is answered for its id with `reached` or `blocked` within `ee_timeout_s` of sending (the open, to 1.0, must be `reached`; `failed` is a FAIL); at a `reached` stamp the gripper truth is within 0.03 of the target (`reached_tol` 0.02 of the reference gripper + 0.01, `EE_REACHED_TOL` + `EE_REACHED_SLACK`); at a `blocked` stamp the truth has moved more than 0.02 (`EE_HOLD_EPS`) toward the target since the command was sent (a gripper that has not started moving is not blocked) |
+| `E2.estop_holds` | `ee_estop` | The estop is `confirmed`; the close (the last gripper command before the estop) ends `failed` with `fault: "estop"`, unless it was reported `reached` or `blocked` in a status without `estop` (it ended before the adapter took the estop); no gripper truth sample after the estop was sent is more than 0.02 (`EE_HOLD_EPS`) above the truth when it was sent (it never opens, not even on the command sent while latched); from the `confirmed` stamp + 0.2 s (`EE_SETTLE_S`) to the end the truth samples range over at most 0.02, and there are at least 2 of them, spanning at least 0.5 s (`EE_HOLD_MIN_S`); `l1_ee_latched` (sent while latched) is answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) with its id, `state: "failed"`, `target: null` and `fault: "end_effector_refused:estop_latched"` |
+| `E3.malformed_refused` | `ee_bad` | The record holds `l1_ee_range`, `l1_ee_nan` and `l1_ee_effort` (else FAIL as a scenario error); each command with a string id is answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) by an `arm_status.end_effector` with that id, `state: "failed"`, `target: null` and a `fault` starting `end_effector_refused:`; the gripper truth ranges over at most 0.02 from the first command to the end, with at least 2 truth samples spanning at least 0.5 s after the last command |
+| `E4.stop_holds` | `ee_stop` | The stop is `confirmed`; the close ends `failed` with `fault: "stopped"` (or was reported `reached` or `blocked` in a status without that stop's id); never opens after the stop was sent and holds from `confirmed` + 0.2 s, as `E2.estop_holds` |
 
 A check whose scenario did not produce a record or a truth log FAILs and names the scenario's `dora.log`.
 
@@ -170,7 +170,11 @@ not run).
 Not covered by L1 (review and real-arm work): restart while latched (item 12), setpoints refused for bad names or
 non-finite values (item 15: L1 sends only an out-of-limit value; `adapter_core` tests cover the others for the
 reference core), link loss (items 17, 18). For the gripper: an arm fault leaving it holding, a gripper hardware fault
-latching an estop, the gripper disabled at exit, and the effort actually applied.
+latching an estop, the gripper disabled at exit, the effort actually applied (and the grip kept while `blocked`), a
+newer command replacing a moving one, a refused command stopping a gripper that was moving (`ee_bad` sends its
+commands to a gripper at rest), the gripper holding when an upstream source is lost (`A8.upstream_lost` judges the
+arm only), and whether an adapter reports `blocked` correctly on its real hardware (dead time, slow measurements:
+`E1.open_close` only rejects a `blocked` that did not move toward the target).
 
 ## Selftest
 
@@ -187,9 +191,12 @@ latching an estop, the gripper disabled at exit, and the effort actually applied
 | `velocity_zero` | setpoint | `A2.velocity_honest` |
 | `gripper_opens_on_estop` | setpoint, gripper | `E2.estop_holds` |
 | `gripper_accepts_out_of_range` | setpoint, gripper | `E3.malformed_refused` |
+| `gripper_ignores_estop` | setpoint, gripper | `E2.estop_holds` |
 
 The gripper cases run the setpoint stand-in with its fake gripper (`REF_END_EFFECTOR=gripper`, first order with a
-0.2 s time constant, starting at 0.5) and `--end-effector gripper`. Two more good cases must have no FAIL:
+0.2 s time constant, starting at 0.5) and `--end-effector gripper`; `gripper_ignores_estop`'s gripper is faster
+(0.1 s), keeps closing on estop and never ends its command `failed`, so it is closed and still before the hold is
+judged. Two more good cases must have no FAIL:
 `good_setpoint_gripper`, and `gripper_object` (`REF_GRIPPER_OBJECT=0.4`, an object in the gripper: the close ends
 `blocked`).
 

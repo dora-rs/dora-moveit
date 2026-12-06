@@ -53,7 +53,9 @@ def test_gripper_cases():
     assert by_name["gripper_object"][1:] == ("setpoint", "", None, True, (("REF_GRIPPER_OBJECT", "0.4"),))
     assert by_name["gripper_opens_on_estop"].must_fail == "E2.estop_holds"
     assert by_name["gripper_accepts_out_of_range"].must_fail == "E3.malformed_refused"
-    assert all(by_name[n].end_effector for n in ("gripper_opens_on_estop", "gripper_accepts_out_of_range"))
+    assert by_name["gripper_ignores_estop"][1:] == ("setpoint", "gripper_ignores_estop", "E2.estop_holds", True, ())
+    assert all(by_name[n].end_effector
+               for n in ("gripper_opens_on_estop", "gripper_accepts_out_of_range", "gripper_ignores_estop"))
 
 
 def test_gripper_case_without_gripper_truth_is_not_evidence(tmp_path):

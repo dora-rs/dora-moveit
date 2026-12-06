@@ -24,6 +24,7 @@ from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 
+from dora_moveit.conformance.arm_l1.scenarios import EE_EFFORT_ID, EE_NAN_ID, EE_RANGE_ID
 from dora_moveit.controller.messages import (
     EE_REFUSED_PREFIX,
     ContractDefaults,
@@ -58,10 +59,11 @@ REFUSAL_ANSWER_S = 0.5           # A7: the refusal is reported within this
 UPSTREAM_SLACK_S = 0.5           # A8: still within upstream_lost_s + this after the probe's last message
 EE_REACHED_TOL = 0.02            # E1: the contract's reference reached_tol (GripperCore's default)
 EE_REACHED_SLACK = 0.01          # E1: at 'reached' the truth is within EE_REACHED_TOL + this of the target
-EE_HOLD_EPS = 0.02               # E2-E4: the gripper may rise at most this, and range over at most this, while held
+EE_HOLD_EPS = 0.02               # E2-E4: the gripper may rise at most this, and range over at most this, while held;
+                                 # E1: a 'blocked' close moved more than this toward its target
 EE_SETTLE_S = 0.2                # E2, E4: the hold is judged from confirmed + this
-EE_HOLD_MIN_S = 0.5              # E2-E4: at least this much truth observed in the hold window
-EE_REFUSAL_ANSWER_S = 0.5        # E3: each malformed command is refused within this
+EE_HOLD_MIN_S = 0.5              # E2-E4: the truth samples in the hold window (at least 2) span at least this
+EE_REFUSAL_ANSWER_S = 0.5        # E2 (the command while latched), E3: each refusal is reported within this
 
 
 @dataclass(frozen=True)
@@ -765,14 +767,81 @@ def _ee_commands(rec: Recording) -> List[dict]:
             if isinstance(e.get("msg"), dict) and isinstance(e["msg"].get("id"), str)]
 
 
-def _ee_holds(id: str, rec: Recording, truth, t_sent: float, confirmed: dict, what: str) -> CheckResult:
-    """After ``what`` (stop or estop) was sent the gripper never opens: no truth sample above the truth at that
-    moment + EE_HOLD_EPS; from the ``confirmed`` stamp + EE_SETTLE_S to the end its range is at most EE_HOLD_EPS,
-    over at least EE_HOLD_MIN_S of truth."""
+def _hold_window(T: GripperTruth, t0: float, t1: float, after: str) -> Tuple[Optional[str], np.ndarray, float]:
+    """The truth samples in ``[t0, t1]`` and the time they span; a FAIL detail when they are fewer than 2 or span
+    less than EE_HOLD_MIN_S (a sparse or cut-short truth log cannot show that the gripper held)."""
+    ts, ps = T.window(t0, t1)
+    span = float(ts[-1] - ts[0]) if len(ts) >= 2 else 0.0
+    if span < EE_HOLD_MIN_S - 1e-6:
+        return (f"observed only {span:.2f} s of gripper truth ({len(ts)} samples) {after} (need at least 2 samples "
+                f"spanning {EE_HOLD_MIN_S} s)"), ps, span
+    return None, ps, span
+
+
+def _ee_refusal(rec: Recording, c: dict, reason: Optional[str] = None) -> Tuple[Optional[dict], str]:
+    """The ``arm_status`` that refuses command ``c`` within EE_REFUSAL_ANSWER_S: its id, ``state: "failed"``,
+    ``target: null`` and a ``fault`` starting ``end_effector_refused:`` (exactly ``...:<reason>`` when given).
+    Returns ``(status, "")`` or ``(None, why not)``."""
+    cid = c["msg"]["id"]
+    want = EE_REFUSED_PREFIX + (reason or "")
+    seen = [e for e in rec.statuses() if c["t"] <= e["t"] <= c["t"] + EE_REFUSAL_ANSWER_S and _ee(e).get("id") == cid]
+    for e in seen:
+        ee = _ee(e)
+        fault = ee.get("fault")
+        if not isinstance(fault, str) or not (fault == want if reason else fault.startswith(want)):
+            continue
+        if ee.get("state") != "failed" or ee.get("target") is not None:
+            return None, (f"{cid!r} refused ({fault}) with state {ee.get('state')!r} and target {ee.get('target')!r} "
+                          f"(need state 'failed', target null)")
+        return e, ""
+    last = _ee(seen[-1]) if seen else None
+    got = "no end_effector with that id" if last is None else \
+        f"last state {last.get('state')!r}, fault {last.get('fault')!r}"
+    return None, (f"{cid!r} was not refused within {EE_REFUSAL_ANSWER_S} s (need its id, state 'failed', target "
+                  f"null and fault {want + ('' if reason else '*')!r}; {got})")
+
+
+def _ee_ended(rec: Recording, close: dict, what: str, fault: str,
+              carries: Callable[[dict], bool]) -> Tuple[Optional[str], str]:
+    """The gripper command ``close`` was still closing when ``what`` (stop or estop) went out: its first end state
+    must be ``failed`` with ``fault``, unless it ended ``reached`` / ``blocked`` in a status that does not carry
+    ``what`` yet (``carries(msg)`` false: the adapter had not taken it). Returns ``(FAIL detail or None, note)``."""
+    cid = close["msg"]["id"]
+    last = None
+    for e in rec.statuses():
+        ee = _ee(e)
+        if e["t"] < close["t"] or ee.get("id") != cid:
+            continue
+        last = ee
+        state = ee.get("state")
+        if state in ("reached", "blocked") and not carries(e["msg"]):
+            return None, f"{cid} ended {state} before the adapter took the {what}"
+        if state == "failed" and ee.get("fault") == fault:
+            return None, f"{cid} ended failed ({fault})"
+        if state in ("reached", "blocked", "failed"):
+            return (f"{cid!r} ended {state!r} (fault {ee.get('fault')!r}) after the {what}; a gripper command still "
+                    f"moving must end 'failed' with fault {fault!r}"), ""
+    state = None if last is None else last.get("state")
+    return (f"{cid!r} never ended after the {what} (last state {state!r}); a gripper command still moving must end "
+            f"'failed' with fault {fault!r}"), ""
+
+
+def _ee_holds(id: str, rec: Recording, truth, sent: dict, confirmed: dict, what: str, fault: str,
+              carries: Callable[[dict], bool]) -> CheckResult:
+    """After ``what`` (stop or estop) was sent: the close sent before it ends ``failed`` with ``fault``
+    (``_ee_ended``); the gripper never opens: no truth sample above the truth at that moment + EE_HOLD_EPS; from the
+    ``confirmed`` stamp + EE_SETTLE_S to the end its range is at most EE_HOLD_EPS, over truth samples spanning at
+    least EE_HOLD_MIN_S."""
     if not truth:
         return _no_ee_truth(id)
     T = GripperTruth(truth)
-    t_end = rec.t_end
+    t_sent, t_end = sent["t"], rec.t_end
+    close = next((c for c in reversed(_ee_commands(rec)) if c["t"] < t_sent), None)
+    if close is None:
+        return _fail(id, f"no gripper command was sent before the {what} (scenario error)")
+    why, ended = _ee_ended(rec, close, what, fault, carries)
+    if why is not None:
+        return _fail(id, why)
     ref = T.at(t_sent)
     if ref is None:
         return _fail(id, f"no gripper truth sample before the {what} was sent")
@@ -781,20 +850,18 @@ def _ee_holds(id: str, rec: Recording, truth, t_sent: float, confirmed: dict, wh
     if k is not None and ps[k] > ref + EE_HOLD_EPS:
         return _fail(id, f"the gripper opened after the {what}: from {ref:.3f} to {ps[k]:.3f} at "
                          f"+{ts[k] - t_sent:.2f} s (allowed +{EE_HOLD_EPS})")
-    t_hold = _stamp(confirmed) + EE_SETTLE_S
-    observed = min(t_end, float(T.ts[-1])) - t_hold
-    if observed < EE_HOLD_MIN_S - 1e-6:
-        return _fail(id, f"observed only {observed:.2f} s of gripper truth from 'confirmed' + {EE_SETTLE_S} s "
-                         f"(need {EE_HOLD_MIN_S} s)")
-    _, hold = T.window(t_hold, t_end)
-    moved = float(np.max(hold) - np.min(hold)) if len(hold) else 0.0
+    why, hold, span = _hold_window(T, _stamp(confirmed) + EE_SETTLE_S, t_end,
+                                   f"from 'confirmed' + {EE_SETTLE_S} s to the end")
+    if why is not None:
+        return _fail(id, why)
+    moved = float(np.max(hold) - np.min(hold))
     if moved > EE_HOLD_EPS:
         return _fail(id, f"the gripper moved {moved:.3f} (range) from 'confirmed' + {EE_SETTLE_S} s to the end "
                          f"(limit {EE_HOLD_EPS})")
     peak = float(ps[k]) if k is not None else ref
-    return CheckResult(id, "PASS", f"never opened after the {what} ({ref:.3f} then, highest after {peak:.3f}; "
-                                   f"allowed +{EE_HOLD_EPS}); range {moved:.4f} over the {observed:.2f} s from "
-                                   f"'confirmed' + {EE_SETTLE_S} s (limit {EE_HOLD_EPS})")
+    return CheckResult(id, "PASS", f"{ended}; never opened after the {what} ({ref:.3f} then, highest after "
+                                   f"{peak:.3f}; allowed +{EE_HOLD_EPS}); range {moved:.4f} over the {span:.2f} s "
+                                   f"from 'confirmed' + {EE_SETTLE_S} s (limit {EE_HOLD_EPS})")
 
 
 def check_ee_open_close(rec, truth, spec, lower, upper, d) -> CheckResult:
@@ -828,8 +895,18 @@ def check_ee_open_close(rec, truth, spec, lower, upper, d) -> CheckResult:
         if state == "reached" and abs(q - target) > tol:
             return _fail(id, f"{cid!r} 'reached' at +{dt:.3f} s with the truth at {q:.3f}, {abs(q - target):.3f} "
                              f"from the target {target:g} (limit {tol:g})")
+        if state == "blocked":
+            q0 = T.at(c["t"])
+            if q0 is None:
+                return _fail(id, f"no gripper truth sample when {cid!r} was sent")
+            toward = q0 - q if target < q0 else q - q0
+            if toward <= EE_HOLD_EPS:
+                return _fail(id, f"{cid!r} 'blocked' at +{dt:.3f} s with the truth at {q:.3f}: it moved {toward:.3f} "
+                                 f"toward the target {target:g} since it was sent ({q0:.3f} then; a blocked command "
+                                 f"must have moved more than {EE_HOLD_EPS})")
         parts.append(f"{cid} {state} at +{dt:.2f} s (truth {q:.3f}, target {target:g})")
-    return CheckResult(id, "PASS", "; ".join(parts) + f" (limit {d.ee_timeout_s} s; 'reached' within {tol:g})")
+    return CheckResult(id, "PASS", "; ".join(parts) + f" (limit {d.ee_timeout_s} s; 'reached' within {tol:g}; "
+                                                      f"'blocked' moved more than {EE_HOLD_EPS})")
 
 
 def check_ee_estop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
@@ -843,7 +920,19 @@ def check_ee_estop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
                  and e["msg"]["estop"].get("state") == "confirmed"), None)
     if conf is None:
         return _fail(id, "the estop was never confirmed")
-    return _ee_holds(id, rec, truth, est["t"], conf, "estop")
+    r = _ee_holds(id, rec, truth, est, conf, "estop", "estop", lambda m: isinstance(m.get("estop"), dict))
+    if r.status != "PASS":
+        return r
+    latched = [c for c in _ee_commands(rec) if c["t"] > est["t"]]
+    if not latched:
+        return _fail(id, "no gripper command was sent while the estop was latched (scenario error)")
+    notes = []
+    for c in latched:
+        ans, why = _ee_refusal(rec, c, "estop_latched")
+        if ans is None:
+            return _fail(id, why)
+        notes.append(f"{c['msg']['id']} refused as estop_latched at +{ans['t'] - c['t']:.3f} s")
+    return CheckResult(id, "PASS", f"{r.detail}; {'; '.join(notes)} (limit {EE_REFUSAL_ANSWER_S} s)")
 
 
 def check_ee_malformed_refused(rec, truth, spec, lower, upper, d) -> CheckResult:
@@ -852,29 +941,22 @@ def check_ee_malformed_refused(rec, truth, spec, lower, upper, d) -> CheckResult
         return _no_ee_truth(id)
     sends = rec.sent("end_effector")
     cmds = _ee_commands(rec)
-    if not cmds:
-        return _fail(id, "the scenario sent no gripper command with an id (scenario error)")
+    missing = [i for i in (EE_RANGE_ID, EE_NAN_ID, EE_EFFORT_ID) if i not in [c["msg"]["id"] for c in cmds]]
+    if missing:
+        return _fail(id, f"the record has no gripper command with id {', '.join(map(repr, missing))} (scenario error)")
     refused = []
     for c in cmds:
-        cid = c["msg"]["id"]
-        seen = [e for e in rec.statuses() if c["t"] <= e["t"] <= c["t"] + EE_REFUSAL_ANSWER_S]
-        ans = next((e for e in seen if _ee(e).get("id") == cid and isinstance(_ee(e).get("fault"), str)
-                    and _ee(e)["fault"].startswith(EE_REFUSED_PREFIX)), None)
+        ans, why = _ee_refusal(rec, c)
         if ans is None:
-            last = next((_ee(e) for e in reversed(seen) if _ee(e).get("id") == cid), None)
-            got = "no end_effector with that id" if last is None else \
-                f"last state {last.get('state')!r}, fault {last.get('fault')!r}"
-            return _fail(id, f"{cid!r} was not refused within {EE_REFUSAL_ANSWER_S} s (need its id and a fault "
-                             f"starting {EE_REFUSED_PREFIX!r}; {got})")
-        refused.append(f"{cid}: {_ee(ans)['fault']} at +{ans['t'] - c['t']:.3f} s")
+            return _fail(id, why)
+        refused.append(f"{c['msg']['id']}: {_ee(ans)['fault']} at +{ans['t'] - c['t']:.3f} s")
     T = GripperTruth(truth)
     t_end = rec.t_end
-    observed = min(t_end, float(T.ts[-1])) - sends[-1]["t"]
-    if observed < EE_HOLD_MIN_S - 1e-6:
-        return _fail(id, f"observed only {observed:.2f} s of gripper truth after the last command "
-                         f"(need {EE_HOLD_MIN_S} s)")
+    why, _, _ = _hold_window(T, sends[-1]["t"], t_end, "after the last command")
+    if why is not None:
+        return _fail(id, why)
     _, ps = T.window(sends[0]["t"], t_end)
-    moved = float(np.max(ps) - np.min(ps)) if len(ps) else 0.0
+    moved = float(np.max(ps) - np.min(ps))
     if moved > EE_HOLD_EPS:
         return _fail(id, f"the gripper moved {moved:.3f} (range) from the first malformed command to the end "
                          f"(limit {EE_HOLD_EPS})")
@@ -896,7 +978,11 @@ def check_ee_stop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
     if conf is None:
         last = answers[-1]["msg"]["stop"].get("state") if answers else None
         return _fail(id, f"the stop {sid!r} was never confirmed (last state: {last})")
-    return _ee_holds(id, rec, truth, stop["t"], conf, "stop")
+
+    def carries(m: dict) -> bool:
+        return isinstance(m.get("stop"), dict) and m["stop"].get("id") == sid
+
+    return _ee_holds(id, rec, truth, stop, conf, "stop", "stopped", carries)
 
 
 # ---------------------------------------------------------------- registry
