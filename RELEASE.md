@@ -7,7 +7,6 @@
 - **Client.** `dora-moveit-arm` and `dora_moveit.tools.arm_client` (standard library only): `ArmClient`, a method per command, `wait_motion`. The command exits 0 when the command is accepted (with `--wait`, when the motion succeeded), 1 when it is rejected or the motion ended otherwise, and 2 when there is no reply.
 - **`dora-moveit-check arm-api`.** A new conformance subcommand that runs the interface end to end on an arm's sim adapter and on a fake adapter with the app port off. It exercises each path once, untimed, before its timed checks. It is separate from `check --level 2`, so no package's level changes.
 - **`MoveGroup`.** `begin_motion_async(..., execute=False)` plans without moving; new `plan_result()`, `execution_result()` and `gate_status()`; `release(wait=False)`. A stop or an estop also ends a plan-only request that is still in the planner, and late IK answers of a dropped motion are ignored.
-- **Adapters.** While a stop is `issued`, an adapter drops setpoints and trajectories: they are not followed, not refused, and do not end the stop. Before, a setpoint that arrived then ended the stop as `failed` at once. Inputs can arrive out of order, so such a message may have been sent before the stop. Nothing on the wire changes.
 - **Versions.** `arm_api` 1.0 is new. `arm_controller_contract` stays 1.1, `package_manifest` 1.2 and `port_types` 2.2; nothing on the wire changes. Flows without a gripper render exactly as before.
 
 ## 2026-12-05 — An end effector: a gripper in the arm controller contract 1.1
