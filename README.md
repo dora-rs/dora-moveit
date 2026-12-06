@@ -95,6 +95,8 @@ group.go([1.57, -0.785, 1.57, -1.57, -1.57, 0.0], wait=True)
 # 3. Cartesian pose goal (IK solved internally; the orientation is matched)
 group.set_pose_target([0.35, -0.25, 0.20, 0, 0, 0])   # x, y, z, roll, pitch, yaw
 group.go(wait=True)
+group.set_pose_target([0.35, -0.20, 0.20])   # x, y, z only: with the default dls solver the tool keeps its orientation
+group.go(wait=True)
 
 # 4. Cartesian path (straight line in workspace). Waypoints take 3 (position),
 #    6 (position and roll/pitch/yaw) or 7 (position and quaternion) values; the orientation is honoured.

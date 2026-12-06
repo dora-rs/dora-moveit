@@ -514,14 +514,16 @@ class MoveGroup(GateRequests):
     # ==================== Pose-space motion ==================== #
 
     def set_pose_target(self, pose):
-        """Set end-effector pose target (IK solved internally on go()).
+        """Set end-effector pose target (IK solved on go() or begin_motion_async()).
 
         Args:
-            pose: [x,y,z,r,p,y] (6D) or [x,y,z,qw,qx,qy,qz] (7D).
+            pose: [x,y,z] (position only), [x,y,z,r,p,y] (6D) or [x,y,z,qw,qx,qy,qz] (7D). With 3 values the
+                ik_request carries the position only: the default ``dls`` solver keeps the tool's current
+                orientation; with ``tracik``, ``de`` or ``simple`` the orientation is free.
         """
         pose = np.asarray(pose, dtype=float)
-        if len(pose) not in (6, 7):
-            raise ValueError(f"Pose must be 6 or 7 elements, got {len(pose)}")
+        if len(pose) not in (3, 6, 7):
+            raise ValueError(f"Pose must have 3, 6 or 7 values, got {len(pose)}")
         self._target_pose = pose.copy()
         self._target_joints = None
 
@@ -533,12 +535,18 @@ class MoveGroup(GateRequests):
     def compute_ik(self, pose, seed=None, timeout=5.0):
         """Compute inverse kinematics without planning/executing.
 
+        ``pose`` takes 3 (position only), 6 or 7 values, as set_pose_target(). ``seed`` (joint values) goes with
+        a 6-value pose; a 7-value pose is sent without it, and a 3-value pose with a seed raises ValueError (the
+        IK node has no message for it).
+
         Returns:
-            List of 7 joint angles, or None if IK failed.
+            List of joint angles, or None if IK failed.
         """
         pose = np.asarray(pose, dtype=np.float32)
 
         if seed is not None:
+            if len(pose) == 3:
+                raise ValueError("a seed needs a 6- or 7-value pose")
             seed = np.asarray(seed, dtype=np.float32)
             if len(pose) == 6:
                 data = np.concatenate([pose, seed])
