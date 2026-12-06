@@ -53,6 +53,7 @@ def test_versions_unchanged(monkeypatch):
         "package_manifest": ((1, 2), "7c42472eb68f8f4a"),
         "port_types": ((2, 2), "459f8cf714eb84d8"),
         "arm_controller_contract": ((1, 1), "106d1bd3564bae1a"),
+        "arm_api": ((1, 0), None),
     }
 
 

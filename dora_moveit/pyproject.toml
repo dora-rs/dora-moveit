@@ -16,6 +16,7 @@ dependencies = [
 [project.scripts]
 dora-moveit-render = "dora_moveit.render.cli:main"
 dora-moveit-check = "dora_moveit.conformance.cli:main"
+dora-moveit-arm = "dora_moveit.tools.arm_client:main"
 
 [project.optional-dependencies]
 dev = ["pytest >= 7.0", "ruff >= 0.9.0"]
@@ -35,4 +36,5 @@ dora_moveit = [
     "conformance/ref_arm_package/arms/*.yaml",
     "conformance/ref_arm_package/sim/*.xml",
     "conformance/ref_arm_package/apps/*.py",
+    "arm_api/arm_command_package/*.yaml",
 ]
