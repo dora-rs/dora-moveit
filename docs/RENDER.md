@@ -56,7 +56,7 @@ on stderr; 1 the files could not be written.
   this core renders with). The nodes that call `load_config()` (planning scene, planner, IK, executor, and an
   app with `uses: [move_group]`, whose MoveGroup calls it too) get `ROBOT_CONFIG_MODULE: ""`, which counts as
   unset; such an app may not set it itself. The rest: `ARM_GATE_MODE: local`, `PLANNER_TYPE`,
-  `IK_SOLVER_TYPE` (its default, `tracik`), and on the executor `ARM_CONTROLLER_MODE`, `ARM_CONTROLLER_TIMING`,
+  `IK_SOLVER_TYPE` (its default, `dls`), and on the executor `ARM_CONTROLLER_MODE`, `ARM_CONTROLLER_TIMING`,
   `EXEC_VELOCITY_SCALE`, `EXEC_ACCEL_SCALE` and all four tolerance variables. These take the executor's own
   defaults (`ExecutorConfig.from_env`; contract `DEFAULTS` for the tolerances) with the adapter's `tolerances`
   applied (`arrival_tolerance` → `ARRIVAL_TOLERANCE`, `arrival_timeout_s` → `ARRIVAL_TIMEOUT_S`,

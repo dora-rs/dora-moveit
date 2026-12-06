@@ -72,7 +72,7 @@ types:
     unit: m, rad
     producers: [workflow.move_group]
     consumers: [ik_solver.ik_op]
-    note: "single arm: float32 [x,y,z,r,p,y] or [x,y,z,qw,qx,qy,qz]; dual arm: JSON per chain"
+    note: "single arm: float32 [x,y,z] (orientation held at the seed's), [x,y,z,r,p,y] or [x,y,z,qw,qx,qy,qz]; dual arm: JSON per chain"
   - name: ik_solution/v1
     encoding: float32[]
     metadata: [encoding, success, dual]
