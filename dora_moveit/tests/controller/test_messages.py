@@ -322,6 +322,14 @@ def test_end_effector_id_is_best_effort():
 def test_status_without_end_effector_encodes_as_in_1_0():
     st = _status()
     assert "end_effector" not in json.loads(bytes(encode(st).to_pylist()))
+    # the bytes the 1.0 encoder gave for this status (every field set), unchanged
+    st = ArmStatus(1.5, "1.0", "trajectory", "exact", True, EstopState("op", "issued"), Ack("s1", "confirmed"),
+                   Ack("r1", "done"), ExecState("x1", "running", ""), "overtemp")
+    assert bytes(encode(st).to_pylist()) == (
+        b'{"stamp":1.5,"contract":"1.0","mode":"trajectory","timing":"exact","enabled":true,'
+        b'"estop":{"reason":"op","state":"issued"},"stop":{"id":"s1","state":"confirmed"},'
+        b'"release":{"id":"r1","state":"done"},"execution":{"id":"x1","state":"running","reason":""},'
+        b'"fault":"overtemp"}')
 
 
 def test_status_with_end_effector_round_trip():

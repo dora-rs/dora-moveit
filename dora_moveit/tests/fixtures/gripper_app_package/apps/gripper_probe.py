@@ -32,7 +32,9 @@ def main() -> int:
         result["error"] = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
         code = 1
-    out.write_text(json.dumps(result), encoding="utf-8")
+    tmp = out.with_name(out.name + ".tmp")  # the test polls for the file: it appears whole or not at all
+    tmp.write_text(json.dumps(result), encoding="utf-8")
+    os.replace(tmp, out)
     return code
 
 
