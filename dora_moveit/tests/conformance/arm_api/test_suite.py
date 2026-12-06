@@ -1,4 +1,5 @@
-"""The arm_api suite without dora: rendering, adapter choice, ports, SKIPs, the paired request and the command line."""
+"""The arm_api suite without dora: rendering, adapter choice, ports, SKIPs, the paired request, the warm-up and
+the command line."""
 
 import json
 import shutil
@@ -12,7 +13,8 @@ import yaml
 
 from dora_moveit.conformance import REF_ARM_PACKAGE
 from dora_moveit.conformance.arm_api import suite
-from dora_moveit.conformance.arm_api.checks import ARM_API_IDS
+from dora_moveit.arm_api.capabilities import commandable_chain
+from dora_moveit.conformance.arm_api.checks import API_TIMEOUT_S, ARM_API_IDS, MOTION_IDS, WARM_UP_TIMEOUT_S
 from dora_moveit.description.package import load_package
 from dora_moveit.tools.arm_client import ArmApiError, ArmClient
 
@@ -105,6 +107,16 @@ def test_everything_skips_without_adapters(tmp_path, monkeypatch):
     assert rep["arm"] == "ref_arm" and rep["checks"] == out["checks"]
 
 
+def test_stop_dataflow_interrupts_a_running_process():
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ended = suite.stop_dataflow(proc)
+    assert ended["stopped"] == "interrupt" and ended["exit_code"] is not None
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    assert suite.stop_dataflow(done) == {"exit_code": 0, "stopped": "self"}
+
+
 def _silent():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1", 0))
@@ -161,6 +173,173 @@ def test_request_pair_without_a_reply_raises():
             suite.request_pair(silent.getsockname()[1], ("stop", {}), ("stop", {}), timeout=0.2)
     finally:
         silent.close()
+
+
+class _FakeApp:
+    """Enough of arm_command's operator port for the warm-up: a plan-only motion ends at once, a real one is planning,
+    then executing, and ends when stopped (or after a few polls); a gripper motion ends on the next poll;
+    stop, estop and release act on the gate at once. Every request is kept in ``log``."""
+
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.log, self.records = [], {}
+        self.arm, self.grip = None, None
+        self.gate = {"latched": False, "stop": None, "estop_state": None}
+        self.stops = 0
+        self.running = True
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.running = False
+        self.thread.join(5.0)
+        self.sock.close()
+
+    def _serve(self):
+        while self.running:
+            try:
+                data, sender = self.sock.recvfrom(65536)
+            except socket.timeout:
+                continue
+            req = json.loads(data)
+            reply = {"v": 1, "id": req["id"], "ok": True, "result": "ok", **self._handle(req)}
+            self.sock.sendto(json.dumps(reply).encode(), sender)
+
+    def _record(self, req, resource):
+        plan_only = bool(req.get("plan_only"))
+        rec = {"motion_id": req["motion_id"], "cmd": req["cmd"], "resource": resource,
+               "state": "SUCCEEDED" if plan_only else "ACTIVE", "phase": "done" if plan_only else "planning",
+               "plan_only": plan_only, "executed": False, "reason": "", "polls": 0}
+        self.records[rec["motion_id"]] = rec
+        return rec
+
+    def _advance(self):
+        rec = self.arm
+        if rec is not None and rec["state"] == "ACTIVE":
+            rec["polls"] += 1
+            if rec["polls"] >= 2:
+                rec["phase"], rec["executed"] = "executing", True
+            if rec["polls"] >= 50:
+                rec["state"], rec["phase"] = "SUCCEEDED", "done"
+        if self.grip is not None and self.grip["state"] == "ACTIVE":
+            self.grip.update(state="SUCCEEDED", phase="done", result="reached")
+
+    def _handle(self, req):
+        self.log.append(req)
+        cmd = req["cmd"]
+        if cmd == "status":
+            self._advance()
+            return {"status": {"joints": {"names": ["j1", "j2", "j3", "j4"], "positions": [0.0, 0.0, 0.0, 0.0]},
+                               "tool_pose": {"position": [0.12, 0.0, 0.7], "orientation": [0.0, 0.0, 0.0, 1.0]},
+                               "motion": self.arm, "gripper_motion": self.grip, "gate": dict(self.gate)}}
+        if cmd == "motion":
+            self._advance()
+            return {"motion": self.records.get(req["motion_id"])}
+        if cmd in ("move_named", "move_joints", "move_pose"):
+            self.arm = self._record(req, "arm")
+            return {"motion_id": req["motion_id"]}
+        if cmd.startswith("gripper"):
+            self.grip = self._record(req, "gripper")
+            return {"motion_id": req["motion_id"]}
+        if cmd == "stop":
+            for rec in (self.arm, self.grip):
+                if rec is not None and rec["state"] == "ACTIVE":
+                    rec.update(state="CANCELED", reason="user", phase="done")
+            self.stops += 1
+            self.gate["stop"] = {"id": f"s{self.stops}", "state": "confirmed"}
+            return {}
+        if cmd == "estop":
+            self.gate.update(latched=True, estop_state="confirmed")
+            return {}
+        if cmd == "release":
+            self.gate.update(latched=False, estop_state=None)
+            return {}
+        return {"ok": False, "result": "refused", "reason": "unknown_cmd"}
+
+
+def _commands(log):
+    return [r for r in log if r["cmd"] not in ("status", "motion", "capabilities")]
+
+
+def test_warm_up_motion_exercises_every_path_once():
+    app = _FakeApp()
+    try:
+        chain = commandable_chain(load_package(REF_ARM_PACKAGE).arm("ref_arm"))
+        done = suite.warm_up_motion(app.port, chain, timeout=2.0)
+    finally:
+        app.close()
+    sent = _commands(app.log)
+    assert [r["cmd"] for r in sent] == ["move_named", "move_pose", "move_named", "stop", "estop", "release"], sent
+    assert [bool(r.get("plan_only")) for r in sent[:3]] == [True, True, False]
+    assert sent[1]["position"] == [0.12, 0.0, 0.7]  # the current tool position: the IK path
+    assert "motion_id" not in sent[3]  # a plain stop, sent once the motion executes
+    assert app.records[sent[2]["motion_id"]]["state"] == "CANCELED"
+    ids = [r["motion_id"] for r in sent[:3]]
+    assert all(i.startswith("aa-warm-") for i in ids) and len(set(ids)) == 3
+    assert not app.gate["latched"]
+    assert "plan" in done and "stop" in done and "release" in done
+
+
+def test_warm_up_gripper_waits_for_the_command_to_end():
+    app = _FakeApp()
+    try:
+        done = suite.warm_up_gripper(app.port, timeout=2.0)
+    finally:
+        app.close()
+    sent = _commands(app.log)
+    assert len(sent) == 1 and sent[0]["cmd"].startswith("gripper") and sent[0]["motion_id"].startswith("aa-warm-")
+    assert app.records[sent[0]["motion_id"]]["state"] == "SUCCEEDED"
+    assert any(r["cmd"] in ("motion", "status") for r in app.log[1:])
+    assert sent[0]["cmd"] in done
+
+
+def test_warm_up_without_a_reply_fails():
+    silent = _silent()
+    try:
+        chain = commandable_chain(load_package(REF_ARM_PACKAGE).arm("ref_arm"))
+        with pytest.raises(suite.WarmUpError, match="no reply"):
+            suite.warm_up_motion(silent.getsockname()[1], chain, timeout=0.2)
+        with pytest.raises(suite.WarmUpError, match="no reply"):
+            suite.warm_up_gripper(silent.getsockname()[1], timeout=0.2)
+    finally:
+        silent.close()
+
+
+def test_warm_up_waits_with_a_generous_reply_timeout():
+    assert WARM_UP_TIMEOUT_S >= 5.0 > API_TIMEOUT_S == 1.0
+
+
+def test_a_failed_warm_up_fails_every_id_of_its_run(tmp_path, monkeypatch):
+    class Proc:
+        returncode = 0
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(suite, "start_dataflow", lambda *a, **k: Proc())
+    monkeypatch.setattr(suite, "stop_dataflow", lambda proc: {"exit_code": 0, "stopped": "interrupt"})
+    monkeypatch.setattr(suite, "boot", lambda op, proc: ({"instance_id": "x"}, "arm_command up after 1 s"))
+
+    def warm(port):
+        raise suite.WarmUpError("estop: the gate was not latched within 30 s")
+
+    def body(op, caps):
+        raise AssertionError("no check may run after a failed warm-up")
+
+    report = {"flows": {}, "runs": []}
+    pkgs = suite.with_arm_command([REF_ARM_PACKAGE])
+    adapter = pkgs[0].adapters["ref_sim"]
+    lines = []
+    checks, caps = suite._run_flow(report, pkgs, adapter, "arm_api_ref_arm", tmp_path / "ws", tmp_path / "out",
+                                   "dora", {}, 4001, 4002, MOTION_IDS, body, lines.append, warm=warm)
+    assert [c.id for c in checks] == list(MOTION_IDS)
+    assert all(c.status == "FAIL" and c.detail == "not run: warm-up: estop: the gate was not latched within 30 s"
+               for c in checks), checks
+    assert any("warm-up" in line for line in lines) and len(report["runs"]) == 1
+    assert caps == {"instance_id": "x"}  # the boot's capabilities: the fake run still compares its instance_id
 
 
 def test_cli_usage_errors(tmp_path):

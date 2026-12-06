@@ -31,6 +31,7 @@ ARM_API_IDS = MOTION_IDS + FAKE_IDS
 
 API_TIMEOUT_S = 1.0        # a reply must arrive within this
 BOOT_BUDGET_S = 120.0      # from `dora run` until capabilities answers and status has fresh joints and gate
+WARM_UP_TIMEOUT_S = 5.0    # the reply timeout of the untimed warm-up before the checks (not a limit)
 MOTION_BUDGET_S = 30.0     # a motion is executing, or has ended, within this
 CANCEL_WITHIN_S = 1.0      # after stop: the record is CANCELED
 ESTOP_WITHIN_S = 1.0       # after estop: the gate is latched and the record CANCELED

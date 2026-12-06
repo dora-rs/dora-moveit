@@ -13,9 +13,14 @@ The ports are free loopback ports picked here (bind port 0) unless given. The op
 runs; the fake run's ``off_port`` is the motion run's app port, so nothing is bound there. An id is SKIP with the
 reason when its adapter is missing; when a dataflow does not come up, every id of that run FAILs ``not run: ...``.
 
+Before the checks of a run, the suite exercises each of the app's paths once, untimed (``warm_up_motion``,
+``warm_up_gripper``): the first message on each output after start can take about a second longer. A warm-up that
+fails makes every id of its run FAIL ``not run: warm-up: ...``.
+
 Flows go to ``<workspace>/flows/arm_api_<arm>/`` and ``<workspace>/flows/arm_api_fake_<arm>/``; the report
 (``report.json``) and one dora log per flow go to ``<work>/arm_api/``. Every motion the suite starts has its own
-readable ``motion_id`` (``aa-<check>-<n>``), so a record and the dora log can be matched.
+readable ``motion_id`` (``aa-<check>-<n>``, ``aa-warm-<n>`` in the warm-up), so a record and the dora log can be
+matched.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ from dora_moveit.conformance.arm_api.checks import (
     RELEASE_WITHIN_S,
     STILL_EPS,
     STILL_TAIL_S,
+    WARM_UP_TIMEOUT_S,
     WATCH_S,
     distance,
     far_target,
@@ -156,6 +162,9 @@ def stop_dataflow(proc: subprocess.Popen) -> dict:
 def motion_id(check_id: str) -> str:
     """A unique, readable motion id for a motion the suite starts: ``aa-<check>-<n>``."""
     return f"aa-{check_id.split('.', 1)[1]}-{next(_MOTION_NUMBERS)}"
+
+
+WARM_UP = "arm_api.warm"  # motion ids aa-warm-<n>; not a check id
 
 
 def request_pair(port: int, first: Tuple[str, dict], second: Tuple[str, dict], timeout: float = API_TIMEOUT_S,
@@ -332,6 +341,106 @@ class _Watch:
 def _gate(status: dict) -> dict:
     gate = status.get("gate")
     return gate if isinstance(gate, dict) else {}
+
+
+# ------------------------------------------------------------------ the warm-up
+
+class WarmUpError(Exception):
+    """A warm-up step failed; the message says which and why."""
+
+
+def _warm_step(what: str, fn: Callable[[], None]) -> None:
+    try:
+        fn()
+    except _Fail as exc:
+        raise WarmUpError(f"{what}: {exc}") from None
+    except ArmApiError as exc:
+        raise WarmUpError(f"{what}: {exc}") from None
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise WarmUpError(f"{what}: unexpected reply: {type(exc).__name__}: {exc}") from None
+
+
+def _wait_for(w: _Watch, pred: Callable[[dict], bool], what: str) -> None:
+    _require(w.until(pred, time.monotonic() + MOTION_BUDGET_S) is not None,
+             f"{what} not seen within {MOTION_BUDGET_S:.0f} s")
+
+
+def warm_up_motion(port: int, chain: Chain, timeout: float = WARM_UP_TIMEOUT_S) -> str:
+    """Exercise each path of the motion run once, untimed, before its checks: a plan-only motion, a plan-only
+    ``move_pose`` to the current tool position (the IK path), a real motion stopped once it is executing, then
+    ``estop`` and ``release``. Every request goes to the operator ``port`` with a ``timeout`` s reply timeout and
+    every wait is ``MOTION_BUDGET_S``. What was done; ``WarmUpError`` when a step fails."""
+    client = ArmClient(port, timeout=timeout)
+    w = _Watch(client)
+    done: List[str] = []
+
+    def motion(what: str, kind: str, fields: dict, plan_only: bool) -> str:
+        mid = motion_id(WARM_UP)
+        extra = {"plan_only": True} if plan_only else {}
+        _ok(client.request(kind, motion_id=mid, **extra, **fields), f"{kind} {mid}")
+        done.append(what)
+        return mid
+
+    def plan() -> None:
+        kind, fields, _ = far_target(_positions(w.idle()), chain)
+        mid = motion(f"{kind} plan only", kind, fields, True)
+        _wait_for(w, lambda s: _ended(s.get("motion"), mid), f"the end of {mid}")
+
+    def ik_plan() -> None:
+        position = (w.poll().get("tool_pose") or {}).get("position")
+        if not isinstance(position, list):
+            done.append("no tool position: move_pose skipped")
+            return
+        mid = motion("move_pose plan only", "move_pose", {"position": position}, True)
+        _wait_for(w, lambda s: _ended(s.get("motion"), mid), f"the end of {mid}")
+
+    def stopped_motion() -> None:
+        kind, fields, _ = far_target(_positions(w.poll()), chain)
+        mid = motion(kind, kind, fields, False)
+        _wait_for(w, lambda s: _phase(s, mid) in ("executing", "done") or _ended(s.get("motion"), mid),
+                  f"{mid} executing")
+        before = _gate(w.last).get("stop")
+        _ok(client.stop(), "stop")
+        done.append("stop")
+
+        def settled(s: dict) -> bool:
+            stop = _gate(s).get("stop")
+            answered = (isinstance(stop, dict) and stop != before and stop.get("state") in ("confirmed", "failed"))
+            return answered and not _active(s.get("motion"))
+
+        _wait_for(w, settled, f"{mid} ended and the stop answered")
+
+    def estop() -> None:
+        _ok(client.estop(reason=ESTOP_REASON), "estop")
+        done.append("estop")
+        _wait_for(w, lambda s: _gate(s).get("latched") is True, "gate.latched")
+
+    def release() -> None:
+        _ok(client.release(), "release")
+        done.append("release")
+        _wait_for(w, lambda s: _gate(s).get("latched") is False, "gate unlatched")
+
+    for what, fn in (("plan only", plan), ("move_pose plan only", ik_plan), ("stop", stopped_motion),
+                     ("estop", estop), ("release", release)):
+        _warm_step(what, fn)
+    return ", ".join(done)
+
+
+def warm_up_gripper(port: int, timeout: float = WARM_UP_TIMEOUT_S) -> str:
+    """Exercise the gripper path of the fake run once, untimed: ``gripper_close`` on the operator ``port`` with a
+    ``timeout`` s reply timeout, then a wait of up to ``MOTION_BUDGET_S`` until it ends. ``WarmUpError`` when it
+    fails."""
+    client = ArmClient(port, timeout=timeout)
+
+    def close() -> None:
+        _Watch(client).idle("gripper_motion")
+        mid = motion_id(WARM_UP)
+        _ok(client.gripper_close(motion_id=mid), f"gripper_close {mid}")
+        _require(client.wait_motion(mid, timeout=MOTION_BUDGET_S, poll_s=POLL_S) is not None,
+                 f"{mid} did not end within {MOTION_BUDGET_S:.0f} s")
+
+    _warm_step("gripper_close", close)
+    return "gripper_close"
 
 
 # ------------------------------------------------------------------ the motion run
@@ -656,9 +765,10 @@ def fake_checks(op: ArmClient, off_port: int, desc: ArmDescription, motion_insta
 
 def _run_flow(report: dict, packages: List[Package], adapter: Adapter, name: str, workspace: Path, out_dir: Path,
               dora: str, denv: Dict[str, str], operator_port: int, app_port: Optional[int], ids: Sequence[str],
-              body: Callable[[ArmClient, dict], List[Check]], log: Callable[[str], None]
-              ) -> Tuple[List[Check], Optional[dict]]:
-    """Render, start, boot, ``body(operator client, capabilities)``, stop. ``(checks, capabilities at boot)``."""
+              body: Callable[[ArmClient, dict], List[Check]], log: Callable[[str], None],
+              warm: Optional[Callable[[int], str]] = None) -> Tuple[List[Check], Optional[dict]]:
+    """Render, start, boot, ``warm(operator port)``, ``body(operator client, capabilities)``, stop.
+    ``(checks, capabilities at boot)``."""
     try:
         rendered = render_arm_api(packages, adapter.name, workspace, operator_port, app_port, name)
     except (RenderError, PackageError, DescriptionError, OSError) as exc:
@@ -676,7 +786,16 @@ def _run_flow(report: dict, packages: List[Package], adapter: Adapter, name: str
         op = ArmClient(operator_port, timeout=API_TIMEOUT_S)
         caps, why = boot(op, proc)
         log(f"  arm_api: {why}")
-        checks = body(op, caps) if caps is not None else [Check(i, "FAIL", f"not run: {why}") for i in ids]
+        ready = caps is not None
+        if ready and warm is not None:
+            t_warm = time.monotonic()
+            try:
+                done = warm(operator_port)
+                log(f"  arm_api: warm-up done in {time.monotonic() - t_warm:.1f} s ({done})")
+            except WarmUpError as exc:
+                ready, why = False, f"warm-up: {exc}"
+                log(f"  arm_api: {why}")
+        checks = body(op, caps) if ready else [Check(i, "FAIL", f"not run: {why}") for i in ids]
     finally:
         ended = stop_dataflow(proc)
         text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
@@ -726,9 +845,10 @@ def run_arm_api(packages: Sequence[Union[Path, Package]], arm: str, workspace: P
         pkg, adapter = sim
         desc = pkg.arm(arm)
         app = ArmClient(app_p, timeout=API_TIMEOUT_S)
+        chain = commandable_chain(desc)
         got, caps = _run_flow(report, loaded, adapter, f"arm_api_{arm}", workspace, out_dir, dora, denv, op_port,
-                              app_p, MOTION_IDS, lambda op, _: motion_checks(op, app, desc, commandable_chain(desc)),
-                              log)
+                              app_p, MOTION_IDS, lambda op, _: motion_checks(op, app, desc, chain), log,
+                              warm=lambda port: warm_up_motion(port, chain))
         checks += got
         motion_iid = (caps or {}).get("instance_id")
 
@@ -740,7 +860,8 @@ def run_arm_api(packages: Sequence[Union[Path, Package]], arm: str, workspace: P
         desc = pkg.arm(arm)
         got, _ = _run_flow(report, loaded, adapter, f"arm_api_fake_{arm}", workspace, out_dir, dora, denv, op_port,
                            None, FAKE_IDS,
-                           lambda op, _: fake_checks(op, app_p, desc, motion_iid, adapter.end_effector), log)
+                           lambda op, _: fake_checks(op, app_p, desc, motion_iid, adapter.end_effector), log,
+                           warm=warm_up_gripper if adapter.end_effector is not None else None)
         if adapter.end_effector is None:  # SKIP whatever happened to the run
             why = f"fake adapter {adapter.name} declares no gripper (end_effector)"
             got = [Check(c.id, "SKIP", why) if c.id in GRIPPER_IDS else c for c in got]

@@ -110,13 +110,20 @@ the default ports 9988 / 9989 is never touched. The operator port is the same in
 is where the fake run checks that nothing answers.
 
 A run is up when `capabilities` answers on the operator port and `status` has fresh `joints` and `gate`, within 120 s;
-when it is not, every check of that run FAILs `not run: <why>`. Joint samples come from `status`, asked every 0.1 s;
-"still" means every joint's range over the samples is at most `still_position_eps` + 0.002 rad (the L2 sim noise
-margin), "at the target" within `arrival_tolerance` + 0.002 rad. A motion target is the named pose farthest from the
-current joints (largest single-joint distance), or, when none is at least 0.3 rad away, each joint moved 20 % of its
-range toward the middle of its range. Every motion the suite starts has its own readable `motion_id`
-(`aa-<check>-<n>`), so a record and the dora log can be matched, and a check that starts a motion first waits (at most
-30 s) until the motion before it has ended. Replies must arrive within 1 s.
+when it is not, every check of that run FAILs `not run: <why>`. Once up, and before its checks, each run exercises
+every path once, untimed, because the first message on each output after start can take about a second longer:
+the motion run sends a plan-only motion, a plan-only `move_pose` to the current tool position, a motion that it
+stops once it is executing, then `estop` and `release`; the fake run sends one `gripper_close` when its adapter
+declares a gripper. These go to the operator port with a 5 s reply timeout (motion ids `aa-warm-<n>`), each followed
+by a wait of at most 30 s until it has ended (or latched, or unlatched). A warm-up that fails makes every check of
+its run FAIL `not run: warm-up: <why>`. The time limits below are unchanged by it.
+
+Joint samples come from `status`, asked every 0.1 s; "still" means every joint's range over the samples is at most
+`still_position_eps` + 0.002 rad (the L2 sim noise margin), "at the target" within `arrival_tolerance` + 0.002 rad. A
+motion target is the named pose farthest from the current joints (largest single-joint distance), or, when none is at
+least 0.3 rad away, each joint moved 20 % of its range toward the middle of its range. Every motion the suite starts has
+its own readable `motion_id` (`aa-<check>-<n>`), so a record and the dora log can be matched, and a check that starts a
+motion first waits (at most 30 s) until the motion before it has ended. Replies must arrive within 1 s.
 
 | id | run | proves (time limits) |
 |---|---|---|

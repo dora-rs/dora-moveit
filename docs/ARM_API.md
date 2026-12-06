@@ -307,6 +307,11 @@ once to learn what this arm offers.
 | `estop`: `status.gate.latched` is true | 1.0 s |
 | a part of `status` | listed in `stale` when it is older than 2.0 s |
 
+The first command of each kind after `arm_command` starts can be slower than the rest (the first message on each of
+its outputs can take about a second longer), so its reply can miss a 1.0 s timeout. A client that gets no reply sends
+the same request again with the same `motion_id`, and when the reply is `refused` `duplicate_motion_id` it reads the
+outcome with `motion` (see "Duplicate ids" under [Motions](#motions)).
+
 ## No deadman
 
 `arm_command` has no deadman and no heartbeat: an accepted motion runs to its end unless something stops it. A
