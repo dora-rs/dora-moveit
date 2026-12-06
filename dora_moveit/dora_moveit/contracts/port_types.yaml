@@ -112,7 +112,7 @@ types:
     producers: [trajectory_execution.trajectory_executor]
     consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
     note: "request_id (the id of the trajectory last accepted for execution; null without one): MoveGroup waits
-      for its own request id, and counts executions (execution_count) only when the executor reports no ids"
+      for its own request id, and counts executions (execution_count) when a status has no request_id or a null one"
   - name: check_request/v1
     encoding: float32[]
     unit: rad

@@ -8,7 +8,7 @@ import numpy as np
 import pyarrow as pa
 
 from ..conftest import arm_state_event, zero_state
-from .conftest import ScriptedNode
+from .conftest import ScriptedNode, gate_status_event
 
 READY = [0.0, 0.5, -0.5, 1.0]  # ref arm "ready"
 
@@ -253,3 +253,80 @@ def test_plan_leaves_the_awaited_request_alone(mg_fake_node):
     node.reply = _planner_reply([[0.0] * 4, B_GOAL])
     ok, _ = mg.plan(B_GOAL, timeout=2.0)
     assert ok and mg._exec_request_id == a
+
+
+def test_null_request_id_falls_back_to_the_count(mg_fake_node):
+    mg = mg_fake_node.mg  # e.g. the accepted trajectory had no id: the executor reports request_id null
+    mg.go(READY, wait=False)
+    mg.go(B_GOAL, wait=False)
+    mg.handle_event(_done(None, execution_count=mg._expected_exec_count - 1))  # the count is behind
+    assert mg._exec_done is False
+    mg.handle_event(_done(None, execution_count=mg._expected_exec_count))  # caught up
+    assert mg._exec_done is True and mg._exec_success is True
+
+
+def test_go_with_a_planner_that_copies_no_ids_finishes(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+
+    def reply(port, value):  # a planner that does not copy request_id; the executor then reports null
+        if port != "plan_request":
+            return []
+        return [_json_event("plan_status", {"plan_id": 1, "success": True, "message": ""}),
+                _trajectory_event([[0.0] * 4, B_GOAL]), _done(None, execution_count=1)]
+
+    node.reply = reply
+    t0 = time.monotonic()
+    assert mg.go(B_GOAL, wait=True, timeout=5.0) is True
+    assert time.monotonic() - t0 < 2.0
+
+
+# ------------------------------------------------------------ stop / estop and a pose motion still waiting for IK
+
+POSE = [0.3, 0.0, 0.3, 0.0, 0.0, 0.0]
+
+
+def _ik_solution_event(q):
+    return {"type": "INPUT", "id": "ik_solution", "value": pa.array(np.asarray(q, dtype=np.float32), type=pa.float32())}
+
+
+def _pose_motion_waiting_for_ik(mg):
+    mg.set_pose_target(POSE)
+    mg.begin_motion_async()
+    assert mg._pending_pose_plan is True and mg._plan_done is False
+
+
+def test_stop_drops_a_pose_motion_waiting_for_ik(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    _pose_motion_waiting_for_ik(mg)
+    assert mg.stop(wait=False) is True
+    assert mg._pending_pose_plan is False
+    assert mg._plan_done is True and mg._plan_success is False and "stop" in mg._plan_message
+    mg.handle_event(_ik_solution_event(B_GOAL))  # the IK answers after the stop
+    assert node.sent_on("plan_request") == []
+    assert mg._plan_done is True and mg._plan_success is False
+
+
+def test_estop_drops_a_pose_motion_waiting_for_ik(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    _pose_motion_waiting_for_ik(mg)
+    mg.estop("operator")
+    assert mg._pending_pose_plan is False
+    assert mg._plan_done is True and mg._plan_success is False and "estop" in mg._plan_message
+    mg.handle_event(_ik_solution_event(B_GOAL))
+    assert node.sent_on("plan_request") == []
+
+
+def test_ik_answer_during_stop_wait_sends_no_plan(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    _pose_motion_waiting_for_ik(mg)
+
+    def reply(port, value):  # the IK answers while stop() polls for the adapter's confirmation
+        if port != "stop_request":
+            return []
+        rid = json.loads(bytes(value.to_pylist()).decode("utf-8"))["id"]
+        return [_ik_solution_event(B_GOAL), gate_status_event(stop={"id": rid, "state": "confirmed"})]
+
+    node.reply = reply
+    assert mg.stop() is True
+    assert node.sent_on("plan_request") == []
+    assert mg._plan_done is True and mg._plan_success is False

@@ -260,12 +260,12 @@ class MoveGroup(GateRequests):
         exec_count = status.get("execution_count", 0)
         is_executing = status.get("is_executing", True)
 
-        if self._exec_request_id is not None and "request_id" in status:
+        if self._exec_request_id is not None and status.get("request_id") is not None:
             # The executor says which request it ran last: only ours ends the wait. A cancelled or failed plan,
             # which the executor never counts, does not stall the next motion.
             done = status["request_id"] == self._exec_request_id and not is_executing
         else:
-            # An executor without request ids: count its executions.
+            # No id to match (an executor without request ids, or a trajectory that carried none): count.
             done = exec_count >= self._expected_exec_count and not is_executing
         if done:
             # success only when the executor says so and the execution ended as succeeded (measured arrival)
@@ -288,6 +288,15 @@ class MoveGroup(GateRequests):
                 self._target_joints = np.asarray(self._ik_solution, dtype=float)
                 self._target_pose = None
                 self._send_plan_request(execute=True)
+
+    def _drop_pending_motion(self, kind: str) -> None:
+        """Called by stop() / estop() before their request: a pose motion still waiting for its IK ends here,
+        failed, and a late ik_solution sends no plan."""
+        if self._pending_pose_plan:
+            self._pending_pose_plan = False
+            self._plan_success = False
+            self._plan_message = f"stopped by {kind} while waiting for IK"
+            self._plan_done = True
 
     def _handle_ik_status(self, event):
         status = _decode_json(event["value"])
@@ -483,7 +492,8 @@ class MoveGroup(GateRequests):
     # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
     # stop() and estop() cancel every motion this group asked for before them (they carry cancel_through =
     # _last_request_id): a plan still in the planner (go(wait=False)) or a trajectory from execute() that has not
-    # reached the executor never runs, even when it arrives after the stop was answered.
+    # reached the executor never runs, even when it arrives after the stop was answered. A pose motion of
+    # begin_motion_async() still waiting for its IK ends as a failed plan (_drop_pending_motion).
 
     # ==================== Pose-space motion ==================== #
 

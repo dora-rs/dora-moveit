@@ -46,6 +46,10 @@ class GateRequests:
         self._gate_status = status
         self._gate_status_count += 1
 
+    def _drop_pending_motion(self, kind: str) -> None:
+        """Hook for stop() / estop() (``kind``), called before the request goes out: end a motion that has not
+        sent its plan request yet, so it sends none after the stop. Nothing to do here."""
+
     def _adapter_stop(self) -> Optional[dict]:
         adapter = (self._gate_status or {}).get("adapter") or {}
         stop = adapter.get("stop")
@@ -60,8 +64,11 @@ class GateRequests:
         The stop also cancels every motion this group asked for before it: the request carries ``cancel_through``
         (the newest plan request id sent), and the executor never runs a trajectory with that id or an earlier one,
         so a plan still in the planner (``go(wait=False)``) or a Cartesian trajectory not yet at the executor does
-        not run when it arrives after the stop. A motion asked for after the stop runs as usual.
+        not run when it arrives after the stop. A motion that has not sent its plan request yet (MoveGroup: a pose
+        target still waiting for its IK) ends as a failed plan and sends none. A motion asked for after the stop
+        runs as usual.
         """
+        self._drop_pending_motion("stop")
         rid = request_id("stop")
         self._node.send_output("stop_request", encode_stop_request(rid, getattr(self, "_last_request_id", None)))
         if not wait:
@@ -84,6 +91,7 @@ class GateRequests:
         Like ``stop()``, it cancels every motion this group asked for before it, so none of them runs after the
         release.
         """
+        self._drop_pending_motion("estop")
         self._node.send_output("estop_request", encode_estop_request(reason, getattr(self, "_last_request_id", None)))
 
     def release(self, timeout: float = 3.0) -> bool:
