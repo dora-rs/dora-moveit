@@ -147,6 +147,8 @@ def test_request_ids_increase_across_instances(ref_arm_description_env):
 def test_request_ids_start_from_the_clock(ref_arm_description_env, monkeypatch):
     from dora_moveit.workflow import move_group as mod
 
+    # put the module's id counter back afterwards: later tests must not start from the patched clock
+    monkeypatch.setattr(mod, "_last_issued_request_id", mod._last_issued_request_id)
     mg, node = _new_group(ref_arm_description_env)
     patched_ns = time.time_ns() + 10 ** 15  # a later process start: the clock is ahead of every id so far
     monkeypatch.setattr(mod.time, "time_ns", lambda: patched_ns)

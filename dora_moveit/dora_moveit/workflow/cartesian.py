@@ -43,7 +43,9 @@ def cartesian_path(fk, solver, start_q, waypoints, eef_step=0.01, max_joint_step
     """Move the tool in straight steps of at most ``eef_step`` through ``waypoints``.
 
     A waypoint is [x, y, z] (orientation: the path's start orientation), [x, y, z, roll, pitch, yaw] or
-    [x, y, z, qw, qx, qy, qz]. Orientation is interpolated at the same fraction as position. The path ends
+    [x, y, z, qw, qx, qy, qz]. Orientation is interpolated at the same fraction as position. The number of steps
+    of a segment comes from its position distance only (there is no angular stepping): a waypoint that only turns
+    the tool is one step, which the joint-jump guard may refuse ("joint_jump"). The path ends
     early with the solver's reason when a step has no solution, or with "joint_jump" when a step changes a joint
     by more than ``max_joint_step_rad``; the failing step is not appended. A malformed waypoint anywhere in the
     list, or an ``eef_step`` or ``max_joint_step_rad`` that is not a positive number (NaN included), plans nothing

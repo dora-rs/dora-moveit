@@ -64,7 +64,8 @@ def _decode_json(value) -> dict:
 def _next_request_id() -> int:
     """A new plan request id: above every id issued before in this process (any MoveGroup) and at least the wall
     clock in microseconds, so an app restarted within the same dataflow stays above the ids it sent before (the
-    executor never runs an id at or below one a stop cancelled)."""
+    executor never runs an id at or below one a stop cancelled). Across restarts this holds only while the wall
+    clock does not step back."""
     global _last_issued_request_id
     with _request_id_lock:
         _last_issued_request_id = max(_last_issued_request_id + 1, time.time_ns() // 1000)
@@ -597,6 +598,8 @@ class MoveGroup(GateRequests):
         Moves the tool in straight steps from the current pose through each waypoint, solving IK at each
         step from the previous step's joints. The path ends early when a step has no solution or when a
         step changes a joint by more than ``max_joint_step_rad`` (the reason is left in ``last_error``).
+        The steps of a segment are counted from its position distance only (no angular stepping): a waypoint
+        that only turns the tool is one step and may end the path as "joint_jump".
 
         Args:
             waypoints: List of poses, each [x,y,z] (orientation held), [x,y,z,roll,pitch,yaw] or
