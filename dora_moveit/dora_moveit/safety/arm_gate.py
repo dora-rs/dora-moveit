@@ -2,8 +2,9 @@
 """Arm safety gate: the only path from the executor to the arm adapter (docs/ARM_CONTROLLER_CONTRACT.md).
 
 Inputs: ``setpoint_in``, ``trajectory_in`` (from the executor), ``stop_request``, ``estop_request``,
-``release_request``, ``arm_status`` (from the adapter), ``tick``.
-Outputs: ``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``release`` (to the adapter), ``halt``
+``release_request``, ``end_effector_in`` (a gripper command from an app), ``arm_status`` (from the adapter),
+``tick``.
+Outputs: ``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``release``, ``end_effector`` (to the adapter), ``halt``
 (to the executor, ``{"reason": str}``, optionally with ``cancel_through``), ``gate_status``.
 
 Rules:
@@ -35,6 +36,13 @@ Rules:
   message is then repaired; a copy can still arrive before the adapter's first report, so adapters should treat a
   repeated estop or a repeated stop with the same id as one. The stop-pending hold itself still lasts until the
   id is ``confirmed`` or ``failed`` (or the timeout).
+- A gripper command (``end_effector_in``) is decoded with the contract decoder and forwarded as ``end_effector``.
+  While an estop is latched or a stop is pending it is dropped (``estop_latched`` / ``stop_pending``), and a
+  malformed one is dropped (``malformed:<reason>``). Every drop is counted, sets ``last_drop`` to
+  ``end_effector:<reason>`` and is reported at once in ``gate_status.end_effector_dropped``
+  (``{"id": str | null, "reason": str}``, present only after a drop). A gripper command never sends ``halt`` and
+  never changes the latch, the pending stop or the release logic. ``gate_status.adapter.end_effector`` relays the
+  adapter's gripper state when it reports one.
 - Nothing from before the latch is replayed after a release.
 - Setpoints and trajectories must match the arm description (chains, joints), be finite and lie within the limits
   (no tolerance: the executor has clamped already); others are dropped, with the reason in ``last_drop``.
@@ -61,14 +69,17 @@ from dora_moveit.controller.messages import (
     ArmStatus,
     ChainTarget,
     ContractError,
+    EndEffectorRefused,
     Setpoint,
     Trajectory,
     chain_spec,
+    decode_end_effector,
     decode_request,
     decode_setpoint,
     decode_status,
     decode_trajectory,
     encode,
+    end_effector_id,
     order_by_description,
     valid_expires_in,
 )
@@ -107,6 +118,7 @@ class ArmGate:
         self._stop_deadline = 0.0
         self._stop_sent_at = 0.0
         self._estop_sent_at = 0.0
+        self.end_effector_dropped: Optional[dict] = None
         self._sent_sig: Optional[tuple] = None
         self._sent_at: Optional[float] = None
 
@@ -116,25 +128,34 @@ class ArmGate:
         a = self.adapter
         if a is None:
             return None
-        return {"stamp": a.stamp, "contract": a.contract, "mode": a.mode, "timing": a.timing, "enabled": a.enabled,
+        out = {"stamp": a.stamp, "contract": a.contract, "mode": a.mode, "timing": a.timing, "enabled": a.enabled,
                 "estop": None if a.estop is None else {"reason": a.estop.reason, "state": a.estop.state},
                 "stop": None if a.stop is None else {"id": a.stop.id, "state": a.stop.state},
                 "release": None if a.release is None else {"id": a.release.id, "state": a.release.state},
                 "execution": None if a.execution is None else
                 {"id": a.execution.id, "state": a.execution.state, "reason": a.execution.reason},
                 "fault": a.fault}
+        e = a.end_effector
+        if e is not None:
+            out["end_effector"] = {"kind": e.kind, "position": e.position, "target": e.target, "id": e.id,
+                                   "state": e.state, "fault": e.fault}
+        return out
 
     def _status(self) -> dict:
-        return {"stamp": self._wall(), "mode": self.mode, "latched": self.latched,
-                "latch_reason": self.latch_reason, "dropped": self.dropped, "last_drop": self.last_drop,
-                "adapter": self._adapter_json()}
+        out = {"stamp": self._wall(), "mode": self.mode, "latched": self.latched,
+               "latch_reason": self.latch_reason, "dropped": self.dropped, "last_drop": self.last_drop,
+               "adapter": self._adapter_json()}
+        if self.end_effector_dropped is not None:
+            out["end_effector_dropped"] = self.end_effector_dropped
+        return out
 
     def _signature(self) -> tuple:
         # what counts as a change: not the drop counter (it would fire at the setpoint rate) and not stamps
         adapter = self._adapter_json()
         if adapter is not None:
             adapter = {k: v for k, v in adapter.items() if k != "stamp"}
-        return (self.latched, self.latch_reason, self.last_drop, json.dumps(adapter, sort_keys=True))
+        return (self.latched, self.latch_reason, self.last_drop, json.dumps(adapter, sort_keys=True),
+                json.dumps(self.end_effector_dropped, sort_keys=True))
 
     def _finish(self, out: Outputs, now: float, heartbeat: bool = False) -> Outputs:
         sig = self._signature()
@@ -302,6 +323,25 @@ class ArmGate:
                 or "mismatch: chains differ"
         return None
 
+    def on_end_effector(self, value, now: float) -> Outputs:
+        out: Outputs = []
+        reason = None
+        if self.latched:
+            reason = "estop_latched"
+        elif self._stop_hold(now):
+            reason = "stop_pending"
+        else:
+            try:
+                cmd = decode_end_effector(value)
+            except EndEffectorRefused as exc:
+                reason = f"malformed:{exc.reason}"
+        if reason is None:
+            out.append(("end_effector", cmd))
+        else:
+            self._drop(f"end_effector:{reason}")
+            self.end_effector_dropped = {"id": end_effector_id(value), "reason": reason}
+        return self._finish(out, now)
+
     def note_invalid_input(self, port: str, error: str, now: float) -> Outputs:
         self._drop(f"malformed {port}: {error}")
         return []
@@ -318,7 +358,7 @@ def _json_array(obj) -> pa.Array:
 
 def send_all(node, outputs: Outputs) -> None:
     for port, msg in outputs:
-        if port in ("joint_setpoint", "joint_trajectory"):
+        if port in ("joint_setpoint", "joint_trajectory", "end_effector"):
             data = encode(msg)
         else:
             data = _json_array(msg)
@@ -326,6 +366,8 @@ def send_all(node, outputs: Outputs) -> None:
             node.send_output("joint_setpoint", data)
         elif port == "joint_trajectory":
             node.send_output("joint_trajectory", data)
+        elif port == "end_effector":
+            node.send_output("end_effector", data)
         elif port == "stop":
             node.send_output("stop", data)
         elif port == "estop":
@@ -351,6 +393,8 @@ def handle_event(node, gate: ArmGate, event: dict, now: float) -> None:
             out = gate.on_trajectory(decode_trajectory(event["value"]), now)
         except ContractError as exc:
             out = gate.note_invalid_input(input_id, str(exc), now)
+    elif input_id == "end_effector_in":
+        out = gate.on_end_effector(event["value"], now)
     elif input_id == "stop_request":
         try:
             sid, cancel = decode_stop_request(event["value"])

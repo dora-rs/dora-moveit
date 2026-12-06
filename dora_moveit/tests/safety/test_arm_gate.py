@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from dora_moveit.controller.messages import (
-    Ack, ArmStatus, ChainTarget, EstopState, Setpoint, TrajPoint, Trajectory, chain_spec,
+    Ack, ArmStatus, ChainTarget, EndEffectorCommand, EndEffectorState, EstopState, Setpoint, TrajPoint, Trajectory, chain_spec,
 )
 from dora_moveit.description.arm import parse_arm_description
 from dora_moveit.safety.arm_gate import ArmGate
@@ -456,3 +456,72 @@ def test_node_malformed_cancel_through_still_stops(gate):
     assert sent == [("stop", {"id": "malformed_stop"}), ("halt", {"reason": "stop:malformed_stop"}),
                     ("estop", {"reason": "malformed_estop"}), ("halt", {"reason": "estop:malformed_estop"})]
     assert gate.latched
+
+
+# ---------------------------------------------------------------- gripper
+
+def _ee(raw):
+    import pyarrow as pa
+    return pa.array(list(raw), type=pa.uint8())
+
+
+def _gripper_status(state="moving", position=0.5):
+    return ArmStatus(0.0, "1.1", "setpoint", None, True, None, None, None, None, None,
+                     EndEffectorState("gripper", position, 1.0, "g", state, None))
+
+
+def test_gripper_command_forwarded(gate):
+    out = gate.on_end_effector(_ee(b'{"id": "g", "position": 0.0, "effort": null}'), 0.0)
+    assert [(p, m) for p, m in out if p == "end_effector"] == [("end_effector", EndEffectorCommand("g", 0.0, None))]
+
+
+def test_gripper_command_dropped_while_latched(gate):
+    gate.on_estop_request("x", 0.0)
+    out = gate.on_end_effector(_ee(b'{"id": "g", "position": 1.0, "effort": null}'), 0.1)
+    assert [p for p, _ in out if p in ("end_effector", "halt")] == []
+    assert status_of(out)["end_effector_dropped"] == {"id": "g", "reason": "estop_latched"}
+    assert gate.last_drop == "end_effector:estop_latched" and gate.dropped == 1
+    assert gate.latched is True
+
+
+def test_gripper_command_dropped_while_stop_pending_then_forwarded(gate):
+    gate.on_stop_request("s1", 0.0)
+    out = gate.on_end_effector(_ee(b'{"id": "g1", "position": 1.0, "effort": null}'), 0.1)
+    assert [p for p, _ in out if p in ("end_effector", "halt")] == []
+    assert gate._status()["end_effector_dropped"] == {"id": "g1", "reason": "stop_pending"}
+    assert gate._stop_id == "s1"
+    gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 0.2)
+    out = gate.on_end_effector(_ee(b'{"id": "g2", "position": 1.0, "effort": null}'), 0.3)
+    assert ("end_effector", EndEffectorCommand("g2", 1.0, None)) in out
+
+
+def test_malformed_gripper_command_dropped_not_forwarded(gate):
+    out = gate.on_end_effector(_ee(b'{"id": "g", "position": 1.5, "effort": null}'), 0.0)
+    assert not [p for p, _ in out if p == "end_effector"]
+    assert gate._status()["end_effector_dropped"] == {"id": "g", "reason": "malformed:out_of_range"}
+    out = gate.on_end_effector(_ee(b"not json"), 0.1)
+    assert gate._status()["end_effector_dropped"] == {"id": None, "reason": "malformed:format"}
+    assert status_of(out)["end_effector_dropped"]["reason"] == "malformed:format"
+
+
+def test_gate_status_without_gripper_is_unchanged(gate):
+    gate.on_arm_status(_status(), 0.0)
+    s = gate._status()
+    assert "end_effector_dropped" not in s and "end_effector" not in s["adapter"]
+
+
+def test_gate_status_reports_adapter_gripper(gate):
+    out = gate.on_arm_status(_gripper_status("moving"), 0.0)
+    assert status_of(out)["adapter"]["end_effector"] == {
+        "kind": "gripper", "position": 0.5, "target": 1.0, "id": "g", "state": "moving", "fault": None}
+    out = gate.on_arm_status(_gripper_status("reached"), 0.01)
+    assert status_of(out)["adapter"]["end_effector"]["state"] == "reached"
+    assert gate.on_arm_status(_gripper_status("reached"), 0.02) == []
+
+
+def test_handle_event_routes_end_effector_in(gate):
+    from dora_moveit.safety.arm_gate import handle_event
+    node = FakeNode()
+    handle_event(node, gate, _ev("end_effector_in", {"id": "g", "position": 0.2, "effort": None}), 0.0)
+    sent = [(p, json.loads(d)) for p, d in node.sent if p == "end_effector"]
+    assert sent == [("end_effector", {"id": "g", "position": 0.2, "effort": None})]
