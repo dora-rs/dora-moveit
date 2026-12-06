@@ -63,3 +63,22 @@ def test_bad_waypoint_is_refused(six_joint_description_env, bad):
     solver, _, _ = _setup()
     path = cartesian_path(solver.fk, solver, HOME, [bad])
     assert path.reason == "bad_params" and path.fraction == 0.0 and path.trajectory == [HOME]
+
+
+@pytest.mark.parametrize("step", [np.nan, 0.0, -0.1])
+def test_joint_step_that_is_not_a_positive_number_is_refused(six_joint_description_env, step):
+    solver, p0, _ = _setup()
+    path = cartesian_path(solver.fk, solver, HOME, [list(p0 + (0, 0.05, 0))], max_joint_step_rad=step)
+    assert path.reason == "bad_params" and path.fraction == 0.0 and path.trajectory == [HOME]
+
+
+def test_infinite_joint_step_turns_the_guard_off(six_joint_description_env):
+    solver, p0, _ = _setup()
+    path = cartesian_path(solver.fk, solver, HOME, [list(p0 + (0, 0.05, 0))], max_joint_step_rad=np.inf)
+    assert path.reason == "" and path.fraction == 1.0
+
+
+def test_good_then_bad_waypoint_plans_nothing(six_joint_description_env):
+    solver, p0, _ = _setup()
+    path = cartesian_path(solver.fk, solver, HOME, [list(p0 + (0, 0, -0.02)), [0.3, np.nan, 0.5]])
+    assert path.reason == "bad_params" and path.fraction == 0.0 and path.trajectory == [HOME]

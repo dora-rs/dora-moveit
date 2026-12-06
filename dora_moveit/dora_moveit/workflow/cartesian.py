@@ -45,14 +45,15 @@ def cartesian_path(fk, solver, start_q, waypoints, eef_step=0.01, max_joint_step
     A waypoint is [x, y, z] (orientation: the path's start orientation), [x, y, z, roll, pitch, yaw] or
     [x, y, z, qw, qx, qy, qz]. Orientation is interpolated at the same fraction as position. The path ends
     early with the solver's reason when a step has no solution, or with "joint_jump" when a step changes a joint
-    by more than ``max_joint_step_rad``; the failing step is not appended. A malformed waypoint plans nothing
-    ("bad_params").
+    by more than ``max_joint_step_rad``; the failing step is not appended. A malformed waypoint anywhere in the
+    list, or an ``eef_step`` or ``max_joint_step_rad`` that is not a positive number (NaN included), plans nothing
+    ("bad_params"); ``max_joint_step_rad=inf`` turns the joint-jump guard off.
     """
     q = np.asarray(start_q, dtype=float)
     start = q.copy()
     trajectory = [q.tolist()]
     parsed = [_parse_waypoint(wp) for wp in waypoints]
-    if not parsed or any(p is None for p in parsed) or not (eef_step > 0):
+    if not parsed or any(p is None for p in parsed) or not (eef_step > 0) or not (max_joint_step_rad > 0):
         return CartesianPath(trajectory, 0.0, "bad_params", 0.0)
 
     pos, rot_matrix = fk.compute_fk(q)

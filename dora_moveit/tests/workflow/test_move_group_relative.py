@@ -64,3 +64,19 @@ def test_compute_cartesian_path_keeps_its_return_shape(group):
     p0, _ = DLSIKSolver(load_config()).fk.compute_fk(np.array(HOME))
     traj, fraction = mg.compute_cartesian_path([list(p0 + (0, 0, -0.02))])
     assert fraction == 1.0 and len(traj) == 3 and mg.last_error == ""
+
+
+@pytest.mark.parametrize("limit", [np.nan, 0.0, -0.1])
+def test_relative_step_limit_that_is_not_a_positive_number_is_refused(group, limit):
+    mg, node = group
+    assert mg.shift_pose_target(0, 0.05, 0, max_relative_step_m=limit) is False and mg.last_error == "bad_params"
+    assert node.sent == []
+
+
+@pytest.mark.parametrize("move", [(0, 0.05, 0), (0, 0, 0)])
+@pytest.mark.parametrize("kwargs", [{"max_joint_step_rad": np.nan}, {"eef_step": np.nan}])
+def test_relative_path_with_a_bad_step_is_refused(group, move, kwargs):
+    mg, _ = group
+    path = mg.plan_relative_path(*move, **kwargs)
+    assert path.reason == "bad_params" and path.fraction == 0.0 and path.trajectory == [HOME]
+    assert mg.last_error == "bad_params"

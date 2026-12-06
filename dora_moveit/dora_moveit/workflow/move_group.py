@@ -603,7 +603,8 @@ class MoveGroup(GateRequests):
                 [x,y,z,qw,qx,qy,qz]; orientation is interpolated along each segment.
             eef_step: Max distance (meters) between interpolated points.
             jump_threshold: Reserved for ROS compatibility (unused).
-            max_joint_step_rad: Largest joint change allowed in one step.
+            max_joint_step_rad: Largest joint change allowed in one step: a positive number (inf turns the guard
+                off); NaN, zero or a negative value plans nothing ("bad_params").
 
         Returns:
             Tuple of (trajectory, fraction):
@@ -627,8 +628,10 @@ class MoveGroup(GateRequests):
     def plan_relative_path(self, dx, dy, dz, max_relative_step_m=0.10, eef_step=0.01, max_joint_step_rad=0.2):
         """Plan a straight move of (dx, dy, dz) metres in the base frame, holding the tool orientation.
 
-        Refusals ("bad_params" for non-finite values, "step_too_long" past ``max_relative_step_m``) return
-        the start with fraction 0.0 and set ``last_error``. A zero move returns the start with fraction 1.0.
+        Refusals ("bad_params" for a non-finite move, or a ``max_relative_step_m``, ``eef_step`` or
+        ``max_joint_step_rad`` that is not a positive number, NaN included; "step_too_long" past
+        ``max_relative_step_m``) return the start with fraction 0.0 and set ``last_error``. An infinite limit
+        turns that limit off. A zero move returns the start with fraction 1.0.
         """
         from dora_moveit.workflow.cartesian import CartesianPath
 
@@ -636,7 +639,8 @@ class MoveGroup(GateRequests):
             raise RuntimeError("No joint state received yet.")
         start = np.asarray(self._current_joints, dtype=float)
         delta = np.array([dx, dy, dz], dtype=float)
-        if not np.all(np.isfinite(delta)):
+        positive = max_relative_step_m > 0 and eef_step > 0 and max_joint_step_rad > 0  # False for NaN
+        if not (np.all(np.isfinite(delta)) and positive):
             self.last_error = "bad_params"
             return CartesianPath([start.tolist()], 0.0, "bad_params", 0.0)
         length = float(np.linalg.norm(delta))
