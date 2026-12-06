@@ -57,3 +57,18 @@ def test_command_table():
     assert all(COMMANDS[c].ports == ("app", "operator") for c in COMMANDS if c != "release")
     assert set(COMMANDS["move_pose"].params) == {"position", "orientation", "plan_only", "motion_id", "chain"}
     assert set(COMMANDS["move_joints"].params) == {"positions", "joints", "plan_only", "motion_id", "chain"}
+
+
+def test_estop_is_never_refused_for_id_or_reason():
+    req = parse_request(b'{"cmd": "estop", "id": "bad id", "reason": {"x": 1}}')
+    assert req["cmd"] == "estop" and make_reply(req, "ok")["id"] is None
+    assert parse_request(b'{"cmd": "estop", "id": 5}')["cmd"] == "estop"
+    assert make_reply(parse_request(b'{"cmd": "estop", "id": "e1"}'), "ok")["id"] == "e1"
+    for raw in (b"[1]", b'{"id": "a"}', b'{"cmd": 3}'):
+        with pytest.raises(BadRequest):
+            parse_request(raw)
+
+
+def test_huge_integer_is_not_a_number():
+    with pytest.raises(BadRequest):
+        parse_request(b'{"cmd": "move_relative", "dx": ' + b"9" * 4000 + b"}")

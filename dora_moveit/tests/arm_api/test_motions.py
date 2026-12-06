@@ -40,3 +40,16 @@ def test_default_ids_are_unique():
     assert book.new_default_id(123456789) == "m23456789"
     book.add(MotionRecord("m23456789", "move_named", "arm", 0.0))
     assert book.new_default_id(123456789) == "m23456789-2"
+
+
+def test_active_record_survives_eviction():
+    book = MotionBook()
+    arm = MotionRecord("arm1", "move_named", "arm", 0.0)
+    book.add(arm)
+    for i in range(40):
+        g = MotionRecord(f"g{i}", "gripper", "gripper", 0.0)
+        g.finish("SUCCEEDED", result="reached")
+        book.add(g)
+    assert book.active("arm") is arm and book.get("arm1") is arm
+    assert book.get("g0") is None and book.get("g39") is not None
+    assert len(book._records) == 32

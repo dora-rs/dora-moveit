@@ -11,6 +11,8 @@ from dora_moveit.description.arm import Chain
 from dora_moveit.trajectory_execution.timing import DEFAULT_ACCEL_TIME_S, time_parameterize
 
 MAX_SUBDIVISIONS = 100
+MIN_PIECES = 4
+SEED_STEP_RAD = 0.05
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,8 @@ def parse_workspace(text: str):
 
 def path_inside(fk: Callable, trajectory: Sequence, box: Box, max_tool_step_m: float = 0.01) -> bool:
     """True when the tool point stays inside ``box`` at every trajectory point and at joint-space subdivisions
-    that keep consecutive checked tool points at most ``max_tool_step_m`` apart (at most 100 per segment)."""
+    chosen so consecutive checked tool points are at most ``max_tool_step_m`` apart (at most 100 checks per
+    segment; the widest gap is split first). An empty trajectory is inside."""
     qs = [np.asarray(q, dtype=float) for q in trajectory]
     if not qs:
         return True
@@ -54,13 +57,30 @@ def path_inside(fk: Callable, trajectory: Sequence, box: Box, max_tool_step_m: f
         return False
     for a, b in zip(qs, qs[1:]):
         end = np.asarray(fk(b)[0], dtype=float)
-        n = min(MAX_SUBDIVISIONS, max(1, math.ceil(float(np.linalg.norm(end - prev)) / max_tool_step_m)))
-        for k in range(1, n):
-            mid = np.asarray(fk(a + (b - a) * (k / n))[0], dtype=float)
-            if not box.contains(mid):
-                return False
         if not box.contains(end):
             return False
+        # Seed with equal joint-space pieces (a coarse guard for ends that are close in Cartesian space but
+        # joined by a wide swing), then split the widest tool-point gap while checks remain.
+        n0 = min(MAX_SUBDIVISIONS, max(MIN_PIECES, math.ceil(float(np.max(np.abs(b - a))) / SEED_STEP_RAD)))
+        pts = [prev]
+        for k in range(1, n0):
+            pm = np.asarray(fk(a + (b - a) * (k / n0))[0], dtype=float)
+            if not box.contains(pm):
+                return False
+            pts.append(pm)
+        pts.append(end)
+        intervals = [(k / n0, (k + 1) / n0, pts[k], pts[k + 1]) for k in range(n0)]
+        for _ in range(MAX_SUBDIVISIONS - n0):
+            gaps = [float(np.linalg.norm(iv[3] - iv[2])) for iv in intervals]
+            worst = max(range(len(intervals)), key=gaps.__getitem__)
+            if gaps[worst] <= max_tool_step_m:
+                break
+            t0, t1, p0, p1 = intervals.pop(worst)
+            tm = (t0 + t1) / 2
+            pm = np.asarray(fk(a + (b - a) * tm)[0], dtype=float)
+            if not box.contains(pm):
+                return False
+            intervals += [(t0, tm, p0, pm), (tm, t1, pm, p1)]
         prev = end
     return True
 
@@ -74,6 +94,9 @@ def chain_limits(chain: Chain, velocity_scale: float = 0.5, accel_scale: float =
 
 
 def plan_summary(trajectory: Sequence, v_max, a_max) -> dict:
+    """Summary of a trajectory of at least one point (ValueError for none)."""
+    if len(trajectory) == 0:
+        raise ValueError("a trajectory needs at least one point")
     wp = np.asarray(trajectory, dtype=float)
     return {
         "duration_s": round(time_parameterize(wp, v_max, a_max).duration, 3),

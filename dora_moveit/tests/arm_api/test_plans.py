@@ -38,3 +38,16 @@ def test_plan_summary():
     assert s["points"] == 3 and s["max_joint_change_rad"] == pytest.approx(0.3)
     assert s["final_joints"] == [-0.3] * n
     assert s["duration_s"] == round(time_parameterize(np.array(traj), v, a).duration, 3) > 0
+
+
+def test_path_inside_catches_a_detour_between_equal_ends():
+    # both ends at the same tool point; the middle swings out of the box
+    fk = lambda q: (np.array([0.0, np.sin(np.pi * q[0]), 0.0]), np.eye(3))
+    box = Box((-1, -1, -1), (1, 0.5, 1))
+    assert not path_inside(fk, [[0.0], [1.0]], box)
+    assert path_inside(fk, [[0.0], [0.1]], box)
+
+
+def test_plan_summary_needs_a_point():
+    with pytest.raises(ValueError, match="at least one point"):
+        plan_summary([], np.ones(1), np.ones(1))

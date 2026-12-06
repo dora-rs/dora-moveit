@@ -102,9 +102,8 @@ def _check_fields(obj: dict, cmd: str) -> None:
         if not ok(obj[key]):
             fail(f"{key} must be {what}")
 
-    if "id" in obj and obj["id"] is not None:
-        need("id", lambda v: isinstance(v, str) and REQ_ID_RE.fullmatch(v) is not None, "1-64 of [A-Za-z0-9_-]")
     is_id = lambda v: isinstance(v, str) and REQ_ID_RE.fullmatch(v) is not None
+    need("id", is_id, "1-64 of [A-Za-z0-9_-]")
     if cmd in ("motion", *GATED_CMDS, "stop"):
         need("motion_id", is_id, "1-64 of [A-Za-z0-9_-]", required=cmd == "motion")
     if cmd in MOTION_CMDS:
@@ -145,6 +144,10 @@ def parse_request(raw: bytes) -> dict:
             raise BadRequest("cmd must be a string", obj)
         if cmd not in COMMANDS:
             raise BadRequest("unknown cmd", obj)
+        if cmd == "estop":  # never refused: a bad id is dropped (the reply's id is null), reason is not checked
+            if not (isinstance(obj.get("id"), str) and REQ_ID_RE.fullmatch(obj["id"])):
+                obj.pop("id", None)
+            return obj
         _check_fields(obj, cmd)
         return obj
     except BadRequest:

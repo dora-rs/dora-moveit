@@ -55,8 +55,16 @@ class MotionBook:
         self._records: List[MotionRecord] = []
 
     def add(self, record: MotionRecord) -> None:
+        """Keep the newest ``size`` records; the oldest finished record goes first, an active one is never
+        evicted (the book exceeds ``size`` only when every record is active)."""
         self._records.append(record)
-        del self._records[: max(0, len(self._records) - self._size)]
+        while len(self._records) > self._size:
+            for i, old in enumerate(self._records):
+                if old.state in TERMINAL:
+                    del self._records[i]
+                    break
+            else:
+                break
 
     def get(self, motion_id: str) -> Optional[MotionRecord]:
         for record in reversed(self._records):
