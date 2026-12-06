@@ -68,8 +68,12 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
   trajectory that reaches the adapter while its stop is `issued` is dropped: it is not followed (a trajectory is
   not started), not refused (no `fault`), and it does not end the stop. Messages on different inputs can arrive in
   a different order than they were sent, so such a message may have been sent before the stop (the gate sends no
-  new one until the stop is answered; Core side). Once the stop is `confirmed` or `failed`, setpoints and
-  trajectories are followed again.
+  new one while the stop is `issued`; Core side). Once the stop is `confirmed` or `failed`, setpoints and
+  trajectories are followed again. Known limit: a setpoint or trajectory sent before a stop that arrives only after
+  the adapter has answered the stop (for example a stop confirmed at once because the arm was still) is followed.
+  Closing that needs a marker on `stop`, which a later contract version may add. A trajectory-mode adapter built on
+  `SetpointAdapterCore` must check `stop_pending(now)` before it starts a trajectory, and drop the trajectory while
+  it is true.
 - `execution` exists only in trajectory mode. `succeeded` is reported only after the measured position is within
   `goal_tolerance` of the last point.
 - `fault` is a short word: `setpoint_refused:<reason>`, `link_lost`, `overtemp`, `tracking`, and so on. A fault that
@@ -150,8 +154,13 @@ application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoin
 `estop`, `release` (to the adapter), `halt` (to the executor), `gate_status`. The gate forwards a request to the
 adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After
 forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed`
-or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so no new motion reaches the adapter before it answers the
-stop; one already on its way when the stop went out is dropped by the adapter (`arm_status` above).
+or `failed`. The hold ends at the latest `stop_confirm_timeout_s` + 0.5 s after forwarding; the adapter's first
+report of that stop id (`issued` included) moves this deadline, only later, to `stop_confirm_timeout_s` + 0.5 s
+after the report. The adapter's own timer starts when it receives the stop, no later than that report, so the gate
+sends no new motion while the adapter holds the stop `issued`. If the adapter never reports the id, the hold ends at
+the first deadline (`last_drop` `stop_unanswered`). One already on its way when the stop went out is dropped by the
+adapter if it arrives while the stop is `issued`; one that arrives after the adapter answered the stop is followed
+(the known limit in `arm_status` above).
 
 - **Gripper commands.** With a gripper the gate also has the input `end_effector_in` (from `MoveGroup` or an
   application) and the output `end_effector` (to the adapter). It decodes each command with the contract's decoder
@@ -170,10 +179,10 @@ stop; one already on its way when the stop went out is dropped by the adapter (`
   during the hold therefore never resumes mid-path when the hold ends; the application starts a new one.
 - **Re-sent until reported.** The gate re-sends a forwarded `estop` every 0.2 s until the adapter's
   `arm_status` shows `estop`, and a forwarded `stop` (same id) every 0.2 s until the adapter's `arm_status.stop`
-  carries that id (`issued`, `confirmed` or `failed`), or the stop hold times out. A lost message is repaired this
+  carries that id (`issued`, `confirmed` or `failed`), or the stop hold ends. A lost message is repaired this
   way. A copy can still arrive before the adapter's first report, so the adapter should treat copies as one (see
   `arm_status` above); once it reports the id, no more copies are sent. The stop-pending hold above is unchanged:
-  it ends at `confirmed` or `failed`, or at the timeout.
+  it ends at `confirmed` or `failed`, or at its deadline.
 - **Trajectory mode: giving up does not stop the controller yet.** When the executor ends a trajectory-mode
   execution as `failed` on its own (`no_feedback`, `not_arrived`, or a running trajectory replaced by a new one
   that the executor then refuses: `start_out_of_limits`, `waypoint_out_of_limits`, `bad_trajectory`), no `stop`

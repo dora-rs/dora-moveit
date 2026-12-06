@@ -330,6 +330,94 @@ def test_stop_hold_releases_after_timeout(gate):
     assert status_of(gate.tick(2.7))["last_drop"] == "stop_unanswered"
 
 
+# ---------------------------------------------------------------- the hold follows the adapter's own stop timer
+
+def test_hold_lasts_while_a_late_stop_is_reported_issued(gate):
+    # the stop reaches the adapter 1.0 s after the gate sent it; the adapter's 2.0 s timer runs from there
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 1.0)
+    for t in (2.4, 2.6, 2.8, 3.0, 3.4):  # past the 2.5 s deadline counted from sending
+        assert gate.on_setpoint(_sp(gate), t) == [("halt", {"reason": "stop_pending"})]
+        assert gate.on_trajectory(_traj(gate), t) == [("halt", {"reason": "stop_pending"})]
+    assert status_of(gate.tick(3.41))["last_drop"] == "stop_pending"
+    gate.on_arm_status(_status(stop=Ack("s1", "failed")), 3.45)
+    sp = _sp(gate)
+    assert gate.on_setpoint(sp, 3.46) == [("joint_setpoint", sp)]
+
+
+def test_hold_lasts_until_a_late_stop_is_confirmed(gate):
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.9)
+    assert ports(gate.on_setpoint(_sp(gate), 2.7)) == ["halt"]
+    gate.on_arm_status(_status(stop=Ack("s1", "confirmed")), 2.8)
+    assert ports(gate.on_setpoint(_sp(gate), 2.81)) == ["joint_setpoint"]
+
+
+def test_hold_after_an_issued_report_is_still_bounded(gate):
+    # only the first report moves the deadline: report time + stop_confirm_timeout_s + 0.5 s
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 1.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 2.0)
+    assert ports(gate.on_setpoint(_sp(gate), 3.45)) == ["halt"]
+    assert ports(gate.on_setpoint(_sp(gate), 3.55)) == ["joint_setpoint"]
+    assert status_of(gate.tick(3.6))["last_drop"] == "stop_unanswered"
+
+
+def test_an_early_report_never_shortens_the_hold(gate):
+    gate.on_stop_request("s1", 1.0)
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 0.5)  # a report stamped before sending (odd clock)
+    assert ports(gate.on_setpoint(_sp(gate), 3.45)) == ["halt"]
+    assert ports(gate.on_setpoint(_sp(gate), 3.55)) == ["joint_setpoint"]
+
+
+def test_unanswered_stop_keeps_the_deadline_from_sending(gate):
+    gate.on_stop_request("s1", 0.0)
+    gate.on_arm_status(_status(stop=Ack("other", "issued")), 1.0)  # another id is not a report of s1
+    assert ports(gate.on_setpoint(_sp(gate), 2.45)) == ["halt"]
+    sp = _sp(gate)
+    assert gate.on_setpoint(sp, 2.55) == [("joint_setpoint", sp)]
+    assert status_of(gate.tick(2.6))["last_drop"] == "stop_unanswered"
+
+
+def test_a_report_after_the_deadline_does_not_hold_again(gate):
+    gate.on_stop_request("s1", 0.0)
+    assert ports(gate.on_setpoint(_sp(gate), 2.55)) == ["joint_setpoint"]  # stop_unanswered
+    gate.on_arm_status(_status(stop=Ack("s1", "issued")), 2.6)
+    assert ports(gate.on_setpoint(_sp(gate), 2.7)) == ["joint_setpoint"]
+
+
+def test_gate_forwards_no_setpoint_the_adapter_drops_for_a_late_stop(parts):
+    """Gate and SetpointAdapterCore on one clock: the stop reaches the adapter 1.0 s late and the arm is pushed
+    (0.2 rad/s measured), so the stop never confirms. The executor streams setpoints from 2.6 s on. Every setpoint
+    the gate forwards must be one the adapter follows; before, those between 2.5 s and 3.0 s were dropped by the
+    adapter without a halt, and the first one followed after the stop failed lay mid-path."""
+    from dora_moveit.controller.adapter_core import SetpointAdapterCore
+
+    gate, spec, lower, upper = parts
+    core = SetpointAdapterCore(spec, lower, upper)
+    q = {c: np.zeros(len(n)) for c, n in spec.items()}
+    v = {c: np.full(len(n), 0.2) for c, n in spec.items()}
+    gate.on_stop_request("s1", 0.0)
+    forwarded, dropped_by_adapter, halts = [], [], 0
+    for k in range(1, 251):  # 20 ms steps to 5.0 s
+        t = round(0.02 * k, 3)
+        core.on_state(q, v, t)
+        if k == 50:
+            core.on_stop("s1", t)  # t = 1.0 s
+        gate.on_arm_status(core.status(t), t)
+        gate.tick(t)
+        if t >= 2.6:
+            for port, msg in gate.on_setpoint(_sp(gate, offset=0.01 * (k - 129), seq=k), t):
+                if port == "halt":
+                    halts += 1
+                elif port == "joint_setpoint":
+                    (dropped_by_adapter if core.stop_pending(t) else forwarded).append(t)
+                    core.on_setpoint(msg, t)
+    assert dropped_by_adapter == []
+    assert halts > 0 and forwarded and min(forwarded) > 3.0
+    assert core.status(5.0).stop == Ack("s1", "failed")
+
+
 # ---------------------------------------------------------------- halt on held-back motion (C1)
 
 def test_every_dropped_motion_is_halted(gate):

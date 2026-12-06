@@ -20,9 +20,15 @@ Rules:
   ``estop`` and ``release`` done for that id. External mode: a release is not forwarded; the gate unlatches when
   the adapter's ``estop`` clears (the whole machine released it).
 - After a forwarded ``stop`` the gate holds back (drops, ``last_drop = "stop_pending"``) every setpoint and
-  trajectory until the adapter reports that stop id ``confirmed`` or ``failed``, or ``stop_confirm_timeout_s`` +
-  0.5 s pass without an answer (``last_drop = "stop_unanswered"``), so no new motion reaches the adapter before it
-  answers the stop. One already on its way when the stop went out is dropped by the adapter (contract).
+  trajectory until the adapter reports that stop id ``confirmed`` or ``failed``. The hold ends at the latest
+  ``stop_confirm_timeout_s`` + 0.5 s after forwarding; the adapter's first report of the id (``issued`` included)
+  moves that deadline, only later, to ``stop_confirm_timeout_s`` + 0.5 s after the report. The adapter's own timer
+  starts when it receives the stop, no later than that report, so the gate sends no new motion while the adapter
+  holds the stop ``issued``. If the adapter never reports the id, the hold ends at the first deadline
+  (``last_drop = "stop_unanswered"``). A setpoint or trajectory already on its way when the stop went out is
+  dropped by the adapter if it arrives while the stop is ``issued`` (contract). Known limit: one that arrives only
+  after the adapter answered the stop (for example a stop confirmed at once because the arm was still) is
+  followed; closing that needs a marker on ``stop``, which a later contract version may add.
 - A setpoint or trajectory dropped because a stop is pending or an estop is latched also sends ``halt`` to the
   executor (``{"reason": "stop_pending"}`` or ``{"reason": "estop_latched"}``), so the executor ends that
   execution as ``stopped``. Without it an execution that started during the hold would keep
@@ -35,7 +41,7 @@ Rules:
   (same id) until the adapter's ``arm_status.stop`` carries that id (in any state) or the stop hold ends. A lost
   message is then repaired; a copy can still arrive before the adapter's first report, so adapters should treat a
   repeated estop or a repeated stop with the same id as one. The stop-pending hold itself still lasts until the
-  id is ``confirmed`` or ``failed`` (or the timeout).
+  id is ``confirmed`` or ``failed`` (or its deadline).
 - A gripper command (``end_effector_in``) is decoded with the contract decoder and forwarded as ``end_effector``.
   While an estop is latched or a stop is pending it is dropped (``estop_latched`` / ``stop_pending``), and a
   malformed one is dropped (``malformed:<reason>``). Every drop is counted, sets ``last_drop`` to
@@ -117,6 +123,7 @@ class ArmGate:
         self._adapter_estop_seen = False  # external mode: the adapter has reported the latched estop
         self._stop_id: Optional[str] = None  # a forwarded stop the adapter has not answered yet
         self._stop_deadline = 0.0
+        self._stop_reported = False  # the adapter has reported self._stop_id (in any state)
         self._stop_sent_at = 0.0
         self._estop_sent_at = 0.0
         self.end_effector_dropped: Optional[dict] = None
@@ -179,7 +186,22 @@ class ArmGate:
     def _forward_stop(self, id: str, now: float) -> None:
         self._stop_id = id
         self._stop_deadline = now + DEFAULTS.stop_confirm_timeout_s + STOP_ANSWER_MARGIN_S
+        self._stop_reported = False
         self._stop_sent_at = now
+
+    def _note_stop_report(self, st: ArmStatus, now: float) -> None:
+        """The adapter's first report of the pending stop id moves the hold's deadline to that report +
+        ``stop_confirm_timeout_s`` + the margin (only later). The adapter's own timer starts when it receives the
+        stop, which is no later than its first report, so the hold outlasts the adapter's ``issued``."""
+        if self._stop_id is None or st.stop is None or st.stop.id != self._stop_id:
+            return
+        if st.stop.state in ("confirmed", "failed"):
+            self._stop_id = None
+        elif not self._stop_reported:
+            self._stop_reported = True
+            if now < self._stop_deadline:  # a hold that already ended (stop_unanswered) is not taken up again
+                self._stop_deadline = max(self._stop_deadline,
+                                          now + DEFAULTS.stop_confirm_timeout_s + STOP_ANSWER_MARGIN_S)
 
     def _stop_hold(self, now: float) -> bool:
         if self._stop_id is not None and now >= self._stop_deadline:
@@ -244,9 +266,7 @@ class ArmGate:
     def on_arm_status(self, st: ArmStatus, now: float) -> Outputs:
         self.adapter = st
         out: Outputs = []
-        if self._stop_id is not None and st.stop is not None and st.stop.id == self._stop_id \
-                and st.stop.state in ("confirmed", "failed"):
-            self._stop_id = None
+        self._note_stop_report(st, now)
         if st.estop is not None:
             if not self.latched:
                 self._latch(st.estop.reason)

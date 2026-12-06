@@ -31,6 +31,12 @@
     sent, so such a message may have been sent before the stop. Nothing on the wire changes (`port_types` stays
     2.2). `SetpointAdapterCore` drops it and offers `stop_pending(now)`; the trajectory stand-in and dora-mujoco
     follow.
+  - The gate's stop hold lasts while the adapter reports the stop `issued`: the adapter's first report of the stop
+    id moves the hold's deadline, only later, to that report + `stop_confirm_timeout_s` + 0.5 s; without a report
+    it stays at the time of forwarding + `stop_confirm_timeout_s` + 0.5 s. A trajectory-mode adapter built on
+    `SetpointAdapterCore` must check `stop_pending(now)` before it starts a trajectory. Known limit: a command sent
+    before a stop that arrives after the adapter answered the stop is followed; closing that needs a marker on
+    `stop`, which a later contract version may add.
 
 ## 2026-12-05
 
