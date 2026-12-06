@@ -550,3 +550,81 @@ def test_main_requires_description(monkeypatch):
     with pytest.raises(SystemExit) as info:
         te.main()
     assert "ROBOT_DESCRIPTION" in str(info.value) and "ARM_CONTROLLER_CONTRACT" in str(info.value)
+
+
+# ---------------------------------------------------------------- plan ids and cancellation
+
+
+def _halt_event(payload):
+    import json
+
+    import pyarrow as pa
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return {"type": "INPUT", "id": "halt", "value": pa.array(list(raw), type=pa.uint8())}
+
+
+def _traj_event(wps, **meta):
+    import pyarrow as pa
+    return {"type": "INPUT", "id": "trajectory", "value": pa.array(flat(wps), type=pa.float32()),
+            "metadata": {"num_waypoints": len(wps), "num_joints": N, **meta}}
+
+
+def _accepted(ex, rid, now=0.4):
+    before = ex.status()["execution_count"]
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, now, request_id=rid)
+    return ex.status()["execution_count"] > before
+
+
+def test_plan_only_trajectory_is_ignored(ex_with_state):
+    ex = ex_with_state
+    before = ex.status()
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.1, execute=False)
+    assert ex.status() == before
+    ports = [p for p, _ in ex.tick(0.2)]
+    assert ports == ["execution_status"]
+
+
+def test_cancelled_request_never_runs(ex_with_state):
+    ex = ex_with_state
+    ex.on_halt("stop:s", 0.3, cancel_through=10)
+    assert not _accepted(ex, 10)
+    assert ex.status()["state"] == "idle"
+    assert _accepted(ex, 11)
+
+
+def test_cancel_watermark_only_grows(ex_with_state):
+    ex = ex_with_state
+    ex.on_halt("stop:s", 0.3, cancel_through=10)
+    ex.on_halt("stop:s", 0.3, cancel_through=5)
+    assert not _accepted(ex, 7)
+
+
+def test_trajectory_without_id_runs_as_before(ex_with_state):
+    ex = ex_with_state
+    ex.on_halt("stop:s", 0.3, cancel_through=10)
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.4)
+    assert ex.status()["state"] == "accepted"
+
+
+def test_handle_event_reads_ids_from_metadata(ex_with_state):
+    from dora_moveit.trajectory_execution.trajectory_executor import handle_event
+    ex = ex_with_state
+    handle_event(None, ex, _halt_event({"reason": "stop:s", "cancel_through": 3}), 0.3)
+    handle_event(None, ex, _traj_event([Q0, Q1], request_id=3), 0.4)
+    assert ex.status()["state"] == "idle"
+    handle_event(None, ex, _traj_event([Q0, Q1], request_id=4, execute=False), 0.4)
+    assert ex.status()["state"] == "idle"
+    handle_event(None, ex, _traj_event([Q0, Q1], request_id=4), 0.4)
+    assert ex.status()["state"] == "accepted"
+
+
+@pytest.mark.parametrize("payload", [{"reason": "x"}, b"not json", {"reason": "x", "cancel_through": -2},
+                                     {"reason": "x", "cancel_through": True}])
+def test_halt_without_cancel_through_still_halts(ex_with_state, payload):
+    from dora_moveit.trajectory_execution.trajectory_executor import handle_event
+    ex = ex_with_state
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.0)
+    assert ex.status()["is_executing"]
+    handle_event(None, ex, _halt_event(payload), 0.1)
+    assert ex.status()["state"] == "stopped"
+    assert _accepted(ex, 0)
