@@ -1,5 +1,15 @@
 # Release Notes
 
+## 2026-12-05 — An end effector: a gripper in the arm controller contract 1.1
+
+- **Contract 1.1.** An adapter may have a gripper. New optional input `end_effector` `{id, position, effort}` (`position` and `effort` in [0, 1], 1 is fully open, `effort` may be null for the adapter's default) and a new optional `arm_status.end_effector` `{kind, position, target, id, state, fault}`; an adapter has both or neither. `blocked` (stopped short of the target and holding) is a normal end for a close. The latest command wins and a refused command is refused whole (`end_effector_refused:<reason>`: `format`, `not_finite`, `out_of_range`, `estop_latched`). On `stop` and `estop` the gripper holds where it is and never opens; an arm fault alone leaves it holding; a gripper hardware fault latches an estop; the gripper is disabled after the arm is at rest at exit. New default `ee_timeout_s` (5.0 s).
+- **Gate rules.** `arm_gate` has the input `end_effector_in` and the output `end_effector`. It drops a gripper command while latched (`estop_latched`) or while a stop is pending (`stop_pending`), and drops a malformed one; a gripper command never clears a stop or an estop and never sends `halt`. Every drop is reported in `gate_status.end_effector_dropped`.
+- **Manifest 1.2.** `provides.adapters.<name>.end_effector: {kind: gripper}` declares the gripper. Only an adapter that declares it gets the gripper wiring in a rendered dataflow; every other flow renders exactly as before. Port types go to 2.2 (see `contracts/CHANGELOG.md`).
+- **`MoveGroup`.** `set_gripper(position, effort=None, wait=True, timeout=10.0)` returns `"reached"`, `"blocked"`, `"failed"` or `"refused"` (`"sent"` with `wait=False`); `open_gripper()` and `close_gripper()` are positions 1.0 and 0.0; `gripper_state()` returns the last reported state. A command the gate dropped or the adapter refused sets `last_error`.
+- **Reference stand-in and conformance.** The reference adapter `ref_fake` has a fake gripper (`REF_GRIPPER_OBJECT` makes a close stop on an object), built on a reusable `GripperCore`. Level 1 gets four checks for an adapter that declares a gripper, `E1.open_close`, `E2.estop_holds`, `E3.malformed_refused` and `E4.stop_holds`; they are skipped for an adapter that does not.
+- **Versions.** `arm_controller_contract` 1.1, `package_manifest` 1.2, `port_types` 2.2. 1.0 adapters and 1.1 manifests keep working unchanged.
+- **Fix.** A new motion no longer waits behind a pose motion whose IK request was never answered.
+
 ## 2026-12-05 — IK holds the orientation; relative moves; plans can be made without moving and cancelled in flight
 
 - **IK holds the orientation.** The IK node's default solver is now `dls`, a damped-least-squares solver that starts from the current joints and holds the tool orientation (`tracik`, `de` and `simple` stay selectable through `IK_SOLVER_TYPE`). `ik_request` also accepts 3 values (position only).

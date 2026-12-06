@@ -1,0 +1,15 @@
+# An apps-only package for the gripper end-to-end test: one app that drives the gripper through MoveGroup.
+manifest_version: "1.2"
+package: gripper-app-package
+requires:
+  arm_description: ">=1.0,<2"
+  port_types: ">=2.0,<3"
+  arm_controller_contract: ">=1.1,<2"
+verified: []
+provides:
+  arms: {}
+  apps:
+    gripper_probe:
+      path: apps/gripper_probe.py
+      uses: [move_group]
+      env: {GRIPPER_RESULT: "@FLOW_DIR@/result.json"}
