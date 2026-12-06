@@ -104,9 +104,10 @@ waypoints = [[0.35, -0.25, 0.20, 0, 0, 0], [0.35, 0.25, 0.20, 0, 0, 0]]
 trajectory, fraction = group.compute_cartesian_path(waypoints, eef_step=0.01)
 group.execute(trajectory, wait=True)   # plan() only plans; execute() sends the trajectory
 
-# 4b. Relative move in the base frame (x forward, y left, z up; at most 0.10 m per call)
-group.shift_pose_target(0.0, 0.0, 0.05)
-group.go(wait=True)
+# 4b. Relative move in the base frame (usually x forward, y left, z up; at most 0.10 m per call).
+#     shift_pose_target() plans and runs the move itself: it returns True or False, the reason in last_error.
+if not group.shift_pose_target(0.0, 0.0, 0.05):
+    print("relative move failed:", group.last_error)
 
 # 5. Collision objects
 scene.add_box("obstacle", [0.4, 0.0, 0.3], [0.1, 0.1, 0.3])

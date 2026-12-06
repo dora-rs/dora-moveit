@@ -651,7 +651,8 @@ class MoveGroup(GateRequests):
                                     max_joint_step_rad)
 
     def shift_pose_target(self, dx, dy, dz, wait=True, timeout=30.0, max_relative_step_m=0.10):
-        """Move the tool by (dx, dy, dz) metres in the base frame (x forward, y left, z up), orientation held.
+        """Move the tool by (dx, dy, dz) metres in the base frame (usually x forward, y left, z up), orientation
+        held. The move is planned and run here: no go() is needed afterwards.
 
         Returns True when the move was executed (or was zero); False when it was refused, could not be
         planned, or failed to execute. ``last_error`` says why ("" after a success).
