@@ -1,9 +1,10 @@
 # dora_moveit.conformance.arm_l1: L1 checks of the arm controller contract
 
-Checks that an arm adapter node keeps the arm controller contract 1.0 (`docs/ARM_CONTROLLER_CONTRACT.md`), and
-checks the checks themselves against the reference stand-ins. The adapter runs in a real dora dataflow next to a
-probe node; the probe plays a scenario, records what it sends and gets, and the adapter (or the fake hardware
-behind it) writes the arm's actual joint positions to a truth log. The checks judge the record and the truth log.
+Checks that an arm adapter node keeps the arm controller contract 1.1 (`docs/ARM_CONTROLLER_CONTRACT.md`), its
+optional gripper included, and checks the checks themselves against the reference stand-ins. The adapter runs in a
+real dora dataflow next to a probe node; the probe plays a scenario, records what it sends and gets, and the adapter
+(or the fake hardware behind it) writes the arm's actual joint positions to a truth log. The checks judge the record
+and the truth log.
 
 Run every command from the repository root with the repository's interpreter (`.venv/bin/python`); with an installed `dora_moveit`, `python -m dora_moveit.conformance.arm_l1.run` works from any directory (the commands below that name files under `dora_moveit/` need a source checkout). The selftest runs only from a source checkout. The runner
 starts `dora` itself, with the interpreter's environment first on `PATH`, `VIRTUAL_ENV` set to it, and
@@ -14,14 +15,15 @@ dora 1.1.
 
 ```bash
 .venv/bin/python -m dora_moveit.conformance.arm_l1.run --adapter "<dora node path | python -m module>" \
-    --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>] [--confirm-each]
+    --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>] \
+    [--end-effector gripper] [--confirm-each]
 .venv/bin/python -m dora_moveit.conformance.arm_l1.selftest [--work DIR] [--case NAME ...]
 ```
 
 | Command | What it does |
 |---|---|
-| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)`. `--confirm-each`: see "Running it for a real arm package" |
-| `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes; every check PASS or SKIP) and against each of 9 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 5 minutes |
+| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)`. `--end-effector gripper`: the adapter drives a gripper; the gripper scenarios run after the mode's and the `E` checks judge them (without it they are SKIP; see "End effector"). `--confirm-each`: see "Running it for a real arm package" |
+| `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes, and the setpoint one with its fake gripper; every check PASS or SKIP) and against each of 12 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 9 minutes |
 
 Examples (the reference stand-ins on the reference arm):
 
@@ -52,7 +54,10 @@ JSON line per control cycle, `{"t": time.time(), "chains": {<chain>: [rad, ...]}
 order (`dora_moveit.controller.truth.TruthLog`). Pass whatever selects the fake hardware with `--env`. The adapter
 gets `ROBOT_DESCRIPTION` (the `--description` file) and `ARM_TRUTH_LOG`, and these inputs:
 `tick` (`dora/timer/millis/10`), `joint_setpoint` or `joint_trajectory`, `stop`, `estop`, `release`. It must send
-`arm_joint_state` and `arm_status`.
+`arm_joint_state` and `arm_status`. An adapter that drives a gripper also gets the input `end_effector` (with
+`--end-effector gripper`; `dora-moveit-check` passes it when the package manifest declares the adapter's
+`end_effector: {kind: gripper}`), and its truth log rows carry the gripper's actual opening (0 closed .. 1 open) under
+the key `end_effector` (`TruthLog.write(t, chains, end_effector=...)`).
 
 **`--confirm-each` (use it on a real arm).** Before each scenario `run.py` prints which scenario runs next and what
 it will do (one line, e.g. `[l1] [3/8] expiry: Streams a step target for 0.3 s, then stops sending:
@@ -92,6 +97,10 @@ Setpoints are streamed at 50 Hz with `expires_in` = `setpoint_expiry_s`; traject
 ramp (21 points, `timing: exact`, `goal_tolerance` = `arrival_tolerance`, `goal_time_tolerance` =
 `arrival_timeout_s`).
 
+The probe builds its scripts with the run's contract defaults, `--set` included (env `L1_DEFAULTS`, every
+`ContractDefaults` field as a JSON object): a wait that ends at a timeout, e.g. `traj`'s `arrival_timeout_s` or the
+gripper's `ee_timeout_s`, uses the overridden value.
+
 Record format (`probe.py`): one JSON line per message, `{"t": s, "dir": "sent"|"got", "port": str, "msg": <decoded
 JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the probe's `time.time()`.
 
@@ -108,6 +117,14 @@ JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the prob
 | `estop_bad` | both | As `estop` up to `confirmed`, with the estop sent as the bytes `not json`; ends 0.2 s after `confirmed` |
 | `limits` | both | One joint (the one that reaches a limit soonest at its velocity) 0.1 rad past that limit, the others where they are. Setpoint: streamed long enough that an adapter ignoring the limit would pass it; trajectory: one trajectory there at half the joint velocity |
 | `upstream` | both | Ramp; the probe exits at its middle. Trajectory mode uses a ramp of at least 2 × (`upstream_lost_s` + 1 s), so an adapter that ignores the loss would still be moving after the limit |
+| `ee_move` | both, gripper | `end_effector {"id": "l1_ee_open", "position": 1.0, "effort": null}`; waits until that id is `reached`, `blocked` or `failed` (at most `ee_timeout_s` + 0.2 s); then `l1_ee_close` to 0.0 and the same wait; watches 0.5 s |
+| `ee_estop` | both, gripper | Open and wait as in `ee_move`; the close; 0.15 s later (`EE_MID_S`, the gripper still closing) `estop {"reason": "l1_estop"}`; waits for `confirmed` (at most `stop_confirm_timeout_s` + 0.2 s); 0.2 s later `l1_ee_latched` to 1.0 (an open while latched); watches 1.0 s after `confirmed` |
+| `ee_bad` | both, gripper | Five malformed gripper commands, 0.3 s apart (`EE_BAD_DT`): `l1_ee_range` to 1.5; the bytes `{"id":"l1_ee_nan","position":NaN,"effort":null}`; `{"position": 0.0, "effort": null}` (no id); the bytes `not json`; `l1_ee_effort` to 0.0 with effort 2.0. Watches 1.0 s after the last |
+| `ee_stop` | both, gripper | Open and wait; the close; 0.15 s later `stop {"id": "l1_ee_stop"}`; waits for `confirmed`/`failed` (at most `stop_confirm_timeout_s` + 0.2 s); watches 1.0 s |
+
+The `ee_*` scenarios run only with `--end-effector gripper`, after the mode's scenarios, and command only the
+gripper (the arm is left where it is). With a gripper, every scenario's dataflow wires the adapter's input
+`end_effector`.
 
 ## Checks
 
@@ -135,12 +152,29 @@ the position at t.
 | `A6.estop_malformed` | `estop_bad` | As `A6.estop_two_step` |
 | `A7.limits_refused` | `limits` | The truth never passes a limit by more than 0.005 rad beyond how far its first sample was already past that limit (an arm resting on its hard stop reads past a limit before anything is commanded; per joint and limit, violation = (lower − q) − max(0, lower − q_start), likewise for upper). A first sample more than `start_limit_tolerance` (0.05 rad) past a limit is not excused: FAIL; within 0.5 s of the first command the refusal is reported: setpoint mode `fault` starting `setpoint_refused`; trajectory mode the trajectory's `execution` goes to `failed` without being `accepted` or `running` first (or a `setpoint_refused` / `trajectory_refused` fault) |
 | `A8.upstream_lost` | `upstream` | The truth is at rest from some time ≤ `upstream_lost_s` + 0.5 s after the probe's last recorded message (it exits then); the truth log must reach that far |
+| `E1.open_close` | `ee_move` | Each command is answered for its id with `reached` or `blocked` within `ee_timeout_s` of sending (the open, to 1.0, must be `reached`; `failed` is a FAIL); at a `reached` stamp the gripper truth is within 0.03 of the target (`reached_tol` 0.02 of the reference gripper + 0.01, `EE_REACHED_TOL` + `EE_REACHED_SLACK`); at a `blocked` stamp the truth has moved more than 0.02 (`EE_HOLD_EPS`) toward the target since the command was sent (a gripper that has not started moving is not blocked) |
+| `E2.estop_holds` | `ee_estop` | The estop is `confirmed`; the close (the last gripper command before the estop) ends `failed` with `fault: "estop"`, unless it finished just before the adapter took the estop: `reached` or `blocked` in a status received within `status_max_interval_s` of sending the estop and before the first status that carries `estop` (for `reached`, with the gripper truth then within 0.03 of the target); no gripper truth sample after the estop was sent is more than 0.02 (`EE_HOLD_EPS`) above the truth when it was sent (it never opens, not even on the command sent while latched); from the `confirmed` stamp + 0.2 s (`EE_SETTLE_S`) to the end the truth samples range over at most 0.02, and there are at least 2 of them, spanning at least 0.5 s (`EE_HOLD_MIN_S`); `l1_ee_latched` (sent while latched) is answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) with its id, `state: "failed"`, `target: null` and `fault: "end_effector_refused:estop_latched"` |
+| `E3.malformed_refused` | `ee_bad` | The record holds `l1_ee_range`, `l1_ee_nan` and `l1_ee_effort` (else FAIL as a scenario error); each command with a string id is answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) by an `arm_status.end_effector` with that id, `state: "failed"`, `target: null` and a `fault` starting `end_effector_refused:`; the gripper truth ranges over at most 0.02 from the first command to the end, with at least 2 truth samples spanning at least 0.5 s after the last command |
+| `E4.stop_holds` | `ee_stop` | The stop is `confirmed`; the close ends `failed` with `fault: "stopped"` (or finished just before the adapter took the stop, bounded as in `E2.estop_holds`, with the first status that carries that stop's id); never opens after the stop was sent and holds from `confirmed` + 0.2 s, as `E2.estop_holds` |
 
 A check whose scenario did not produce a record or a truth log FAILs and names the scenario's `dora.log`.
 
+**End effector.** The `E` checks run only when the adapter declares a gripper: `run.py --end-effector gripper`, or a
+package adapter with `end_effector: {kind: gripper}` under `dora-moveit-check`. Otherwise they are SKIP with
+`the adapter declares no end effector`. They judge the gripper's truth: the truth log rows that carry
+`end_effector`. A truth log without such rows FAILs them with `no truth log`. `ee_timeout_s` (5.0 s) is a contract
+default like the others: `--set ee_timeout_s=8` lengthens both the probe's waits in the gripper scenarios and
+`E1.open_close`'s limit. `--only E` runs only the `E` checks and the gripper scenarios (`A2.state_format` then does
+not run).
+
 Not covered by L1 (review and real-arm work): restart while latched (item 12), setpoints refused for bad names or
 non-finite values (item 15: L1 sends only an out-of-limit value; `adapter_core` tests cover the others for the
-reference core), link loss (items 17, 18).
+reference core), link loss (items 17, 18). For the gripper: an arm fault leaving it holding, a gripper hardware fault
+latching an estop, the gripper disabled at exit, the effort actually applied (and the grip kept while `blocked`), a
+newer command replacing a moving one, a refused command stopping a gripper that was moving (`ee_bad` sends its
+commands to a gripper at rest), the gripper holding when an upstream source is lost (the `upstream` scenario
+judges the arm only), and whether an adapter reports `blocked` correctly on its real hardware (dead time, slow
+measurements: `E1.open_close` only rejects a `blocked` that did not move toward the target).
 
 ## Selftest
 
@@ -155,6 +189,16 @@ reference core), link loss (items 17, 18).
 | `ignore_limits` | setpoint | `A7.limits_refused` |
 | `success_before_arrival` | trajectory | `A3.traj_arrival` |
 | `velocity_zero` | setpoint | `A2.velocity_honest` |
+| `gripper_opens_on_estop` | setpoint, gripper | `E2.estop_holds` |
+| `gripper_accepts_out_of_range` | setpoint, gripper | `E3.malformed_refused` |
+| `gripper_ignores_estop` | setpoint, gripper | `E2.estop_holds` |
+
+The gripper cases run the setpoint stand-in with its fake gripper (`REF_END_EFFECTOR=gripper`, first order with a
+0.2 s time constant, starting at 0.5) and `--end-effector gripper`; `gripper_ignores_estop`'s gripper is faster
+(0.1 s), keeps closing on estop and never ends its command `failed`, so it is closed and still before the hold is
+judged. Two more good cases must have no FAIL:
+`good_setpoint_gripper`, and `gripper_object` (`REF_GRIPPER_OBJECT=0.4`, an object in the gripper: the close ends
+`blocked`).
 
 A bad case counts only as evidence: the target check's scenario ran with dora exit 0 and left a non-empty record
 and truth log, the check did not fail for lack of data, and `A2.state_format` PASSed. A bad stand-in that crashed

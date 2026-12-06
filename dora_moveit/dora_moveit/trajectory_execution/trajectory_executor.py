@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trajectory executor: planned waypoints -> an arm adapter that keeps the arm controller contract 1.0.
+"""Trajectory executor: planned waypoints -> an arm adapter that keeps the arm controller contract 1.x.
 
 The executor addresses joints by chain and joint name (from the arm description), times the planner's waypoints
 within the description's velocity and acceleration limits, starts from the measured position, and reports an
@@ -465,7 +465,7 @@ def run(node, executor: TrajectoryExecutor, events: Optional[Iterable[dict]] = N
 
 
 def main():
-    print("=== Dora-MoveIt Trajectory Executor (arm controller contract 1.0) ===")
+    print("=== Dora-MoveIt Trajectory Executor (arm controller contract 1.x) ===")
     path = os.environ.get("ROBOT_DESCRIPTION")
     if not path:
         hint = " (only ROBOT_CONFIG_MODULE is set)" if os.environ.get("ROBOT_CONFIG_MODULE") else ""

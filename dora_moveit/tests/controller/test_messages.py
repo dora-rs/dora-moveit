@@ -1,4 +1,5 @@
 import dataclasses
+import json
 
 import pyarrow as pa
 import pytest
@@ -13,6 +14,9 @@ from dora_moveit.controller.messages import (
     ChainState,
     ChainTarget,
     ContractError,
+    EndEffectorCommand,
+    EndEffectorRefused,
+    EndEffectorState,
     EstopState,
     ExecState,
     JointState,
@@ -20,6 +24,7 @@ from dora_moveit.controller.messages import (
     TrajPoint,
     Trajectory,
     chain_spec,
+    decode_end_effector,
     decode_estop,
     decode_request,
     decode_setpoint,
@@ -27,6 +32,7 @@ from dora_moveit.controller.messages import (
     decode_status,
     decode_trajectory,
     encode,
+    end_effector_id,
     order_by_description,
     valid_expires_in,
 )
@@ -233,8 +239,8 @@ def test_defaults_are_the_agreed_values():
     assert dataclasses.asdict(d) == dict(
         setpoint_expiry_s=0.1, stop_velocity=0.05, still_window_s=0.2, still_position_eps=0.002,
         stop_confirm_timeout_s=2.0, arrival_tolerance=0.02, arrival_settle_s=0.2, arrival_timeout_s=2.0,
-        state_min_rate_hz=20.0, status_max_interval_s=0.2, upstream_lost_s=1.0, start_limit_tolerance=0.05)
-    assert CONTRACT_VERSION == "1.0"
+        state_min_rate_hz=20.0, status_max_interval_s=0.2, upstream_lost_s=1.0, start_limit_tolerance=0.05, ee_timeout_s=5.0)
+    assert CONTRACT_VERSION == "1.1"
 
 
 def test_chain_spec_follows_description_order():
@@ -250,5 +256,109 @@ def test_chain_spec_follows_description_order():
 
 def test_versions_table_has_contract():
     v = load_versions()["arm_controller_contract"]
-    assert v.version == (1, 0)
+    assert v.version == (1, 1)
     assert v.fingerprint == fingerprint(ARM_CONTROLLER_FIELDS)
+
+
+# ---------------------------------------------------------------- end effector (contract 1.1)
+
+def _arrow(raw: bytes) -> pa.Array:
+    return _u8(raw)
+
+
+def _status() -> ArmStatus:
+    return ArmStatus(1.0, "1.1", "setpoint", None, True, None, None, None, None, None)
+
+
+def test_end_effector_command_round_trip():
+    cmd = EndEffectorCommand("g1", 0.25, None)
+    assert decode_end_effector(encode(cmd)) == cmd
+    cmd = EndEffectorCommand("g2", 1, 0.5)
+    assert decode_end_effector(encode(cmd)) == cmd
+
+
+@pytest.mark.parametrize("raw, reason", [
+    (b'{"id": "a", "position": 1.5, "effort": null}', "out_of_range"),
+    (b'{"id": "a", "position": -0.1, "effort": null}', "out_of_range"),
+    (b'{"id": "a", "position": NaN, "effort": null}', "not_finite"),
+    (b'{"position": 0.5, "effort": null}', "format"),
+    (b'{"id": "a", "position": 0.5, "effort": null, "speed": 1}', "format"),
+    (b'{"id": 3, "position": 0.5, "effort": null}', "format"),
+    (b"not json", "format"),
+])
+def test_decode_end_effector_refuses(raw, reason):
+    with pytest.raises(EndEffectorRefused) as exc:
+        decode_end_effector(_arrow(raw))
+    assert exc.value.reason == reason
+
+
+def test_decode_end_effector_refuses_bad_effort():
+    for effort, reason in (("2.0", "out_of_range"), ("-1", "out_of_range"), ("Infinity", "not_finite")):
+        with pytest.raises(EndEffectorRefused) as exc:
+            decode_end_effector(_arrow(f'{{"id": "a", "position": 0.0, "effort": {effort}}}'.encode()))
+        assert exc.value.reason == reason
+
+
+def test_decode_end_effector_refuses_bool_position():
+    with pytest.raises(EndEffectorRefused) as exc:
+        decode_end_effector(_arrow(b'{"id": "a", "position": true, "effort": null}'))
+    assert exc.value.reason == "format"
+
+
+def test_end_effector_refused_is_a_contract_error():
+    assert issubclass(EndEffectorRefused, ContractError)
+
+
+def test_end_effector_id_is_best_effort():
+    assert end_effector_id(_arrow(b'{"id": "x", "position": 9}')) == "x"
+    assert end_effector_id(_arrow(b'{"id": 4}')) is None
+    assert end_effector_id(_arrow(b"not json")) is None
+    assert end_effector_id(None) is None
+    # a non-finite command is refused, but it had a string id, which the refusal reports
+    assert end_effector_id(_arrow(b'{"id":"n","position":NaN,"effort":null}')) == "n"
+    assert end_effector_id(_arrow(b'{"id":"i","position":0.5,"effort":-Infinity}')) == "i"
+
+
+def test_status_without_end_effector_encodes_as_in_1_0():
+    st = _status()
+    assert "end_effector" not in json.loads(bytes(encode(st).to_pylist()))
+    # the bytes the 1.0 encoder gave for this status (every field set), unchanged
+    st = ArmStatus(1.5, "1.0", "trajectory", "exact", True, EstopState("op", "issued"), Ack("s1", "confirmed"),
+                   Ack("r1", "done"), ExecState("x1", "running", ""), "overtemp")
+    assert bytes(encode(st).to_pylist()) == (
+        b'{"stamp":1.5,"contract":"1.0","mode":"trajectory","timing":"exact","enabled":true,'
+        b'"estop":{"reason":"op","state":"issued"},"stop":{"id":"s1","state":"confirmed"},'
+        b'"release":{"id":"r1","state":"done"},"execution":{"id":"x1","state":"running","reason":""},'
+        b'"fault":"overtemp"}')
+
+
+def test_status_with_end_effector_round_trip():
+    ee = EndEffectorState("gripper", 0.4, 0.0, "g1", "blocked", None)
+    st = dataclasses.replace(_status(), end_effector=ee)
+    assert decode_status(encode(st)).end_effector == ee
+    idle = EndEffectorState("gripper", 0.5, None, None, "idle", None)
+    st = dataclasses.replace(_status(), end_effector=idle)
+    assert decode_status(encode(st)).end_effector == idle
+
+
+def test_status_end_effector_is_validated():
+    good = {"kind": "gripper", "position": 0.4, "target": None, "id": None, "state": "idle", "fault": None}
+    base = json.loads(bytes(encode(_status()).to_pylist()))
+    for patch in ({"state": "open"}, {"kind": "claw"}, {"extra": 1}, {"position": float("nan")},
+                  {"position": True}, {"id": 3}, {"fault": 3}):
+        raw = dict(base, end_effector=dict(good, **patch))
+        data = json.dumps(raw).encode()
+        with pytest.raises(ContractError):
+            decode_status(_arrow(data))
+    assert decode_status(_arrow(json.dumps(dict(base, end_effector=good)).encode())).end_effector is not None
+
+
+def test_end_effector_fields_are_in_the_field_table():
+    for f in ("end_effector.id", "end_effector.position", "end_effector.effort", "arm_status.end_effector",
+              "arm_status.end_effector.kind", "arm_status.end_effector.position", "arm_status.end_effector.target",
+              "arm_status.end_effector.id", "arm_status.end_effector.state", "arm_status.end_effector.fault"):
+        assert f in ARM_CONTROLLER_FIELDS
+
+
+def test_contract_version_is_1_1():
+    assert CONTRACT_VERSION == "1.1" and DEFAULTS.ee_timeout_s == 5.0

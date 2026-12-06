@@ -1,4 +1,4 @@
-"""dora-mujoco as a setpoint adapter of the arm controller contract 1.0 (no dora: the node's parts are driven here)."""
+"""dora-mujoco as a setpoint adapter of the arm controller contract 1.1 (no dora: the node's parts are driven here)."""
 
 from __future__ import annotations
 
@@ -391,12 +391,39 @@ def test_kv_is_restored_when_a_setpoint_interrupts_a_brake(tmp_path):
     assert np.all(kv != 0)
     wrist.tick(2)
     wrist.stream(wrist.q(), _l1_ramp_target(wrist), 1.6, until=0.5)
-    wrist.core.on_stop("s1", wrist.t)
+    wrist.setpoint([7.0])  # outside the limits: refused, the arm holds where it is
     wrist.tick()
+    assert wrist.status().fault == "setpoint_refused:limits"
     assert np.all(_servo_kv(wrist) == 0)
     wrist.setpoint(wrist.q())  # a track command arrives before the brake ended
     wrist.tick()
     np.testing.assert_array_equal(_servo_kv(wrist), kv)
+
+
+def test_setpoints_while_the_stop_is_issued_are_dropped(tmp_path):
+    # inputs can arrive out of order: setpoints sent before the stop may reach the adapter after it
+    wrist = Rig(*write_light_wrist(tmp_path), pose="home")
+    wrist.tick(2)
+    target = _l1_ramp_target(wrist)
+    wrist.stream(wrist.q(), target, 1.6, until=0.5)
+    wrist.core.on_stop("s1", wrist.t)
+    wrist.tick()
+    braking = np.all(_servo_kv(wrist) == 0)
+    states = []
+    for _ in range(200):
+        wrist.setpoint(target)
+        wrist.tick()
+        states.append(wrist.status().stop.state)
+        if states[-1] != "issued":
+            break
+    assert braking and states[-1] == "confirmed" and wrist.status().fault is None
+    at_confirm = wrist.q()
+    wrist.tick(50)
+    assert np.max(np.abs(wrist.q() - at_confirm)) < 0.002
+    assert np.max(np.abs(wrist.q() - target)) > 0.1
+    goal = at_confirm + 0.2  # after the stop ended, a newer setpoint is followed
+    wrist.stream(at_confirm, goal, 0.5, then_hold=0.5)
+    assert np.max(np.abs(wrist.q() - goal)) < 0.02
 
 
 def test_estop_latched_until_release(ref):
@@ -531,7 +558,7 @@ def test_contract_node_ports(node):
     assert js.chains["main"].names == names
     np.testing.assert_allclose(js.chains["main"].position, ready, atol=1e-3)
     st = decode_status(_last(node.sent, "arm_status"))
-    assert st.contract == "1.0" and st.mode == "setpoint" and st.enabled and st.fault is None
+    assert st.contract == "1.1" and st.mode == "setpoint" and st.enabled and st.fault is None
 
     # the legacy control port is ignored, with one warning
     ctrl_before = node.sim.data.ctrl.copy()
@@ -609,6 +636,34 @@ def test_contract_node_repeated_stop_and_estop_are_one(node):
     node.feed(_input("estop", encode_estop("b")))  # re-sent (or a second source): the first reason stays
     st = decode_status(_last(node.sent, "arm_status"))
     assert st.estop.reason == "a" and st.estop.state == "confirmed"
+
+
+def test_contract_node_drops_setpoints_while_the_stop_is_issued(node):
+    ready = np.array(load_arm_description(REF_DESC).chains[0].named_poses["ready"])
+    goal = ready + np.array([0.6, 0.0, 0.0, 0.0])
+
+    def setpoint(seq, q):
+        node.feed(_input("joint_setpoint", encode(Setpoint(seq, 0.1, {"main": ChainTarget(REF_NAMES, tuple(q))}))))
+
+    for seq in range(20):
+        setpoint(seq, ready + (goal - ready) * seq / 40)
+        node.tick()
+    n0 = len(node.sent)
+    node.feed(_input("stop", encode_request("s1")))
+    for seq in range(20, 30):  # the rest of the ramp, sent before the stop but arriving after it
+        setpoint(seq, ready + (goal - ready) * seq / 40)
+        node.tick()
+    node.tick(40)
+    states = [decode_status(v).stop.state for p, v in node.sent[n0:] if p == "arm_status"]
+    assert "failed" not in states and states[-1] == "confirmed"
+    assert all(decode_status(v).fault is None for p, v in node.sent[n0:] if p == "arm_status")
+    held = np.array(decode_state(_last(node.sent, "arm_joint_state")).chains["main"].position)
+    assert held[0] < ready[0] + (goal[0] - ready[0]) * 29 / 40 - 0.05  # the late setpoints were not followed
+    for seq in range(30, 130):  # after the stop ended: followed
+        setpoint(seq, goal)
+        node.tick()
+    js = decode_state(_last(node.sent, "arm_joint_state"))
+    assert abs(js.chains["main"].position[0] - goal[0]) < 0.02
 
 
 def test_contract_node_huge_integer_is_refused_not_a_crash(node):

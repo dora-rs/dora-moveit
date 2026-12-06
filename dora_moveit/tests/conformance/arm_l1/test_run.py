@@ -10,11 +10,12 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
-from dora_moveit.conformance.arm_l1 import run
+from dora_moveit.conformance.arm_l1 import probe, run
 from dora_moveit.conformance.arm_l1.run import UsageError, parse_overrides
 from dora_moveit.conformance import REF_ARM_PACKAGE
-from dora_moveit.controller.messages import DEFAULTS
+from dora_moveit.controller.messages import DEFAULTS, ContractDefaults
 
 from ..signal_stub import signals as _signals, stub_cmd as _stub_cmd
 
@@ -51,8 +52,9 @@ def _stub(monkeypatch):
                                                                        "wall_s": 0.0, "command": "stub"})
     seen = {}
 
-    def fake_judge(mode, spec, lower, upper, d, work, scenarios, only):
+    def fake_judge(mode, spec, lower, upper, d, work, scenarios, only, end_effector=None):
         seen["d"] = d
+        seen["end_effector"] = end_effector
         return [run.CheckResult("X.ok", "PASS", "")]
 
     monkeypatch.setattr(run, "judge", fake_judge)
@@ -346,3 +348,61 @@ def test_every_scenario_has_a_one_line_description():
     from dora_moveit.conformance.arm_l1.scenarios import SCENARIOS
     for name, s in SCENARIOS.items():
         assert run.scenario_summary(name), name
+
+
+# ---------------------------------------------------------------- end effector
+
+def _flow(scn_dir, scenario="boot", **kw):
+    scn_dir.mkdir(parents=True, exist_ok=True)
+    flow = yaml.safe_load(run.write_dataflow(scn_dir, scenario, "setpoint", {"path": "x"}, REF_ARM, {}, **kw)
+                          .read_text())
+    return {n["id"]: n for n in flow["nodes"]}
+
+
+def test_dataflow_wires_end_effector_only_when_declared(tmp_path):
+    without = _flow(tmp_path / "a")
+    assert "end_effector" in without["l1_probe"]["outputs"]
+    assert "end_effector" not in without["arm"]["inputs"]
+    assert set(without["arm"]["inputs"]) == {"tick", "joint_setpoint", "stop", "estop", "release"}
+    with_gripper = _flow(tmp_path / "b", "ee_move", end_effector="gripper")
+    assert "end_effector" in with_gripper["l1_probe"]["outputs"]
+    assert with_gripper["arm"]["inputs"]["end_effector"] == "l1_probe/end_effector"
+
+
+def test_probe_env_carries_the_run_defaults(tmp_path):
+    d = parse_overrides(["ee_timeout_s=8", "arrival_timeout_s=3"])
+    env = _flow(tmp_path / "a", d=d)["l1_probe"]["env"]
+    assert ContractDefaults(**json.loads(env["L1_DEFAULTS"])) == d
+    assert probe.script_defaults({"L1_DEFAULTS": env["L1_DEFAULTS"]}) == d
+    assert probe.script_defaults({}) == DEFAULTS
+    plain = _flow(tmp_path / "b")["l1_probe"]["env"]
+    assert ContractDefaults(**json.loads(plain["L1_DEFAULTS"])) == DEFAULTS
+
+
+def test_run_l1_runs_the_e_scenarios_after_the_modes_with_a_gripper(tmp_path, monkeypatch):
+    ran = _record_scenarios(monkeypatch)
+    flows = []
+    real = run.write_dataflow
+    monkeypatch.setattr(run, "write_dataflow", lambda *a, **k: flows.append(k.get("end_effector")) or real(*a, **k))
+    report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path / "a", log=lambda s: None, end_effector="gripper")
+    setpoint = list(run.MODE_SCENARIOS["setpoint"])
+    assert ran == setpoint + ["ee_move", "ee_estop", "ee_bad", "ee_stop"]
+    assert flows == ["gripper"] * len(ran) and report["end_effector"] == "gripper"
+    ran.clear()
+    report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path / "b", log=lambda s: None)
+    assert ran == setpoint and report["end_effector"] is None
+    ran.clear()
+    run.run_l1("x.py", "setpoint", REF_ARM, tmp_path / "c", only="E", log=lambda s: None, end_effector="gripper")
+    assert ran == ["ee_move", "ee_estop", "ee_bad", "ee_stop"]
+    ran.clear()
+    run.run_l1("x.py", "trajectory", REF_ARM, tmp_path / "d", only="E3", log=lambda s: None, end_effector="gripper")
+    assert ran == ["ee_bad"]
+    with pytest.raises(UsageError):
+        run.run_l1("x.py", "setpoint", REF_ARM, tmp_path / "e", log=lambda s: None, end_effector="hand")
+
+
+def test_main_end_effector_flag(tmp_path, monkeypatch):
+    ran = _record_scenarios(monkeypatch)
+    assert run.main(ARGS + ["--work", str(tmp_path), "--only", "E1", "--end-effector", "gripper"]) == 0
+    assert ran == ["ee_move"]
+    assert json.loads((tmp_path / "report.json").read_text())["end_effector"] == "gripper"

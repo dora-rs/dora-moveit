@@ -2,7 +2,7 @@
 
 Extended for Phase 6: LiDAR raycasting, IMU sensor, ground truth pose output.
 
-With ROBOT_DESCRIPTION set, the node is also a setpoint-mode adapter of the arm controller contract 1.0
+With ROBOT_DESCRIPTION set, the node is also a setpoint-mode adapter of the arm controller contract 1.1 (no gripper)
 (arm_adapter.py): inputs joint_setpoint, stop, estop, release; outputs arm_joint_state, arm_status. Without it the
 node behaves as before.
 """

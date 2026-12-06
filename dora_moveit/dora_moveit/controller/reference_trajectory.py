@@ -4,7 +4,8 @@ It takes a whole ``joint_trajectory`` and follows it itself, ``timing: exact``: 
 linearly interpolated at the points' ``t``. It reports ``succeeded`` only when its own measured position is within
 the message's ``goal_tolerance`` of the last point, and ``failed`` (``not_arrived``) when that has not happened
 ``goal_time_tolerance`` after the last point. The interpolated targets go through ``SetpointAdapterCore``, so
-stop, estop, release and the stillness test are the same as in the setpoint stand-in.
+stop, estop, release and the stillness test are the same as in the setpoint stand-in. A trajectory that arrives
+while a stop is ``issued`` is dropped and not started, as a setpoint is.
 
 Environment and outputs as ``reference_setpoint``; ``REF_FAULT`` is empty or one of ``TRAJECTORY_FAULTS``.
 Inputs: ``joint_trajectory``, ``stop``, ``estop``, ``release``, ``tick``.
@@ -57,6 +58,10 @@ class TrajectoryStandIn(StandIn):
 
     def on_command(self, event_id: str, value, now: float) -> None:
         if event_id != "joint_trajectory":
+            return
+        if self.core.stop_pending(now):
+            # dropped, not started: inputs can arrive out of order, so it may have been sent before the stop, and
+            # the player would resume it once the stop ends
             return
         try:
             traj = decode_trajectory(value)

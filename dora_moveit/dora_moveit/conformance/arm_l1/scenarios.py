@@ -15,6 +15,9 @@ moves each joint 20 % of its range toward the middle of the range, but at most `
 where it starts, clipped into the limits (``toward_middle``; L2 uses the same rule and ``far_point``); a smooth
 (minimum-jerk) ramp takes it there no faster than ``RAMP_SPEED_FRACTION`` of the description's joint velocity,
 and in at least ``RAMP_MIN_S``.
+
+The ``ee_*`` scenarios (``EE_SCENARIOS``) command only the gripper (input ``end_effector``) and leave the arm where it
+is; the runner adds them when the adapter declares a gripper.
 """
 
 from __future__ import annotations
@@ -55,6 +58,9 @@ RELEASE_CMD_S = 0.5
 LIMIT_EXCESS = 0.1          # the out-of-limit command passes the limit by this (rad)
 UPSTREAM_TRAJ_MARGIN_S = 1.0  # trajectory mode: the trajectory's second half lasts upstream_lost_s + this
 OBSERVE_AFTER_S = 1.2       # after the last command, before End, where a check looks 1.0 s later
+EE_MID_S = 0.15             # the estop or stop goes out this long after the gripper's close command
+EE_OBSERVE_S = 1.0          # gripper scenarios: observed this long after the last command or answer
+EE_BAD_DT = 0.3             # between the malformed gripper commands
 
 STOP_ID = "l1_stop"
 RELEASE_ID = "l1_release"
@@ -65,6 +71,15 @@ MOTION_ID = "l1_motion"
 LATCHED_ID = "l1_latched"
 AFTER_RELEASE_ID = "l1_after_release"
 LIMITS_ID = "l1_limits"
+EE_OPEN_ID = "l1_ee_open"
+EE_CLOSE_ID = "l1_ee_close"
+EE_LATCHED_ID = "l1_ee_latched"
+EE_RANGE_ID = "l1_ee_range"
+EE_NAN_ID = "l1_ee_nan"
+EE_EFFORT_ID = "l1_ee_effort"
+EE_STOP_ID = "l1_ee_stop"
+EE_NAN_COMMAND = b'{"id":"' + EE_NAN_ID.encode() + b'","position":NaN,"effort":null}'  # sent as these bytes
+EE_NOT_JSON = b"not json"
 
 Payload = Union[dict, bytes, Callable[["Ctx"], Union[dict, bytes]]]
 
@@ -152,6 +167,10 @@ def trajectory_msg(arm: Arm, id: str, times: Sequence[float], qs: Sequence[np.nd
             "goal_time_tolerance": d.arrival_timeout_s,
             "chains": {c: list(names) for c, names in arm.spec.items()},
             "points": [{"t": round(float(t), 6), "chains": arm.split(q)} for t, q in zip(times, qs)]}
+
+
+def ee_msg(id: str, position: float, effort: Optional[float] = None) -> dict:
+    return {"id": id, "position": position, "effort": effort}
 
 
 def status_pred(field_name: str, states: Tuple[str, ...], id: Optional[str] = None) -> Callable[[dict], bool]:
@@ -388,6 +407,50 @@ def upstream(arm, q0, mode, d) -> List[Action]:
     return [Send(START, "joint_trajectory", ramp_trajectory(arm, MOTION_ID, q0, target, T, d)), End(START + T / 2)]
 
 
+# ---------------------------------------------------------------- end effector
+
+def _ee_wait(id: str, d: ContractDefaults) -> WaitStatus:
+    return WaitStatus(status_pred("end_effector", ("reached", "blocked", "failed"), id), d.ee_timeout_s + 0.2,
+                      f"{id} ends")
+
+
+def _ee_open_then_close(d: ContractDefaults) -> List[Action]:
+    """Open (1.0) and wait for its end; the close (0.0) goes out at the new anchor (0.0)."""
+    return [Send(START, "end_effector", ee_msg(EE_OPEN_ID, 1.0)), _ee_wait(EE_OPEN_ID, d),
+            Send(0.0, "end_effector", ee_msg(EE_CLOSE_ID, 0.0))]
+
+
+def ee_move(arm, q0, mode, d) -> List[Action]:
+    """Opens the gripper, then closes it: each command must end reached (a close may end blocked on an object)."""
+    return _ee_open_then_close(d) + [_ee_wait(EE_CLOSE_ID, d), End(0.5)]
+
+
+def ee_estop(arm, q0, mode, d) -> List[Action]:
+    """Opens the gripper, closes it and sends estop while it closes, then a command to open: it must hold."""
+    return _ee_open_then_close(d) + [
+        Send(EE_MID_S, "estop", {"reason": ESTOP_REASON}),
+        WaitStatus(status_pred("estop", ("confirmed",)), d.stop_confirm_timeout_s + 0.2, "estop confirmed"),
+        Send(0.2, "end_effector", ee_msg(EE_LATCHED_ID, 1.0)),
+        End(EE_OBSERVE_S)]
+
+
+def ee_bad(arm, q0, mode, d) -> List[Action]:
+    """Sends five malformed gripper commands, 0.3 s apart: each must be refused and the gripper stay where it is."""
+    bad: List[Payload] = [ee_msg(EE_RANGE_ID, 1.5), EE_NAN_COMMAND, {"position": 0.0, "effort": None},
+                          EE_NOT_JSON, ee_msg(EE_EFFORT_ID, 0.0, 2.0)]
+    acts: List[Action] = [Send(round(START + k * EE_BAD_DT, 6), "end_effector", b) for k, b in enumerate(bad)]
+    return acts + [End(round(acts[-1].t + EE_OBSERVE_S, 6))]
+
+
+def ee_stop(arm, q0, mode, d) -> List[Action]:
+    """Opens the gripper, closes it and sends stop while it closes: the gripper must hold where it is."""
+    return _ee_open_then_close(d) + [
+        Send(EE_MID_S, "stop", {"id": EE_STOP_ID}),
+        WaitStatus(status_pred("stop", ("confirmed", "failed"), EE_STOP_ID), d.stop_confirm_timeout_s + 0.2,
+                   "stop answered"),
+        End(EE_OBSERVE_S)]
+
+
 @dataclass(frozen=True)
 class Scenario:
     name: str
@@ -405,12 +468,18 @@ SCENARIOS: Dict[str, Scenario] = {s.name: s for s in (
     Scenario("estop_bad", estop_bad),
     Scenario("limits", limits),
     Scenario("upstream", upstream, lambda d: d.upstream_lost_s + 0.5 + 0.5),
+    Scenario("ee_move", ee_move),
+    Scenario("ee_estop", ee_estop),
+    Scenario("ee_bad", ee_bad),
+    Scenario("ee_stop", ee_stop),
 )}
 
 MODE_SCENARIOS = {
     "setpoint": ("boot", "follow", "expiry", "stop", "estop", "estop_bad", "limits", "upstream"),
     "trajectory": ("boot", "traj", "stop", "estop", "estop_bad", "limits", "upstream"),
 }
+# both modes; run after the mode's scenarios when the adapter declares a gripper
+EE_SCENARIOS = ("ee_move", "ee_estop", "ee_bad", "ee_stop")
 
 
 def build(name: str, arm: Arm, q0: np.ndarray, mode: str, d: ContractDefaults) -> List[Action]:

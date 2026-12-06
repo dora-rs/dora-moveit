@@ -87,6 +87,8 @@ MOVE_GROUP_OUTPUTS = ["plan_request", "ik_request", "scene_command", "stop_reque
 # What any other app reads; it sends nothing to the core.
 PLAIN_APP_INPUTS: Dict[str, str] = {"arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"}
 ADAPTER_OUTPUTS = ["arm_joint_state", "arm_status"]
+# What MoveGroup sends to the gate when the adapter declares an end effector (manifest 1.2).
+MOVE_GROUP_GRIPPER_OUTPUT = "end_effector_request"
 
 PLACEHOLDERS = ("@PKG@", "@WORKSPACE@", "@FLOW_DIR@", "@MODEL@")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -448,6 +450,9 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
         motion = "joint_setpoint" if adapter.mode == "setpoint" else "joint_trajectory"
         for port in (motion, "stop", "estop", "release"):
             arm_inputs.setdefault(port, f"arm_gate/{port}")
+    gripper = full and adapter.end_effector is not None
+    if gripper:
+        arm_inputs.setdefault("end_effector", "arm_gate/end_effector")
     arm = {"id": "arm",
            **_run_target(adapter.path, adapter.module,
                          expand(adapter.args, a_pkg, a_man, f"{a_where}.args"), python),
@@ -474,6 +479,8 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
                     "outputs": outputs, "env": {"ROBOT_DESCRIPTION": desc, CONTRACTS_ENV: contracts, **env}}
 
         requests = {r: f"app/{r}" for r in ("stop_request", "estop_request", "release_request")} if mg else {}
+        if gripper and mg:
+            requests["end_effector_in"] = f"app/{MOVE_GROUP_GRIPPER_OUTPUT}"
         executor_env = _executor_env(adapter.mode, tolerances, f"{a_man}: {a_where}")
         core = [
             core_node("arm_gate",
@@ -481,7 +488,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
                        f"trajectory_executor/{'setpoint_out' if setpoint else 'trajectory_out'}",
                        **requests, "arm_status": "arm/arm_status", "tick": GATE_TICK},
                       ["joint_setpoint" if setpoint else "joint_trajectory", "stop", "estop", "release", "halt",
-                       "gate_status"],
+                       "gate_status", *(["end_effector"] if gripper else [])],
                       {"ARM_GATE_MODE": "local"}),
             core_node("planning_scene",
                       {"robot_state": "arm/arm_joint_state",
@@ -514,7 +521,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
                 **_run_target(app.path, app.module, expand(app.args, p_pkg, p_man, f"{p_where}.args"), python),
                 "inputs": app_inputs}
     if mg:
-        app_node["outputs"] = list(MOVE_GROUP_OUTPUTS)
+        app_node["outputs"] = list(MOVE_GROUP_OUTPUTS) + ([MOVE_GROUP_GRIPPER_OUTPUT] if gripper else [])
     # MoveGroup calls load_config(), like the core nodes: ROBOT_CONFIG_MODULE written empty, so one exported in the
     # shell cannot make it fail (both set) or change its config.
     app_node["env"] = {"ROBOT_DESCRIPTION": desc, **({CONFIG_MODULE_ENV: ""} if mg else {}),

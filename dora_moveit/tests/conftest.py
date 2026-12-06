@@ -2,7 +2,7 @@
 
 ``load_config()`` refuses ROBOT_DESCRIPTION together with ROBOT_CONFIG_MODULE and caches per process, so the
 fixtures unset ROBOT_CONFIG_MODULE and clear the cache for the test (restoring it afterwards). The tests pass
-whether or not the caller sets ROBOT_CONFIG_MODULE.
+whether or not the caller sets ROBOT_CONFIG_MODULE. Registers the ``dora`` marker (tests that run real dataflows).
 """
 
 import sys
@@ -22,6 +22,12 @@ SIX_JOINT_DESCRIPTION = Path(__file__).resolve().parent / "fixtures" / "six_join
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 if str(FIXTURES) not in sys.path:
     sys.path.insert(0, str(FIXTURES))  # my_arm_config for ROBOT_CONFIG_MODULE tests
+
+
+def pytest_configure(config):
+    # here, above every test directory, so that a single test file run from anywhere knows the marker
+    config.addinivalue_line("markers", "dora: runs real dora dataflows (needs dora 1.1.x on PATH or in the "
+                                       "interpreter's environment); slow")
 
 
 def _use_description(monkeypatch, path: Path):

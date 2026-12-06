@@ -148,9 +148,9 @@ def test_unknown_provides_key_still_rejected(pkg_1_1):
 def test_manifest_1_2_rejected_with_version_message(pkg_1_1):
     p = pkg_1_1 / MANIFEST_FILE
     data = yaml.safe_load(p.read_text())
-    data["manifest_version"] = "1.2"
+    data["manifest_version"] = "1.3"
     data["provides"]["adapters"]["ref_fake"]["kind"] = "virtual"  # must not be looked at
     p.write_text(yaml.safe_dump(data))
     with pytest.raises(PackageError) as e:
         load_package(pkg_1_1)
-    assert "this dora-moveit reads manifest 1.1" in str(e.value) and "virtual" not in str(e.value)
+    assert "this dora-moveit reads manifest 1.2" in str(e.value) and "virtual" not in str(e.value)

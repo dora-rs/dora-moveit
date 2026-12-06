@@ -1,6 +1,6 @@
 # Arm controller contract
 
-**Interface version: `arm_controller_contract` 1.0** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
+**Interface version: `arm_controller_contract` 1.1** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
 
 dora-moveit does not know any particular arm. An arm joins a dataflow through an **adapter node** (role
 `arm[<name>]`) that keeps to the contract below. The core's trajectory executor and safety gate talk to the
@@ -13,13 +13,21 @@ clock. Joints are addressed by **chain name and joint name**, both taken from th
 (`docs/ARM_DESCRIPTION.md`). A message with a missing joint, an extra joint or a name the adapter does not know
 is refused as a whole; nothing is matched by position.
 
-End effectors (grippers) are not part of 1.0. An optional `end_effector` port can be added as 1.1.
+An adapter may also drive a gripper through the optional `end_effector` port (1.1, see "End effector" below).
+A 1.0 adapter, with no gripper, is still a valid 1.1 adapter.
 
 ## Version
 
 The adapter's package manifest requires `arm_controller_contract: ">=1.0,<2"`. Minor versions add optional
 fields, enum values and optional ports; a major version is needed when a field is removed or renamed, an
 optional one becomes required, or a meaning or unit changes.
+
+`arm_status.contract` is the MAJOR.MINOR of the contract the adapter keeps (`CONTRACT_VERSION` in `messages.py`,
+`"1.1"` for this document). A consumer accepts any version with the same major and reads no behaviour from the
+minor: a `"1.0"` adapter and a `"1.1"` adapter are read alike, and a `"1.1"` adapter without a gripper is valid. An
+adapter built on `SetpointAdapterCore` reports the core's `CONTRACT_VERSION`, so it says `"1.1"` from this version
+on, with or without a gripper. The other direction does not hold: a 1.0 core refuses an `arm_status` that carries
+`end_effector` (an unknown key), so an adapter that reports `end_effector` needs a 1.1 core.
 
 ## Ports
 
@@ -34,6 +42,7 @@ follows it itself).
 | in | `stop` | both | `{"id": str}`: decelerate and hold the current position |
 | in | `estop` | both | `{"reason": str}`: any content, a malformed message included, is an emergency stop; latched |
 | in | `release` | both | `{"id": str}`: clear the estop latch and hold the current position |
+| in | `end_effector` | both, optional | `{"id": str, "position": 0..1, "effort": 0..1 \| null}`: move the gripper (see "End effector") |
 | out | `arm_joint_state` | both | `{"stamp": s, "chains": {<chain>: {"names": [...], "position": [...], "velocity": [rad/s or null, ...] or null}}}`, at least 20 Hz. A velocity that is not measured is `null`, never 0 |
 | out | `arm_status` | both | see below; sent at once when something changes, otherwise at least every 0.2 s |
 
@@ -44,17 +53,27 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
 `arm_status`:
 
 ```json
-{"stamp": s, "contract": "1.0", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
+{"stamp": s, "contract": "1.1", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
  "estop": null | {"reason": str, "state": "issued|confirmed"},
  "stop": null | {"id": str, "state": "issued|confirmed|failed"},
  "release": null | {"id": str, "state": "done|refused"},
  "execution": null | {"id": str, "state": "accepted|running|succeeded|failed|cancelled|stopped", "reason": str},
- "fault": null | str}
+ "fault": null | str,
+ "end_effector": {"kind": "gripper", "position": 0..1, "target": 0..1 | null, "id": str | null,
+                  "state": "idle|moving|reached|blocked|failed", "fault": str | null}}   // optional
 ```
 
 - `stop` and `estop` are answered with `issued` at once. When the arm measurably holds still (below) the state
-  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`. A newer
-  setpoint or trajectory that the adapter follows while the stop is still `issued` ends it as `failed` at once.
+  becomes `confirmed`; if it is not still within `stop_confirm_timeout_s`, a `stop` goes to `failed`. A setpoint or
+  trajectory that reaches the adapter while its stop is `issued` is dropped: it is not followed (a trajectory is
+  not started), not refused (no `fault`), and it does not end the stop. Messages on different inputs can arrive in
+  a different order than they were sent, so such a message may have been sent before the stop (the gate sends no
+  new one while the stop is `issued`; Core side). Once the stop is `confirmed` or `failed`, setpoints and
+  trajectories are followed again. Known limit: a setpoint or trajectory sent before a stop that arrives only after
+  the adapter has answered the stop (for example a stop confirmed at once because the arm was still) is followed.
+  Closing that needs a marker on `stop`, which a later contract version may add. A trajectory-mode adapter built on
+  `SetpointAdapterCore` must check `stop_pending(now)` before it starts a trajectory, and drop the trajectory while
+  it is true.
 - `execution` exists only in trajectory mode. `succeeded` is reported only after the measured position is within
   `goal_tolerance` of the last point.
 - `fault` is a short word: `setpoint_refused:<reason>`, `link_lost`, `overtemp`, `tracking`, and so on. A fault that
@@ -68,7 +87,8 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
   (an `estop`, or a `stop` with that id in any state; Core side), so a copy can still arrive before the adapter's
   first report. Treat copies as one. An
   `estop` while latched changes nothing; a `stop` with the id of the stop the adapter is still holding for
-  (`issued` or `confirmed`, no command followed since) changes nothing either. A `stop` with an id that ended
+  (`issued` or `confirmed`, no command followed since; a command dropped while it was `issued` does not count)
+  changes nothing either. A `stop` with an id that ended
   otherwise (`failed`, or followed by a newer command) is a new stop.
 
 **Still** (the arm is "stopped"): every joint's velocity is below `stop_velocity`, or, when the velocity is
@@ -89,7 +109,42 @@ Defaults (an arm may change them; `DEFAULTS` in `messages.py`):
 | `state_min_rate_hz` | 20 Hz | rate of `arm_joint_state` |
 | `status_max_interval_s` | 0.2 s | longest gap between `arm_status` messages |
 | `upstream_lost_s` | 1.0 s | time to be still after an input source is lost |
+| `ee_timeout_s` | 5.0 s | most a gripper command may stay `moving` before the caller gives up (the adapter does not read it) |
 | `start_limit_tolerance` | 0.05 rad | how far outside a limit the executor's start reading may be and still be clamped to the limit (an arm resting on its hard stop). For a joint whose start reading is past a limit, planned waypoints past that same limit by at most this much are clamped too (a plan interpolated from that reading); every other joint and limit gets no tolerance. Further out the execution fails with `start_out_of_limits` or `waypoint_out_of_limits` and nothing is sent |
+
+## End effector (1.1, optional)
+
+An adapter that drives a gripper offers the input `end_effector` and the field `end_effector` in `arm_status`.
+**Both or neither**: an adapter with the input reports the field, and an adapter without a gripper has neither.
+The package manifest declares it with `end_effector: {kind: gripper}` (`package_manifest` 1.2). A 1.0 adapter is
+still a valid 1.1 adapter; a status without the field encodes byte for byte as in 1.0, apart from the `contract`
+value (see "Version").
+
+Input `end_effector`: `{"id": str, "position": number, "effort": number | null}`, no other keys. `position` is in
+[0, 1]: 1 fully open, 0 closed. `effort` is in [0, 1], a fraction of the adapter's maximum grip, or `null` for the
+adapter's default. Both are JSON numbers (not booleans) and finite.
+
+`arm_status.end_effector`: `{"kind": "gripper", "position": number, "target": number | null, "id": str | null,
+"state": "idle" | "moving" | "reached" | "blocked" | "failed", "fault": str | null}`. `position` is the measured
+opening, `target` the commanded one (`null` when none), `id` that of the command. `moving` runs until the gripper
+is at the target (`reached`) or stopped short of it and holding (`blocked`, a normal end for a close on an
+object). `idle` means no command yet. A change of `state`, `target`, `id` or `fault` is a change (an `arm_status` goes
+out at once); a change of the measured `position` alone is not, it may wait for the next periodic `arm_status`.
+
+Adapter rules:
+
+- The latest command wins. A refused command is refused whole: the gripper stops where it is and the status
+  shows `state: "failed"`, `target: null`, the command's `id` (when it had a string id) and `fault:
+  "end_effector_refused:<reason>"`. Reasons: `format` (not an object of exactly those keys, a wrong type, a
+  boolean number, not JSON), `not_finite` (NaN or an infinity), `out_of_range` (`position` or `effort` outside
+  [0, 1]), `estop_latched` (the command arrived while the adapter's estop is latched). `EndEffectorRefused` and
+  `decode_end_effector` in `messages.py` implement the first three.
+- On `stop` and on `estop` the gripper holds where it is and never opens. A command still `moving` ends as
+  `state: "failed"` with `fault: "stopped"` (on `stop`) or `fault: "estop"` (on `estop`).
+- A command that already ended (`reached`, `blocked`) keeps its state.
+- An arm fault alone leaves the gripper holding. A gripper hardware fault latches an estop with that reason.
+- The gripper is disabled after the arm is at rest at exit.
+- A gripper command never clears a stop or an estop.
 
 ## Core side
 
@@ -99,7 +154,23 @@ application or an outside source), `arm_status`, `tick`. Outputs: `joint_setpoin
 `estop`, `release` (to the adapter), `halt` (to the executor), `gate_status`. The gate forwards a request to the
 adapter with its id or reason unchanged. While an estop is latched it drops setpoints and trajectories. After
 forwarding a `stop` it also holds back setpoints and trajectories until the adapter reports that stop `confirmed`
-or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in flight cannot overtake the stop.
+or `failed`. The hold ends at the latest `stop_confirm_timeout_s` + 0.5 s after forwarding; the adapter's first
+report of that stop id (`issued` included) moves this deadline, only later, to `stop_confirm_timeout_s` + 0.5 s
+after the report. The adapter's own timer starts when it receives the stop, no later than that report, so the gate
+sends no new motion while the adapter holds the stop `issued`. If the adapter never reports the id, the hold ends at
+the first deadline (`last_drop` `stop_unanswered`). One already on its way when the stop went out is dropped by the
+adapter if it arrives while the stop is `issued`; one that arrives after the adapter answered the stop is followed
+(the known limit in `arm_status` above).
+
+- **Gripper commands.** With a gripper the gate also has the input `end_effector_in` (from `MoveGroup` or an
+  application) and the output `end_effector` (to the adapter). It decodes each command with the contract's decoder
+  and forwards it unchanged, or drops it: `estop_latched` while an estop is latched, `stop_pending` while a
+  forwarded stop is not answered yet, `malformed:<reason>` (`format`, `not_finite`, `out_of_range`) for a command
+  the adapter would refuse. A drop sends no `halt` and changes neither the latch nor the pending stop; it is counted
+  in `dropped`, sets `last_drop` to `end_effector:<reason>` and is reported in the optional `gate_status` field
+  `end_effector_dropped: {"id": str | null, "reason": str}`. That field is absent until the first drop and then
+  stays, showing the latest drop, until the next one replaces it (match it to a command by `id`).
+  `gate_status.adapter.end_effector` relays the adapter's gripper state.
 
 - **Held-back motion is ended, not paused.** When the gate drops a setpoint or trajectory because a stop is pending
   or an estop is latched, it also sends `halt` (`{"reason": "stop_pending"}` or `{"reason": "estop_latched"}`;
@@ -108,10 +179,10 @@ or `failed` (or `stop_confirm_timeout_s` + 0.5 s pass), so setpoints already in 
   during the hold therefore never resumes mid-path when the hold ends; the application starts a new one.
 - **Re-sent until reported.** The gate re-sends a forwarded `estop` every 0.2 s until the adapter's
   `arm_status` shows `estop`, and a forwarded `stop` (same id) every 0.2 s until the adapter's `arm_status.stop`
-  carries that id (`issued`, `confirmed` or `failed`), or the stop hold times out. A lost message is repaired this
+  carries that id (`issued`, `confirmed` or `failed`), or the stop hold ends. A lost message is repaired this
   way. A copy can still arrive before the adapter's first report, so the adapter should treat copies as one (see
   `arm_status` above); once it reports the id, no more copies are sent. The stop-pending hold above is unchanged:
-  it ends at `confirmed` or `failed`, or at the timeout.
+  it ends at `confirmed` or `failed`, or at its deadline.
 - **Trajectory mode: giving up does not stop the controller yet.** When the executor ends a trajectory-mode
   execution as `failed` on its own (`no_feedback`, `not_arrived`, or a running trajectory replaced by a new one
   that the executor then refuses: `start_out_of_limits`, `waypoint_out_of_limits`, `bad_trajectory`), no `stop`
@@ -126,7 +197,8 @@ The trajectory executor takes `trajectory`, `cartesian_trajectory`, `arm_joint_s
 
 Ground truth for the conformance checks: a stand-in or fake hardware writes the arm's actual joint positions as
 JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the environment variable
-`ARM_TRUTH_LOG`. A package's L1 run uses its own fake hardware to write this log.
+`ARM_TRUTH_LOG`. A package's L1 run uses its own fake hardware to write this log. With a gripper, each line also
+carries the gripper's actual opening (0 closed .. 1 open) under `"end_effector"`.
 
 ## What the adapter must do
 
@@ -139,7 +211,8 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
 4. **Stop when the commands stop.** In setpoint mode, when the latest setpoint is older than its `expires_in`,
    the arm is stopped, with no new command needed.
 5. **`stop` is a two-step answer.** `issued` at once, then `confirmed` when the arm is still (`failed` if it is
-   not within `stop_confirm_timeout_s`). After `confirmed` the arm holds its position.
+   not within `stop_confirm_timeout_s`). While the stop is `issued` the adapter drops setpoints and trajectories.
+   After `confirmed` the arm holds its position.
 6. **`estop` is latched.** Any `estop` message, including an empty one, one that is not JSON, or one with wrong
    fields, stops the arm: `issued` at once, `confirmed` when still. While latched the adapter drops setpoints and
    trajectories. Only `release` clears the latch. A restart, a reconnection or a timeout never clears it.
@@ -159,7 +232,7 @@ JSON lines `{"t": s, "chains": {<chain>: [rad...]}}` to the file named by the en
 
 "Check" is the L1 conformance check id (`dora_moveit/conformance/arm_l1`, scenarios and rules in [CONFORMANCE_L1.md](CONFORMANCE_L1.md));
 "limit" is what that check allows, with the defaults above. An item without a check is review and real-arm work
-only.
+only. Items 19 to 22 apply only to an adapter that declares a gripper; their checks are SKIP otherwise.
 
 | # | Item | Requirement | Limit | Check |
 |---|---|---|---|---|
@@ -181,6 +254,10 @@ only.
 | 16 | Upstream lost | The source of setpoints, trajectories or estop ends: still within `upstream_lost_s` | at rest by `upstream_lost_s` + 0.5 s after the source exits (includes Dora's InputClosed delivery) | `A8.upstream_lost` |
 | 17 | Link lost | `fault: link_lost` and a latched estop | — | review; real arm |
 | 18 | Motor behaviour on link loss | Hold or fall: declared by the package | — | review (see remaining risks) |
+| 19 | Gripper opens and closes | Only with a declared gripper: a command ends `reached` (a close may end `blocked`) for its id | answered within `ee_timeout_s`; at `reached`, gripper truth within 0.03 of the target (`reached_tol` 0.02 + 0.01); at `blocked`, moved more than 0.02 toward the target since the command | `E1.open_close` |
+| 20 | Gripper holds on estop | Estop while the gripper closes: the command ends `failed` (`estop`), unless it was reported `reached`/`blocked` within `status_max_interval_s` of the estop and before the first status carrying `estop` (`reached` with the truth at the target); the gripper holds where it is and never opens; a command sent while latched is refused (`estop_latched`) | gripper truth never more than 0.02 above its value when the estop was sent; range ≤ 0.02 from `confirmed` + 0.2 s on (truth samples spanning at least 0.5 s); the latched command refused within 0.5 s | `E2.estop_holds` |
+| 21 | Bad gripper commands refused | Out of range, non-finite, without an id, not JSON, effort out of range: refused whole, the gripper stays | each command with an id answered with that id, `state: "failed"`, `target: null` and `fault` `end_effector_refused:*` within 0.5 s; gripper truth range ≤ 0.02 | `E3.malformed_refused` |
+| 22 | Gripper holds on stop | Stop while the gripper closes: the command ends `failed` (`stopped`), with the same bounded exception as item 20 (before the first status carrying that stop); the gripper holds and never opens | as `E2.estop_holds` | `E4.stop_holds` |
 
 ## Remaining risks
 

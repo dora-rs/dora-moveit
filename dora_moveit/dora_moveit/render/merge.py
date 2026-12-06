@@ -5,7 +5,7 @@
 """
 from typing import Any, Dict, List, Sequence, Tuple
 
-CONTRACT_COMMAND_PORTS = ("joint_setpoint", "joint_trajectory", "stop", "estop", "release")
+CONTRACT_COMMAND_PORTS = ("joint_setpoint", "joint_trajectory", "stop", "estop", "release", "end_effector")
 BACKBONE_IDS = (
     "arm", "arm_gate", "planning_scene", "planner", "ik_solver",
     "trajectory_executor", "app",

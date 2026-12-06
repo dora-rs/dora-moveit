@@ -16,6 +16,7 @@ from dora_moveit.controller import reference_setpoint, reference_trajectory
 from dora_moveit.controller.messages import (
     DEFAULTS,
     ChainTarget,
+    EndEffectorCommand,
     Setpoint,
     TrajPoint,
     Trajectory,
@@ -27,7 +28,7 @@ from dora_moveit.controller.messages import (
     encode_request,
 )
 from dora_moveit.controller.sim_arm import SimArm
-from dora_moveit.controller.truth import TruthLog, read_truth
+from dora_moveit.controller.truth import TruthLog, read_end_effector_truth, read_truth
 from dora_moveit.description.arm import load_arm_description
 
 REPO = Path(__file__).resolve().parents[3]
@@ -67,7 +68,7 @@ def u8(raw: bytes):
 class Run:
     """One stand-in run: ``at(t)`` gives the extra events delivered just before the tick at time t (s from start)."""
 
-    def __init__(self, module, tmp_path, duration, at=None, fault="", pose=None):
+    def __init__(self, module, tmp_path, duration, at=None, fault="", pose=None, extra_env=None):
         self.clock = Clock()
         self.t0 = self.clock.t
         self.truth_path = tmp_path / f"truth_{module.__name__.rsplit('.', 1)[1]}_{fault or 'good'}.jsonl"
@@ -76,6 +77,7 @@ class Run:
         env = {"ROBOT_DESCRIPTION": str(REF_ARM), "ARM_TRUTH_LOG": str(self.truth_path), "REF_FAULT": fault}
         if pose:
             env["REF_INITIAL_POSE"] = pose
+        env.update(extra_env or {})
         self.states, self.statuses = [], []
         module.run(self._events(duration, at), self._out, env, self.clock, wall=self.clock)
         self.truth = [(t - self.t0, c["main"]) for t, c in read_truth(self.truth_path)]
@@ -485,16 +487,41 @@ def _changes(r, key):
     return seen
 
 
-def test_reference_setpoint_stop_overtaken_is_not_confirmed(tmp_path):
-    # stop while moving, then a setpoint stream back the other way: the arm passes zero speed while tracking
+def test_reference_setpoint_drops_setpoints_while_the_stop_is_issued(tmp_path):
+    # stop while moving, then a setpoint stream back the other way: inputs can arrive out of order, so setpoints
+    # that reach the adapter while its stop is issued are dropped; the stop confirms and the stream is followed after
     at = combine(stream(FAR, start=0.1, end=0.4), once(0.4, _ev("stop", encode_request("s1"))),
                  stream(HOME, start=0.42, end=3.0))
     r = Run(reference_setpoint, tmp_path, 3.0, at=at)
     stops = [k for _, k in _changes(r, lambda s: (s.stop.id, s.stop.state) if s.stop else None)]
-    assert ("s1", "confirmed") not in stops
-    t_f, _ = r.first_status(lambda s: s.stop and s.stop.state == "failed")
-    assert t_f == pytest.approx(0.42)
-    assert np.allclose(r.q_at(3.0), HOME, atol=0.01)  # the newer setpoints are followed
+    assert ("s1", "failed") not in stops
+    t_c, _ = r.first_status(lambda s: s.stop and s.stop.state == "confirmed")
+    assert t_c is not None and 0.42 < t_c < 0.4 + DEFAULTS.stop_confirm_timeout_s
+    assert all(s.fault is None for _, s in r.statuses)
+    # braking only until confirmed: never turned back toward HOME
+    gone = [float(np.max(np.abs(q - HOME))) for t, q in r.truth if 0.4 <= t <= t_c]
+    assert all(b >= a - 1e-9 for a, b in zip(gone, gone[1:]))
+    assert np.allclose(r.q_at(3.0), HOME, atol=0.01)  # the setpoints after the stop ended are followed
+
+
+def test_reference_trajectory_not_started_while_the_stop_is_issued(tmp_path):
+    at = combine(once(0.1, trajectory_ev("x1", [0.0, 2.0], [HOME, FAR])),
+                 # x2 was sent before the stop and arrives after it, before the next tick (the stand-in's arm is
+                 # still within one tick)
+                 once(0.4, _ev("stop", encode_request("s1")), trajectory_ev("x2", [0.0, 1.0], [HOME, TARGET])),
+                 once(1.5, trajectory_ev("x3", [1.0], [TARGET])))  # from where the arm is
+    r = Run(reference_trajectory, tmp_path, 3.5, at=at)
+    t_c, _ = r.first_status(lambda s: s.stop and s.stop.state == "confirmed")
+    assert t_c is not None and t_c < 1.5
+    assert ("s1", "failed") not in [(s.stop.id, s.stop.state) for _, s in r.statuses if s.stop]
+    assert not any(s.execution and s.execution.id == "x2" for _, s in r.statuses)  # dropped, not started
+    assert all(s.fault is None for _, s in r.statuses)
+    held = r.q_at(t_c)
+    assert max(float(np.max(np.abs(q - held))) for t, q in r.truth if t_c <= t < 1.5) < 0.01
+    # after the stop ended a new trajectory runs
+    t_ok, _ = r.first_status(lambda s: s.execution and s.execution.id == "x3" and s.execution.state == "succeeded")
+    assert t_ok is not None
+    assert np.allclose(r.q_at(3.5), TARGET, atol=0.005)
 
 
 def test_reference_trajectory_refused_mid_execution(tmp_path):
@@ -521,3 +548,115 @@ def test_reference_trajectory_replaced_reports_cancelled(tmp_path):
     assert kinds.index(("x1", "cancelled")) < kinds.index(("x2", "accepted")) < kinds.index(("x2", "succeeded"))
     assert ("x1", "succeeded") not in kinds
     assert np.allclose(r.q_at(3.0), TARGET, atol=0.005)
+
+
+# ---------------------------------------------------------------- fake gripper
+
+GRIPPER = {"REF_END_EFFECTOR": "gripper"}
+
+
+def ee_ev(id, position, effort=None):
+    return _ev("end_effector", encode(EndEffectorCommand(id, position, effort)))
+
+
+def _ee_truth(r):
+    return [(t - r.t0, p) for t, p in read_end_effector_truth(r.truth_path)]
+
+
+def _ee_at(rows, t):
+    return next(p for tt, p in rows if tt >= t - 1e-9)
+
+
+def test_stand_in_without_gripper_is_unchanged(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 1.0, at=once(0.1, ee_ev("a", 1.0)))
+    assert all(s.end_effector is None for _, s in r.statuses)
+    assert read_end_effector_truth(r.truth_path) == []
+
+
+def test_stand_in_gripper_opens_and_reports(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 1.6, at=once(0.1, ee_ev("a", 1.0)), extra_env=GRIPPER)
+    _, s = r.first_status(lambda s: s.end_effector and s.end_effector.state == "reached")
+    assert s is not None and s.end_effector.id == "a"
+    rows = _ee_truth(r)
+    assert rows and abs(rows[-1][1] - 1.0) < 0.02
+
+
+def test_stand_in_gripper_blocks_on_object(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 3.0, at=once(0.1, ee_ev("c", 0.0)),
+            extra_env={**GRIPPER, "REF_GRIPPER_OBJECT": "0.4"})
+    assert r.statuses[-1][1].end_effector.state == "blocked"
+    assert all(p >= 0.4 - 1e-9 for _, p in _ee_truth(r)) and abs(_ee_truth(r)[-1][1] - 0.4) < 1e-6
+
+
+def _closing(r_at_stop):
+    return combine(once(0.0, ee_ev("o", 1.0)), once(1.5, ee_ev("c", 0.0)), r_at_stop)
+
+
+@pytest.mark.parametrize("event,fault", [(_ev("estop", encode_estop("op")), "estop"),
+                                         (_ev("stop", encode_request("s1")), "stopped")])
+def test_stand_in_gripper_holds_on_estop_and_stop(event, fault, tmp_path):
+    r = Run(reference_setpoint, tmp_path, 3.0, at=_closing(once(1.65, event)), extra_env=GRIPPER)
+    rows = _ee_truth(r)
+    held = _ee_at(rows, 1.65)
+    assert 0.1 < held < 0.95
+    assert all(abs(p - held) < 0.02 for t, p in rows if t >= 1.65)
+    assert r.statuses[-1][1].end_effector.fault == fault
+
+
+def test_stand_in_gripper_fault_opens_on_estop(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 3.0, fault="gripper_opens_on_estop",
+            at=_closing(once(1.65, _ev("estop", encode_estop("op")))), extra_env=GRIPPER)
+    rows = _ee_truth(r)
+    assert rows[-1][1] > _ee_at(rows, 1.65) + 0.3
+
+
+def test_stand_in_gripper_fault_ignores_estop(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 3.0, fault="gripper_ignores_estop",
+            at=_closing(once(1.65, _ev("estop", encode_estop("op")))), extra_env=GRIPPER)
+    rows = _ee_truth(r)
+    assert 0.05 < _ee_at(rows, 1.65) < 0.5   # still closing at the estop, faster than the good one
+    assert rows[-1][1] < 0.02                 # and kept closing to the end
+    ee = r.statuses[-1][1].end_effector
+    assert (ee.id, ee.state, ee.fault) == ("c", "reached", None)
+    assert r.statuses[-1][1].estop is not None
+
+
+def test_stand_in_gripper_fault_accepts_out_of_range(tmp_path):
+    bad = _ev("end_effector", u8(b'{"id": "x", "position": 1.5, "effort": null}'))
+    good = Run(reference_setpoint, tmp_path, 1.0, at=once(0.1, bad), extra_env=GRIPPER)
+    assert good.statuses[-1][1].end_effector.fault == "end_effector_refused:out_of_range"
+    r = Run(reference_setpoint, tmp_path, 1.6, fault="gripper_accepts_out_of_range", at=once(0.1, bad),
+            extra_env=GRIPPER)
+    assert r.statuses[-1][1].end_effector.fault is None
+    assert abs(_ee_truth(r)[-1][1] - 1.0) < 0.02
+
+
+def test_stand_in_gripper_position_alone_sends_no_status(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 1.6, at=once(0.1, ee_ev("a", 1.0)), extra_env=GRIPPER)
+    moving = [t for t, s in r.statuses if 0.15 <= t <= 0.6]  # the gripper moves all along, the state does not change
+    assert all(s.end_effector.state == "moving" for t, s in r.statuses if 0.15 <= t <= 0.6)
+    assert len(moving) <= 6, moving  # every STATUS_PERIOD_S, not every tick
+
+
+def test_stand_in_upstream_loss_holds_the_gripper(tmp_path):
+    lost = {"type": "INPUT_CLOSED", "id": "joint_setpoint"}
+    r = Run(reference_setpoint, tmp_path, 3.0, at=_closing(once(1.65, lost)), extra_env=GRIPPER)
+    rows = _ee_truth(r)
+    held = _ee_at(rows, 1.65)
+    assert 0.1 < held < 0.95
+    assert all(abs(p - held) < 0.02 for t, p in rows if t >= 1.65)
+    ee = r.statuses[-1][1].end_effector
+    assert (ee.id, ee.state, ee.fault) == ("c", "failed", "stopped")
+    # the loss of another input (the gripper's own) is no stop
+    own = {"type": "INPUT_CLOSED", "id": "end_effector"}
+    other = Run(reference_setpoint, tmp_path, 3.0, at=_closing(once(1.65, own)), extra_env=GRIPPER)
+    assert other.statuses[-1][1].end_effector.state == "reached"
+
+
+def test_arm_refusal_leaves_gripper_holding(tmp_path):
+    out = HOME.copy()
+    out[0] = UPPER[0] + 0.1
+    r = Run(reference_setpoint, tmp_path, 1.0, at=once(0.3, setpoint_ev(out)), extra_env=GRIPPER)
+    assert r.first_status(lambda s: s.fault == "setpoint_refused:limits")[0] is not None
+    assert all(p == 0.5 for _, p in _ee_truth(r))
+    assert r.statuses[-1][1].end_effector.state == "idle"

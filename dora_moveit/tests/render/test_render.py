@@ -94,9 +94,14 @@ def test_plain_app_has_no_cartesian_input(ref_pkg, tmp_path):
     assert "cartesian_trajectory" not in nodes["app"].get("outputs", [])
 
 
+def no_gripper(d):
+    d["provides"]["adapters"]["ref_fake"].pop("end_effector", None)
+    d["provides"]["adapters"]["ref_fake"].pop("env", None)
+
+
 def test_setpoint_flow_with_move_group_matches_reference_wiring(tmp_path):
     """Every node's inputs and outputs as in the hand-written reference flow (setpoint mode, MoveGroup app)."""
-    pkg = copy_pkg(tmp_path)
+    pkg = copy_pkg(tmp_path, no_gripper)
     r = render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
     nodes = nodes_of(r)
     assert list(nodes) == ["arm", "arm_gate", "planning_scene", "planner", "ik_solver", "trajectory_executor", "app"]
@@ -146,7 +151,8 @@ def test_trajectory_mode_wiring(tmp_path):
     assert nodes["trajectory_executor"]["env"]["ARM_CONTROLLER_MODE"] == "trajectory"
     assert nodes["arm_gate"]["inputs"]["trajectory_in"] == "trajectory_executor/trajectory_out"
     assert "setpoint_in" not in nodes["arm_gate"]["inputs"]
-    assert nodes["arm_gate"]["outputs"] == ["joint_trajectory", "stop", "estop", "release", "halt", "gate_status"]
+    assert nodes["arm_gate"]["outputs"] == ["joint_trajectory", "stop", "estop", "release", "halt", "gate_status",
+                                                  "end_effector"]
     assert nodes["arm"]["inputs"]["joint_trajectory"] == "arm_gate/joint_trajectory"
     assert "joint_setpoint" not in nodes["arm"]["inputs"]
 
@@ -208,7 +214,7 @@ def test_core_env_is_pinned_against_the_shell(monkeypatch, tmp_path):
         "ARRIVAL_TIMEOUT_S": repr(DEFAULTS.arrival_timeout_s),              # contract defaults
         "SETPOINT_EXPIRY_S": repr(DEFAULTS.setpoint_expiry_s),
         "START_LIMIT_TOLERANCE": repr(DEFAULTS.start_limit_tolerance)}
-    assert nodes["arm"]["env"] == {"ROBOT_DESCRIPTION": base["ROBOT_DESCRIPTION"]}
+    assert nodes["arm"]["env"] == {"ROBOT_DESCRIPTION": base["ROBOT_DESCRIPTION"], "REF_END_EFFECTOR": "gripper"}
 
 
 def test_tolerance_the_executor_would_refuse_is_a_render_error(tmp_path):
@@ -412,7 +418,7 @@ def test_record_contents(ref_pkg, tmp_path):
     assert rec["arm"]["name"] == "ref_arm" and rec["arm"]["description"] == str(ref_pkg.provides_arms["ref_arm"])
     assert rec["adapter"]["name"] == "ref_fake" and rec["app"]["name"] == "print_state" and rec["fragments"] == []
     assert rec["packages"][0]["name"] == "ref-arm-package" and rec["packages"][0]["path"] == str(ref_pkg.root)
-    assert rec["packages"][0]["manifest_version"] == "1.1" and rec["packages"][0]["requires_ok"] is True
+    assert rec["packages"][0]["manifest_version"] == "1.2" and rec["packages"][0]["requires_ok"] is True
     assert "commit" in rec["packages"][0] and "commit" in rec["core"]
     assert rec["env"]["trajectory_executor"]["ARM_CONTROLLER_MODE"] == "setpoint"
     assert "--flow" not in rec["command"] and "--adapter" in rec["command"]
@@ -690,3 +696,48 @@ def test_move_group_app_may_not_set_config_module(tmp_path, where):
         ROBOT_CONFIG_MODULE=value))
     with pytest.raises(RenderError, match=rf"provides\.apps\.moves\.{where}\.ROBOT_CONFIG_MODULE"):
         render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+
+
+# ------------------------------------------------------------------------------------------------ gripper
+
+
+def test_gripper_wiring_when_declared(tmp_path):
+    pkg = copy_pkg(tmp_path)
+    r = render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+    nodes = nodes_of(r)
+    assert nodes["arm"]["inputs"]["end_effector"] == "arm_gate/end_effector"
+    assert nodes["arm_gate"]["inputs"]["end_effector_in"] == "app/end_effector_request"
+    assert "end_effector" in nodes["arm_gate"]["outputs"]
+    assert "end_effector_request" in nodes["app"]["outputs"]
+
+
+def test_gripper_wiring_without_move_group_app(tmp_path):
+    pkg = load_package(REF_PKG_DIR)
+    r = render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws")
+    nodes = nodes_of(r)
+    assert nodes["arm"]["inputs"]["end_effector"] == "arm_gate/end_effector"
+    assert "end_effector" in nodes["arm_gate"]["outputs"]
+    assert "end_effector_in" not in nodes["arm_gate"]["inputs"]
+    assert "outputs" not in nodes["app"]
+
+
+def test_no_gripper_wiring_without_declaration(tmp_path):
+    pkg = copy_pkg(tmp_path, no_gripper)
+    r = render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+    assert "end_effector" not in r.text
+    pkg = load_package(REF_PKG_DIR)
+    r = render_flow([pkg], request_from_preset([pkg], "ref_sim"), tmp_path / "ws")
+    assert "end_effector" not in r.text
+
+
+def test_read_only_flow_has_no_gripper_wiring(tmp_path):
+    pkg = load_package(REF_PKG_DIR)
+    r = render_flow([pkg], request_from_preset([pkg], "ref_read"), tmp_path / "ws")
+    assert "end_effector" not in r.text
+
+
+def test_adapter_input_end_effector_refused(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"]["inputs"].update(
+        end_effector="dora/timer/millis/10"))
+    with pytest.raises(RenderError, match=r"provides\.adapters\.ref_fake\.inputs\.end_effector.*command port"):
+        render_flow([pkg], request_from_preset([pkg], "ref_fake"), tmp_path / "ws")
