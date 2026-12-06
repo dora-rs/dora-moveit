@@ -1,0 +1,83 @@
+"""The arm_command app: serves arm_api (docs/ARM_API.md) on two loopback UDP ports.
+
+Run as ``python -m dora_moveit.nodes.arm_command``. Inputs: MoveGroup's (``arm_joint_state``, ``gate_status``,
+the planner, IK and executor answers) plus ``tick`` (dora/timer/millis/50), on which the sockets are drained and
+the active motions advance. Variables: ``ARM_API_OPERATOR_PORT`` (default 9988), ``ARM_API_APP_PORT`` (default
+9989, ``off`` disables it), ``ARM_COMMAND_WORKSPACE``, ``ARM_COMMAND_MOTION_TIMEOUT_S`` and
+``DORA_MOVEIT_END_EFFECTOR``. The sockets are bound only after MoveGroup has connected, so a request sent while the
+dataflow starts gets no reply instead of running seconds later.
+"""
+
+import os
+import socket
+import time
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Tuple
+
+from dora_moveit.arm_api import API_VERSION
+from dora_moveit.arm_api.server import ArmCommandConfig, ArmCommandState, note_input, step
+from dora_moveit.arm_api.udp import drain, make_socket
+from dora_moveit.arm_api.wire import APP, OPERATOR
+from dora_moveit.controller.state_input import require_description
+
+
+def start(env: Mapping[str, str], node, make_group: Callable[[Any], Any],
+          open_socket: Callable[[int], socket.socket] = make_socket
+          ) -> Tuple[Any, ArmCommandState, Dict[str, Optional[socket.socket]]]:
+    """Read the configuration, connect MoveGroup, then bind the sockets."""
+    try:
+        config = ArmCommandConfig.from_env(env)
+    except ValueError as exc:
+        raise SystemExit(f"arm_command: {exc}")
+    description = require_description("arm_command")
+    group = make_group(node)  # blocks until MoveGroup is connected
+    sockets: Dict[str, Optional[socket.socket]] = {
+        "operator": open_socket(config.operator_port),
+        "app": open_socket(config.app_port) if config.app_port is not None else None,
+    }
+    state = ArmCommandState(config, group, description)
+    app = f"127.0.0.1:{config.app_port}" if config.app_port is not None else "off"
+    print(f"arm_command: arm_api {API_VERSION}, operator port 127.0.0.1:{config.operator_port}, app port {app}",
+          flush=True)
+    return group, state, sockets
+
+
+def serve(events: Iterable[dict], group, state: ArmCommandState, sockets: Dict[str, Optional[socket.socket]],
+          clock: Callable[[], float] = time.monotonic) -> None:
+    """Feed every event to MoveGroup; on ``tick`` answer the waiting datagrams and advance the motions.
+
+    ``clock`` is the only time source handed to the core, so receive times and request times are comparable.
+    """
+    for event in events:
+        if event["type"] == "STOP":
+            group.handle_event(event)
+            return
+        if event["type"] != "INPUT":
+            continue
+        note_input(state, event["id"], clock())
+        group.handle_event(event)
+        if event["id"] == "tick":
+            now = clock()
+            for kind, name in ((OPERATOR, "operator"), (APP, "app")):
+                sock = sockets.get(name)
+                if sock is not None:
+                    drain(sock, kind, state, now)
+            step(state, now)
+
+
+def main() -> None:
+    from dora import Node
+
+    from dora_moveit.workflow.move_group import MoveGroup
+
+    node = Node()
+    group, state, sockets = start(os.environ, node, lambda n: MoveGroup("arm", node=n))
+    try:
+        serve(node, group, state, sockets)
+    finally:
+        for sock in sockets.values():
+            if sock is not None:
+                sock.close()
+
+
+if __name__ == "__main__":
+    main()

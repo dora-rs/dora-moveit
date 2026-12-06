@@ -143,7 +143,7 @@ types:
     encoding: "null"
     producers: [dora timer]
     consumers: [trajectory_execution.trajectory_executor, motion_planner.planning_scene_op, workflow.motion_commander,
-                controller.reference_setpoint, controller.reference_trajectory]
+                controller.reference_setpoint, controller.reference_trajectory, nodes.arm_command]
   # --- arm controller contract 1.0 (adapter node = role arm[<name>]) ---
   - name: arm_joint_state/v1
     encoding: uint8[] json
