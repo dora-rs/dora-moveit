@@ -26,6 +26,7 @@ import time
 DEFAULT_APP_PORT = 9989
 DEFAULT_OPERATOR_PORT = 9988
 TERMINAL = ("SUCCEEDED", "ABORTED", "CANCELED")
+_IDS = itertools.count(1)  # one counter per process: request ids (and default motion ids) never repeat
 
 
 class ArmApiError(Exception):
@@ -47,12 +48,11 @@ class ArmClient:
         self.port = port if port is not None else _env_port("ARM_API_APP_PORT", DEFAULT_APP_PORT)
         self.host = host
         self.timeout = timeout
-        self._ids = itertools.count(1)
 
     def request(self, cmd, **fields):
         """Send ``{"cmd": cmd, "id": ..., **fields}`` and return the reply with the same id (or a null id).
         Replies with another id are skipped until the timeout; ArmApiError when none arrives or it is not JSON."""
-        rid = f"c{os.getpid() % 100000}-{next(self._ids)}"
+        rid = f"c{os.getpid() % 100000}-{next(_IDS)}"
         payload = json.dumps({"cmd": cmd, "id": rid, **fields}).encode("utf-8")
         deadline = time.monotonic() + self.timeout
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -170,6 +170,16 @@ def test_fields_sent(raw_server):
     assert len({r["id"] for r in server.requests}) == len(server.requests)
 
 
+def test_two_clients_in_one_process_send_different_ids(server):
+    server.driver.plan_answer = (True, [HOME, READY], "")
+    server.driver.exec_answer = True
+    first = ArmClient(server.port).move_named("ready")
+    assert first["ok"] and ArmClient(server.port).wait_motion(first["motion_id"], timeout=5.0)["state"] == "SUCCEEDED"
+    second = ArmClient(server.port).move_named("ready")
+    assert second["ok"], second
+    assert second["motion_id"] != first["motion_id"]
+
+
 def test_wait_motion_times_out(server):
     c = ArmClient(server.port)
     assert c.move_named("ready", motion_id="m1")["ok"]  # the plan is never answered
@@ -196,10 +206,10 @@ def test_cli_operator_flag(operator_server, monkeypatch):
 def test_cli_wait(server, capsys):
     server.driver.plan_answer = (True, [HOME, READY], "")
     server.driver.exec_answer = True
-    assert main(["--port", str(server.port), "move_named", "ready", "--motion-id", "m1", "--wait", "5"]) == 0
+    assert main(["--port", str(server.port), "move_named", "ready", "--wait", "5"]) == 0
     assert json.loads(capsys.readouterr().out)["final"]["state"] == "SUCCEEDED"
     server.driver.exec_answer = False
-    assert main(["--port", str(server.port), "move_named", "ready", "--motion-id", "m2", "--wait", "5"]) == 1
+    assert main(["--port", str(server.port), "move_named", "ready", "--wait", "5"]) == 1
     assert json.loads(capsys.readouterr().out)["final"]["state"] == "ABORTED"
 
 
