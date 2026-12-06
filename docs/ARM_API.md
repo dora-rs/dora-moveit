@@ -324,6 +324,44 @@ by the motion timeout.
   directly; the operator port stays for local recovery (`release`, `estop`). Turning the app port off already works
   in 1.0: `capabilities.ports.app` is then `null`.
 
+## Reference client
+
+`dora_moveit.tools.arm_client` is a client for this interface that uses only the Python standard library: one UDP
+request per call, one method per command. The file can be copied anywhere and run without dora-moveit installed
+(`python arm_client.py ...`).
+
+```python
+from dora_moveit.tools.arm_client import ArmClient
+
+arm = ArmClient()                      # the app port: $ARM_API_APP_PORT, else 9989
+ack = arm.move_named("home", motion_id="m1")
+if ack["ok"]:
+    final = arm.wait_motion("m1", timeout=30.0)   # the motion record once it ended, None on timeout
+    print(final and final["state"])
+arm.stop()                             # holds the arm and the gripper
+arm.estop("operator")                  # always accepted
+```
+
+`ArmClient(port, host, timeout)` raises `ArmApiError` when no reply arrives within the timeout (not delivered) or
+the reply is not JSON; a retry after a lost reply gets `refused` `duplicate_motion_id`, so read the outcome with
+`motion` instead. `capabilities()` and `status()` return the payload and raise `ArmApiError` unless the reply is `ok`.
+
+The same client is a command line, `dora-moveit-arm` (or `python -m dora_moveit.tools.arm_client`):
+
+```bash
+dora-moveit-arm capabilities
+dora-moveit-arm move_named home --wait 30
+dora-moveit-arm move_relative 0 0.05 0 --wait 10
+dora-moveit-arm stop
+dora-moveit-arm --operator release
+python -m dora_moveit.tools.arm_client status
+```
+
+It prints the reply as JSON (with a `final` field, the motion record, after `--wait`). Exit codes: 0 `ok`, 1 rejected
+(any other result), 2 no reply. With `--wait S`, 0 means the motion ended `SUCCEEDED`, 1 that it ended otherwise, and
+2 that there was no reply or it did not end within S seconds. `--operator` uses `$ARM_API_OPERATOR_PORT`, else 9988,
+unless `--port` is given.
+
 ## Versioning
 
 This document describes `arm_api` 1.0 (`dora_moveit/dora_moveit/contracts/versions.yaml` has the table,

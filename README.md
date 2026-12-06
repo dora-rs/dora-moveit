@@ -155,6 +155,7 @@ See [`dora_moveit/dora_moveit/config.py`](dora_moveit/dora_moveit/config.py) for
 - [`dora-moveit-check check`](docs/CONFORMANCE.md) checks that an arm package fits the core:
   L0 static checks, L1 the adapter against the arm controller contract on fake hardware, L2 an end-to-end run in
   MuJoCo. It prints one line per check and the level reached, and writes `report.json`.
+- `dora-moveit-arm` commands an arm running `builtin:arm_command` ([`docs/ARM_API.md`](docs/ARM_API.md)).
 
 Both are explained, with commands you can run on the reference package, in
 [`docs/INTEGRATION.md`](docs/INTEGRATION.md#render-a-flow-and-check-a-package).
