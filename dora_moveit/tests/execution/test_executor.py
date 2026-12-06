@@ -628,3 +628,18 @@ def test_halt_without_cancel_through_still_halts(ex_with_state, payload):
     handle_event(None, ex, _halt_event(payload), 0.1)
     assert ex.status()["state"] == "stopped"
     assert _accepted(ex, 0)
+
+
+def test_status_reports_the_request_id_of_the_accepted_trajectory(ex_with_state):
+    ex = ex_with_state
+    assert ex.status()["request_id"] is None  # nothing accepted yet
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.1, request_id=7)
+    assert ex.status()["request_id"] == 7
+    ex.on_halt("stop:s", 0.2, cancel_through=8)
+    ex.on_trajectory(flat([Q1, Q0]), 2, N, 0.3, request_id=8)  # cancelled: changes nothing
+    assert ex.status()["request_id"] == 7 and ex.status()["execution_count"] == 1
+    ex.on_trajectory(flat([Q1, Q0]), 2, N, 0.3, request_id=9, execute=False)  # plan only: changes nothing
+    assert ex.status()["request_id"] == 7
+    ex.on_trajectory(flat([Q0, Q1]), 2, N, 0.4)  # no id
+    assert ex.status()["request_id"] is None and ex.status()["execution_count"] == 2
+    assert [m for p, m in ex.tick(0.42) if p == "execution_status"][0]["request_id"] is None

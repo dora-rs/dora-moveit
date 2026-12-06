@@ -15,7 +15,8 @@ order), ``arm_joint_state``, ``arm_status``, ``halt`` (``{"reason"}``, optionall
 every request id up to it is cancelled and never runs), ``tick``. A trajectory with ``execute`` false is a plan
 only and is ignored.
 Outputs: ``setpoint_out`` (setpoint mode, every tick while running) or ``trajectory_out`` (trajectory mode, once
-per execution), and ``execution_status`` (every tick).
+per execution), and ``execution_status`` (every tick; its ``request_id`` is that of the trajectory last accepted
+for execution, null before any or when it had none).
 
 Environment: ROBOT_DESCRIPTION (required), ARM_CONTROLLER_MODE, ARM_CONTROLLER_TIMING, EXEC_VELOCITY_SCALE,
 EXEC_ACCEL_SCALE, ARRIVAL_TOLERANCE, ARRIVAL_TIMEOUT_S, SETPOINT_EXPIRY_S, START_LIMIT_TOLERANCE
@@ -164,6 +165,7 @@ class TrajectoryExecutor:
         self._state = "idle"
         self._reason = ""
         self._hash: Optional[int] = None
+        self._request_id: Optional[int] = None  # of the trajectory last accepted for execution
         self._cancel_through = -1  # request ids up to this one are cancelled; only grows
         self._path: Optional[TimedPath] = None
         self._t0: Optional[float] = None
@@ -211,7 +213,7 @@ class TrajectoryExecutor:
         h = hash((arr.tobytes(), int(num_waypoints), int(num_joints)))
         if self._state in ACTIVE and h == self._hash:
             return  # the same trajectory again while it runs
-        self._begin(h)
+        self._begin(h, request_id)
 
         if num_joints != self.n or num_waypoints < 1 or arr.size != num_waypoints * num_joints:
             return self._end("failed", f"bad_trajectory:{num_waypoints}x{num_joints} waypoints, "
@@ -307,6 +309,7 @@ class TrajectoryExecutor:
         return {
             "is_executing": self._state in ACTIVE,
             "execution_count": self._count,
+            "request_id": self._request_id,
             "current_waypoint": current,
             "total_waypoints": total,
             "progress": progress,
@@ -318,10 +321,11 @@ class TrajectoryExecutor:
 
     # ------------------------------------------------------------ internals
 
-    def _begin(self, h: int) -> None:
+    def _begin(self, h: int, request_id: Optional[int]) -> None:
         if self._state in ACTIVE:
             print(f"[Executor] {self._id} replaced by a new trajectory")
         self._count += 1
+        self._request_id = request_id
         self._id = f"exec-{self._count}"
         self._state, self._reason, self._hash = "idle", "", h
         self._path, self._t0, self._t = None, None, 0.0

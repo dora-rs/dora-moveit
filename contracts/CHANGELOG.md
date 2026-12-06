@@ -12,6 +12,9 @@
     `{reason, cancel_through?}`: the gate passes an app's `cancel_through` (its newest plan request id) on in the
     `halt`, so a plan still in the planner when the app stops never runs. The adapter's `stop` `{id}` and `estop`
     `{reason}` keep their 1.0 fields.
+  - `execution_status`: `request_id`, the id of the trajectory last accepted for execution (null without one).
+    `MoveGroup` waits for its own request id instead of counting executions, so a cancelled or failed plan does
+    not stall the next motion; it still counts when the executor reports no ids.
   - `ik_request` (single arm) also takes 3 values `[x, y, z]`: a position-only request, the orientation held at
     the seed's.
 - `arm_controller_contract` (1.0), `package_manifest` (1.1) and `arm_description` (1.0) are unchanged.

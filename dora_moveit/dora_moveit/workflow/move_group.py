@@ -27,6 +27,8 @@ Usage:
 import json
 import threading
 import time
+from typing import Optional
+
 import numpy as np
 import pyarrow as pa
 from dora import Node
@@ -110,6 +112,7 @@ class MoveGroup(GateRequests):
         self._expected_exec_count = 0
         self._pending_request_id = None  # the plan request whose plan_status and trajectory this group waits for
         self._last_request_id = None  # the newest request id sent (plan or trajectory); stop() cancels up to it
+        self._exec_request_id: Optional[int] = None  # the motion whose execution this group waits for
 
         self.last_error = ""  # why the last Cartesian or relative move failed
         self._dls = None  # the Cartesian-path solver, created on first use
@@ -257,7 +260,14 @@ class MoveGroup(GateRequests):
         exec_count = status.get("execution_count", 0)
         is_executing = status.get("is_executing", True)
 
-        if exec_count >= self._expected_exec_count and not is_executing:
+        if self._exec_request_id is not None and "request_id" in status:
+            # The executor says which request it ran last: only ours ends the wait. A cancelled or failed plan,
+            # which the executor never counts, does not stall the next motion.
+            done = status["request_id"] == self._exec_request_id and not is_executing
+        else:
+            # An executor without request ids: count its executions.
+            done = exec_count >= self._expected_exec_count and not is_executing
+        if done:
             # success only when the executor says so and the execution ended as succeeded (measured arrival)
             self._exec_success = status.get("success") is True and status.get("state", "succeeded") == "succeeded"
             self._exec_done = True
@@ -312,6 +322,7 @@ class MoveGroup(GateRequests):
         self._pending_request_id = rid
         self._last_request_id = rid
         if execute:
+            self._exec_request_id = rid
             self._expected_exec_count += 1
         request = {
             "start": np.asarray(self._current_joints, dtype=float).tolist(),
@@ -639,6 +650,7 @@ class MoveGroup(GateRequests):
         traj_flat = np.array(trajectory, dtype=np.float32).flatten()
         rid = _next_request_id()
         self._last_request_id = rid
+        self._exec_request_id = rid
         self._expected_exec_count += 1
         self._exec_done = False
         self._exec_success = False

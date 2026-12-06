@@ -2,8 +2,8 @@
 # ports as they were at the start of the hardware-decoupling work; 2.0 adds the arm controller contract's ports
 # (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state changed from float32[] to
 # JSON (arm_joint_state) when the core switched to the contract (a major change, A2). 2.1 adds optional plan
-# request ids (plan_request, plan_status, trajectory, cartesian_trajectory, stop_request, estop_request, halt) and
-# 3-value position-only ik_request; a message without them behaves as in 2.0. A test scans the
+# request ids (plan_request, plan_status, trajectory, cartesian_trajectory, stop_request, estop_request, halt,
+# execution_status) and 3-value position-only ik_request; a message without them behaves as in 2.0. A test scans the
 # core's send_output("...") and input ids and fails when a port is missing here or registered but unused
 # (a `deprecated` port may be unused).
 #
@@ -111,6 +111,8 @@ types:
     encoding: uint8[] json
     producers: [trajectory_execution.trajectory_executor]
     consumers: [workflow.move_group, workflow.dual_move_group, workflow.motion_commander]
+    note: "request_id (the id of the trajectory last accepted for execution; null without one): MoveGroup waits
+      for its own request id, and counts executions (execution_count) only when the executor reports no ids"
   - name: check_request/v1
     encoding: float32[]
     unit: rad
