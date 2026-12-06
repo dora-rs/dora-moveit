@@ -17,6 +17,16 @@ Gripper (an adapter that declares one): ``set_gripper(position, effort=None)``, 
 ``close_gripper()`` go through the gate (``end_effector_request``) and wait for the adapter's end state
 (``"reached"``, ``"blocked"``, ``"failed"``, or ``"refused"`` with ``last_error`` saying why).
 
+Non-blocking use (a caller that pulls events itself and hands them to ``handle_event()``):
+``begin_motion_async(execute=False)`` plans without moving (a pose target sends its ``ik_request`` first; its
+answer sends the plan request) and ``plan_result()`` reads the outcome; ``execute(trajectory, wait=False)`` runs a
+trajectory and ``execution_result()`` reads its end; ``stop(wait=False)`` and ``release(wait=False)`` send their
+request and return at once. IK answers carry no request id, so the group keeps the ``ik_request``s it sent in
+order and gives each answer to the oldest one still open; this assumes the IK node answers in order, with exactly
+one ``ik_status`` per request (and an ``ik_solution`` after a success). An answer to a request that was given up
+(its pose motion stopped or replaced by a newer motion, or a ``compute_ik`` that timed out) changes nothing, and a
+request still unanswered after ``IK_ANSWER_TIMEOUT_S`` is presumed lost and forgotten.
+
 Usage:
     from dora_moveit.workflow.move_group import MoveGroup
 
@@ -31,7 +41,9 @@ Usage:
 import json
 import threading
 import time
-from typing import Optional
+from collections import deque
+from dataclasses import dataclass
+from typing import Deque, List, Optional, Tuple
 
 import numpy as np
 import pyarrow as pa
@@ -41,6 +53,7 @@ from dora_moveit.controller.state_input import StateInput, require_description
 from dora_moveit.workflow.gripper_requests import GripperRequests
 
 CONNECT_TIMEOUT_S = 30.0  # wait for the first valid arm_joint_state
+IK_ANSWER_TIMEOUT_S = 5.0  # an ik_request still unanswered after this is presumed lost
 
 _request_id_lock = threading.Lock()
 _last_issued_request_id = -1
@@ -74,6 +87,16 @@ def _next_request_id() -> int:
     with _request_id_lock:
         _last_issued_request_id = max(_last_issued_request_id + 1, time.time_ns() // 1000)
         return _last_issued_request_id
+
+
+@dataclass
+class IkRequest:
+    """One ik_request sent and not fully answered yet: ``sent`` (the group's clock), ``wanted`` (False once the
+    motion or compute_ik that sent it gave it up: its answer then changes nothing), ``status_ok`` (None until its
+    ik_status arrives; True after a success, while its ik_solution is still to come)."""
+    sent: float
+    wanted: bool = True
+    status_ok: Optional[bool] = None
 
 
 # --------------- MoveGroup --------------- #
@@ -121,6 +144,11 @@ class MoveGroup(GripperRequests):
 
         self.last_error = ""  # why the last Cartesian or relative move failed
         self._dls = None  # the Cartesian-path solver, created on first use
+
+        # IK requests sent and not fully answered yet, oldest first (IK answers carry no request id)
+        self._ik_inflight: Deque[IkRequest] = deque()
+        self._pose_ik_request: Optional[IkRequest] = None  # the one of the pose motion still waiting for its IK
+        self._clock = time.monotonic  # the clock of IkRequest.sent
 
         # Dora node (single-threaded access only). Accept an injected node so an
         # external owner (e.g. a SPEC vendor node) can share one Node per process.
@@ -211,14 +239,17 @@ class MoveGroup(GripperRequests):
     _plan_done = False
     _plan_success = False
     _plan_message = ""
+    _plan_reason = ""  # why the last plan failed: the IK node's reason, "plan_failed" or "stopped"
     _plan_trajectory = None
     _exec_done = False
     _exec_success = False
     _pending_pose_plan = False  # async IK in flight; plan fires on ik_solution
+    _pending_execute = True  # the execute flag of the motion whose IK or plan is pending
     _ik_done = False
     _ik_success = False
     _ik_solution = None
     _ik_message = ""
+    _ik_reason = ""  # the IK node's reason for the last IK failure ("ik_no_solution" when it gave none)
     _scene_done = False
     _scene_success = False
 
@@ -235,6 +266,7 @@ class MoveGroup(GripperRequests):
         self._plan_success = status.get("success", False)
         self._plan_message = status.get("message", status.get("error", ""))
         if not self._plan_success:
+            self._plan_reason = "plan_failed"
             self._plan_done = True
 
     def _handle_trajectory(self, event):
@@ -261,9 +293,10 @@ class MoveGroup(GripperRequests):
                 print(f"[MoveGroup] Error reshaping trajectory: {e}")
 
     def _handle_execution_status(self, event):
-        if self._pending_pose_plan:
+        if self._pending_pose_plan and self._pending_execute:
             # A pose motion still waiting for its IK has sent nothing to the executor: a status now is about an
-            # earlier motion (the executor repeats its last status every tick) and must not end this one.
+            # earlier motion (the executor repeats its last status every tick) and must not end this one. A
+            # plan-only motion leaves the wait for an earlier execution alone.
             return
         status = _decode_json(event["value"])
         exec_count = status.get("execution_count", 0)
@@ -282,6 +315,9 @@ class MoveGroup(GripperRequests):
             self._exec_done = True
 
     def _handle_ik_solution(self, event):
+        request = self._take_ik_solution()
+        if request is None or not request.wanted:
+            return  # an answer to a request given up, or to none
         value = event["value"]
         if hasattr(value, "to_numpy"):
             solution = value.to_numpy()
@@ -292,41 +328,101 @@ class MoveGroup(GripperRequests):
             self._ik_solution = solution[:self._num_joints].copy()
             self._ik_success = True
             self._ik_done = True
-            if self._pending_pose_plan:
+            if request is self._pose_ik_request:
+                self._pose_ik_request = None
                 self._pending_pose_plan = False
                 self._target_joints = np.asarray(self._ik_solution, dtype=float)
                 self._target_pose = None
-                self._send_plan_request(execute=True)
+                self._send_plan_request(execute=self._pending_execute)
 
     def _drop_pending_motion(self, kind: str) -> None:
         """Called by stop() / estop() before their request: the motion this group still waits for ends here, not
-        succeeded. A pose motion still waiting for its IK ends as a failed plan and a late ik_solution sends no plan.
-        A motion whose plan is still in the planner ends as a failed plan too (the executor drops the cancelled id
-        and never reports it), and a late plan_status or trajectory for it is ignored. A plan that already arrived
-        keeps its result; only the execution ends as not succeeded."""
-        awaited = self._pending_pose_plan or (self._exec_request_id is not None and not self._exec_done)
-        if not awaited:
+        succeeded. A pose motion still waiting for its IK ends as a failed plan and its late IK answer changes
+        nothing. A plan still in the planner (plan-only or not) ends as a failed plan too (the executor drops the
+        cancelled id and never reports it), and a late plan_status or trajectory for it is ignored. Such a plan
+        fails with reason "stopped"; a plan that already arrived keeps its result. The execution ends as not
+        succeeded only when one is awaited or the dropped motion was going to execute."""
+        waiting_ik = self._pending_pose_plan
+        planning = self._pending_request_id is not None and not self._plan_done
+        ends_execution = (self._exec_request_id is not None and not self._exec_done) or (
+            waiting_ik and self._pending_execute)
+        if not (waiting_ik or planning or ends_execution):
             return
         if not self._plan_done:
             self._plan_success = False
-            self._plan_message = f"stopped by {kind}" + (" while waiting for IK" if self._pending_pose_plan else "")
+            self._plan_message = f"stopped by {kind}" + (" while waiting for IK" if waiting_ik else "")
+            self._plan_reason = "stopped"
             self._plan_done = True
-        self._pending_pose_plan = False
+        self._abandon_pending_ik()
         self._pending_request_id = None  # a late answer to the dropped plan is not ours
-        self._exec_success = False
-        self._exec_done = True
+        if ends_execution:
+            self._exec_success = False
+            self._exec_done = True
+
+    def _abandon_pending_ik(self) -> None:
+        """Give up the pose motion still waiting for its IK (stopped, or replaced by a newer motion): its IK
+        answer, when it comes, changes nothing."""
+        if self._pose_ik_request is not None:
+            self._pose_ik_request.wanted = False
+            self._pose_ik_request = None
+        self._pending_pose_plan = False
+
+    def _expire_ik_requests(self) -> None:
+        """Forget the IK requests unanswered for longer than IK_ANSWER_TIMEOUT_S: presumed lost, so a lost
+        answer cannot shift every later one onto the wrong request."""
+        now = self._clock()
+        while self._ik_inflight and now - self._ik_inflight[0].sent > IK_ANSWER_TIMEOUT_S:
+            self._ik_inflight.popleft()
+
+    def _send_ik_request(self, data) -> IkRequest:
+        """Send an ik_request (float32 values) and keep it until it is answered."""
+        self._expire_ik_requests()
+        request = IkRequest(sent=self._clock())
+        self._ik_inflight.append(request)
+        self._node.send_output("ik_request", pa.array(np.asarray(data, dtype=np.float32), type=pa.float32()))
+        return request
+
+    def _take_ik_status(self, success: bool) -> Optional[IkRequest]:
+        """The request an ik_status answers: the oldest without a status. A failure ends it; after a success it
+        waits for its ik_solution."""
+        self._expire_ik_requests()
+        for i, request in enumerate(self._ik_inflight):
+            if request.status_ok is None:
+                if success:
+                    request.status_ok = True
+                else:
+                    del self._ik_inflight[i]
+                return request
+        return None
+
+    def _take_ik_solution(self) -> Optional[IkRequest]:
+        """The request an ik_solution answers, which it ends: the oldest whose status was not a failure (also one
+        with no status yet: a solution sent without a status before it is still matched)."""
+        self._expire_ik_requests()
+        for i, request in enumerate(self._ik_inflight):
+            if request.status_ok is not False:
+                del self._ik_inflight[i]
+                return request
+        return None
 
     def _handle_ik_status(self, event):
         status = _decode_json(event["value"])
-        if not status.get("success", False):
-            self._ik_success = False
-            self._ik_message = status.get("message", "IK failed")
-            self._ik_done = True
-            if self._pending_pose_plan:
-                self._pending_pose_plan = False
-                self._plan_success = False
-                self._plan_message = self._ik_message or "IK failed for pose target"
-                self._plan_done = True
+        success = bool(status.get("success", False))
+        request = self._take_ik_status(success)
+        if request is None or not request.wanted or success:
+            return
+        reason = status.get("reason")
+        self._ik_reason = reason if isinstance(reason, str) and reason else "ik_no_solution"
+        self._ik_success = False
+        self._ik_message = status.get("message", "IK failed")
+        self._ik_done = True
+        if request is self._pose_ik_request:
+            self._pose_ik_request = None
+            self._pending_pose_plan = False
+            self._plan_success = False
+            self._plan_message = self._ik_message or "IK failed for pose target"
+            self._plan_reason = self._ik_reason
+            self._plan_done = True
 
     def _handle_command_result(self, event):
         try:
@@ -345,10 +441,11 @@ class MoveGroup(GripperRequests):
         executor ignores the planner's trajectory). The caller is responsible for resetting the plan flags first; a
         request that executes starts a new wait for its execution here.
         """
-        self._pending_pose_plan = False  # a pose motion still waiting for its IK is abandoned
+        self._abandon_pending_ik()  # a pose motion still waiting for its IK is abandoned
         rid = _next_request_id()
         self._pending_request_id = rid
         self._last_request_id = rid
+        self._pending_execute = execute
         if execute:
             self._exec_request_id = rid
             self._expected_exec_count += 1
@@ -365,14 +462,20 @@ class MoveGroup(GripperRequests):
         self._node.send_output("plan_request", _encode_json(request))
         return rid
 
-    def begin_motion_async(self, joint_goal=None):
+    def begin_motion_async(self, joint_goal=None, execute: bool = True) -> None:
         """Non-blocking motion: fire the plan (and IK first for pose targets) and
         return immediately — never re-enters node.next(). Completion is observed
-        via the _plan_*/_exec_* flags as events arrive through handle_event().
+        with plan_result() and execution_result() (the _plan_*/_exec_* flags) as
+        events arrive through handle_event().
+
+        ``execute=False`` plans only: the plan request carries ``execute: false``,
+        nothing runs, and the execution flags are left alone.
 
         For a pose target the IK solve is deferred too: ik_request is sent now and
         _handle_ik_solution fires the plan_request when the solution arrives; an IK
         failure latches _plan_done/_plan_success=False so callers see "failed".
+        A pose motion of an earlier call still waiting for its IK is abandoned: its
+        IK answer sends no plan.
 
         Single-in-flight is the caller's responsibility: calling this again before
         the prior motion completes resets state and is not self-protected (the
@@ -383,13 +486,17 @@ class MoveGroup(GripperRequests):
         if self._current_joints is None:
             raise RuntimeError("No joint state received yet.")
 
+        self._abandon_pending_ik()
+        self._pending_execute = execute
         # Reset operation state (mirrors go()).
         self._plan_done = False
         self._plan_success = False
         self._plan_trajectory = None
         self._plan_message = ""
-        self._exec_done = False
-        self._exec_success = False
+        self._plan_reason = ""
+        if execute:
+            self._exec_done = False
+            self._exec_success = False
 
         if self._target_joints is None and self._target_pose is not None:
             # Async IK: the ik_solution callback will fire the plan_request.
@@ -397,13 +504,10 @@ class MoveGroup(GripperRequests):
             self._ik_success = False
             self._ik_solution = None
             self._ik_message = ""
+            self._ik_reason = ""
             self._pending_pose_plan = True
             self._pending_request_id = None  # no plan is ours until the IK answers
-            self._node.send_output(
-                "ik_request",
-                pa.array(np.asarray(self._target_pose, dtype=np.float32),
-                         type=pa.float32()),
-            )
+            self._pose_ik_request = self._send_ik_request(self._target_pose)
             return
 
         if self._target_joints is None:
@@ -411,7 +515,7 @@ class MoveGroup(GripperRequests):
                 "No target set. Call set_joint_value_target() or "
                 "set_named_target() first."
             )
-        self._send_plan_request(execute=True)
+        self._send_plan_request(execute=execute)
 
     def go(self, joint_goal=None, wait=True, timeout=30.0):
         """Plan and execute motion to a joint-space goal.
@@ -448,6 +552,7 @@ class MoveGroup(GripperRequests):
         self._plan_success = False
         self._plan_trajectory = None
         self._plan_message = ""
+        self._plan_reason = ""
         self._exec_done = False
         self._exec_success = False
         # Increment exec count + send plan request (planner forwards trajectory
@@ -510,7 +615,8 @@ class MoveGroup(GripperRequests):
             values = self.get_current_joint_values()
         self._custom_poses[name] = np.asarray(values, dtype=float).copy()
 
-    # stop(wait=True, timeout=3.0) -> bool, estop(reason) and release(timeout) -> bool: see GateRequests.
+    # stop(wait=True, timeout=3.0) -> bool, estop(reason), release(timeout=3.0, wait=True) -> bool and
+    # gate_status(): see GateRequests.
     # stop() and estop() cancel every motion this group asked for before them (they carry cancel_through =
     # _last_request_id): a plan still in the planner (go(wait=False)) or a trajectory from execute() that has not
     # reached the executor never runs, even when it arrives after the stop was answered. The motion the group
@@ -565,9 +671,10 @@ class MoveGroup(GripperRequests):
         self._ik_success = False
         self._ik_solution = None
 
-        self._node.send_output("ik_request", pa.array(data, type=pa.float32()))
+        request = self._send_ik_request(data)
 
         if not self._poll_until(lambda: self._ik_done, timeout=timeout):
+            request.wanted = False  # its answer, should it still come, is not taken by a later request
             if not self._stopped:
                 print("[MoveGroup] IK timed out")
             return None
@@ -694,7 +801,7 @@ class MoveGroup(GripperRequests):
         if not trajectory:
             return
 
-        self._pending_pose_plan = False  # a pose motion still waiting for its IK is abandoned
+        self._abandon_pending_ik()  # a pose motion still waiting for its IK is abandoned
         traj_flat = np.array(trajectory, dtype=np.float32).flatten()
         rid = _next_request_id()
         self._last_request_id = rid
@@ -765,6 +872,24 @@ class MoveGroup(GripperRequests):
             print("[MoveGroup] Execution timed out")
             return False
         return self._exec_success
+
+    def plan_result(self) -> Optional[Tuple[bool, List[List[float]], str]]:
+        """The outcome of the last plan request, without waiting.
+
+        None while its IK or plan is pending, or when none was asked. ``(True, trajectory, "")`` once the plan
+        arrived; ``(False, [], reason)`` when it failed: the IK node's ``ik_status.reason`` (``"ik_no_solution"``
+        when it gave none), ``"plan_failed"`` (the planner failed) or ``"stopped"`` (stop() or estop() dropped it).
+        """
+        if not self._plan_done:
+            return None
+        if self._plan_success and self._plan_trajectory is not None:
+            return True, [np.asarray(wp, dtype=float).tolist() for wp in self._plan_trajectory], ""
+        return False, [], self._plan_reason or "plan_failed"
+
+    def execution_result(self) -> Optional[bool]:
+        """Whether the execution this group waits for succeeded, without waiting: None while it runs, or when
+        none was asked."""
+        return self._exec_success if self._exec_done else None
 
     # ==================== State queries ==================== #
 
