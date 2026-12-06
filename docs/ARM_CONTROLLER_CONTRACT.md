@@ -122,7 +122,7 @@ Adapter rules:
   [0, 1]), `estop_latched` (the command arrived while the adapter's estop is latched). `EndEffectorRefused` and
   `decode_end_effector` in `messages.py` implement the first three.
 - On `stop` and on `estop` the gripper holds where it is and never opens. A command still `moving` ends as
-  `state: "failed"` with X
+  `state: "failed"` with `fault: "stopped"` (on `stop`) or `fault: "estop"` (on `estop`).
 - A command that already ended (`reached`, `blocked`) keeps its state.
 - An arm fault alone leaves the gripper holding. A gripper hardware fault latches an estop with that reason.
 - The gripper is disabled after the arm is at rest at exit.
