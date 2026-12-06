@@ -15,6 +15,7 @@ SEEDS = {"home": [0.4, 0.2, 1.5, 0.4, -0.8, 1.5], "ready": [0.3, -0.1, -1.5, 0.1
 MOVES = [(0.05, 0, 0), (-0.05, 0, 0), (0, 0.05, 0), (0, -0.05, 0), (0, 0, 0.05), (0, 0, -0.05)]
 REF_READY = [0.0, 0.5, -0.5, 1.0]  # ref_arm's `ready`
 REF_MOVES = [(-0.02, 0, 0), (0, 0.02, 0), (0, -0.02, 0), (0, 0, -0.02)]
+UNREACHABLE = [(2.0, 0, 0), (-2.0, 0, 0), (0, 2.0, 0), (0, -2.0, 0), (0, 0, 2.0), (0, 0, -2.0)]  # 2 m from the base
 
 
 def angle(Ra, Rb):
@@ -75,11 +76,25 @@ def test_no_target_orientation_keeps_the_seed_rotation():
     np.testing.assert_allclose(target_rotation(request, seed_rotation), seed_rotation)
 
 
-def test_unreachable_target_fails(six_joint_description_env):
+@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("target", UNREACHABLE)
+def test_unreachable_target_fails(six_joint_description_env, seed, target):
+    # out of reach whatever the limits: ik_no_solution, even when the attempt ends with a joint on a limit
     solver = DLSIKSolver(load_config())
-    r = solver.solve(IKRequest(target_position=np.array([2.0, 0.0, 0.0]), seed_joints=np.array(SEEDS["home"])))
+    r = solver.solve(IKRequest(target_position=np.array(target), seed_joints=np.array(SEEDS[seed])))
     assert not r.success and r.reason == "ik_no_solution"
     assert r.error > 0.5
+
+
+def test_failed_solve_returns_joints_inside_the_limits(six_joint_description_env):
+    config = load_config()
+    lower, upper = config.JOINT_LOWER_LIMITS, config.JOINT_UPPER_LIMITS
+    r = DLSIKSolver(config).solve(IKRequest(target_position=np.array([0.0, 0.0, -2.0]),
+                                            seed_joints=np.array(SEEDS["ready"])))
+    q = r.joint_positions
+    assert not r.success
+    assert np.any(np.isclose(q, lower, rtol=0, atol=1e-9) | np.isclose(q, upper, rtol=0, atol=1e-9))  # pushed there
+    assert np.all(lower <= q) and np.all(q <= upper)
 
 
 def test_limits_reason(six_joint_description_env, tmp_path, monkeypatch):
@@ -114,6 +129,20 @@ def test_seed_past_limit_is_clamped(six_joint_description_env):
     assert r.success and r.reason == ""
     assert r.joint_positions[1] <= 2.0
     assert np.max(np.abs(r.joint_positions - clamped_seed)) <= 1e-3
+
+
+def test_small_move_from_a_seed_past_limit_succeeds(six_joint_description_env):
+    solver = DLSIKSolver(load_config())
+    clamped_seed = np.array(SEEDS["home"])
+    clamped_seed[1] = 2.0  # j2's upper limit
+    seed = clamped_seed.copy()
+    seed[1] = 2.0 + 0.03
+    target = solver.fk.compute_fk(clamped_seed)[0] + np.array([0.01, 0.0, 0.0])
+    r = solver.solve(IKRequest(target_position=target, seed_joints=seed))
+    p, _ = solver.fk.compute_fk(r.joint_positions)
+    assert r.success and r.reason == ""
+    assert r.joint_positions[1] <= 2.0
+    assert np.linalg.norm(p - target) <= 1e-3
 
 
 def _bad_request(bad):

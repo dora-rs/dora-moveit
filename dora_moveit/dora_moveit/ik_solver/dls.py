@@ -4,7 +4,10 @@ Chains of six or more joints solve the position and the orientation together (6-
 only when both are met. Shorter chains solve the position first and match the orientation with the joints the
 position leaves free (best effort, reported); they succeed on the position alone. A request without an orientation
 keeps the seed's. The solve starts from the seed clamped into the joint limits and moves in capped steps that are
-clamped into the limits, so a solution stays near the seed and never leaves the limits.
+clamped into the limits, so a solution stays near the seed and never leaves the limits. A solve stops early once
+the error it reduces (position and orientation, or the position alone on shorter chains) stops improving. A failed
+solve is tried again without the limits: the failure is ik_limits if that converges (the limits are what prevented
+a solution), ik_no_solution if not.
 """
 
 from typing import Optional
@@ -20,7 +23,8 @@ DAMPING = 0.01  # lambda of the damped pseudo-inverses
 MAX_STEP_RAD = 0.1  # largest change of any joint in one iteration
 JACOBIAN_DELTA = 1e-6  # rad, the numeric Jacobian's step
 NULL_SPACE_TOLERANCE = 1e-6  # singular values of the position Jacobian below this span its null space
-LIMIT_MARGIN = 1e-6  # rad, a joint this close to a limit is at it
+STALL_ITERATIONS = 30  # a solve stops when its error has not improved for this many iterations
+STALL_FRACTION = 0.01  # improving: going below the best error so far by at least this fraction of it
 ORIENTATION_LENGTHS = {"quaternion": 4, "rpy": 3}
 
 
@@ -73,8 +77,9 @@ class DLSIKSolver:
 
     ``solve`` returns IKResult with ``error`` the position error (m), ``orientation_error`` the angle (rad) of
     R_goal @ R^T, ``iterations`` the steps taken and ``reason`` "" on success, else "bad_request" (refused without
-    iterating: a target, seed or orientation that is not the right number of finite values), "ik_limits" (not
-    converged with a joint at a limit) or "ik_no_solution".
+    iterating: a target, seed or orientation that is not the right number of finite values), "ik_limits" (the same
+    solve without the joint limits converges) or "ik_no_solution". A failed result still holds joints inside the
+    limits.
     """
 
     def __init__(self, config=None):
@@ -100,24 +105,41 @@ class DLSIKSolver:
                             message=f"DLS IK refused the request: {problem}", orientation_error=float("inf"),
                             reason="bad_request")
 
-        q = self._clamp(seed)
-        R_goal = target_rotation(request, self.fk.compute_fk(q)[1])
+        q0 = self._clamp(seed)
+        R_goal = target_rotation(request, self.fk.compute_fk(q0)[1])
+        q, position_error, orientation_error, iterations = self._iterate(q0, target, R_goal, clamp=True)
+        if self._converged(position_error, orientation_error):
+            reason = ""
+        else:  # ik_limits only when the limits are what prevented a solution: without them it converges
+            _, unclamped_position_error, unclamped_orientation_error, _ = self._iterate(q0, target, R_goal, False)
+            reason = ("ik_limits" if self._converged(unclamped_position_error, unclamped_orientation_error)
+                      else "ik_no_solution")
+        return self._result(q, position_error, orientation_error, iterations, reason)
+
+    def _iterate(self, q: np.ndarray, target: np.ndarray, R_goal: np.ndarray, clamp: bool):
+        """Damped least squares steps from q: (q, position error, orientation error, steps taken)."""
         orient = True  # short chains: the step also matches the orientation, in the position's null space
-        previous_position_error = np.inf
+        previous_position_error = best_error = np.inf
+        last_improvement = 0
         for iteration in range(MAX_ITERATIONS + 1):
             p, R = self.fk.compute_fk(q)
             e_p, e_r = target - p, _rotvec(R_goal @ R.T)
             position_error, orientation_error = float(np.linalg.norm(e_p)), float(np.linalg.norm(e_r))
             if self._converged(position_error, orientation_error) or iteration == MAX_ITERATIONS:
                 break
+            task_error = np.hypot(position_error, orientation_error) if self.full_orientation else position_error
+            if task_error < best_error * (1.0 - STALL_FRACTION):
+                best_error, last_improvement = task_error, iteration
+            elif iteration - last_improvement >= STALL_ITERATIONS:
+                break  # stalled
             if not self.full_orientation and (position_error >= previous_position_error
                                               or iteration == MAX_ITERATIONS // 2):
                 orient = False  # it no longer lets the position converge: finish on the position alone
             previous_position_error = position_error
             dq = self._step(self._jacobian(q, p, R), e_p, e_r, orient)
             dq *= min(1.0, MAX_STEP_RAD / max(float(np.max(np.abs(dq))), 1e-12))
-            q = self._clamp(q + dq)
-        return self._result(q, position_error, orientation_error, iteration)
+            q = self._clamp(q + dq) if clamp else q + dq
+        return q, position_error, orientation_error, iteration
 
     def _request_problem(self, request: IKRequest, target, seed) -> str:
         if target is None:
@@ -163,13 +185,8 @@ class DLSIKSolver:
             dq = dq + N @ _damped_pinv(Jr @ N) @ (e_r - Jr @ dq)
         return dq
 
-    def _result(self, q: np.ndarray, position_error: float, orientation_error: float, iterations: int) -> IKResult:
-        if self._converged(position_error, orientation_error):
-            reason = ""
-        elif np.any((q <= self.joint_limits_lower + LIMIT_MARGIN) | (q >= self.joint_limits_upper - LIMIT_MARGIN)):
-            reason = "ik_limits"
-        else:
-            reason = "ik_no_solution"
+    def _result(self, q: np.ndarray, position_error: float, orientation_error: float, iterations: int,
+                reason: str) -> IKResult:
         outcome = f"failed ({reason})" if reason else "converged"
         message = (f"DLS IK {outcome}: position error {position_error * 1000:.2f} mm, "
                    f"orientation error {np.degrees(orientation_error):.2f} deg, {iterations} iterations")
