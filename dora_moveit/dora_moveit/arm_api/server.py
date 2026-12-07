@@ -24,10 +24,12 @@ from scipy.spatial.transform import Rotation
 
 from dora_moveit.arm_api import (
     APP_PORT_ENV,
+    ARRIVAL_TOLERANCE_ENV,
     DEFAULT_APP_PORT,
     DEFAULT_MOTION_TIMEOUT_S,
     DEFAULT_OPERATOR_PORT,
     END_EFFECTOR_ENV,
+    MANAGED_REASON,
     MAX_RELATIVE_STEP_M,
     MOTION_TIMEOUT_ENV,
     OPERATOR_PORT_ENV,
@@ -39,13 +41,15 @@ from dora_moveit.arm_api.motions import MotionBook, MotionRecord
 from dora_moveit.arm_api.plans import Box, chain_limits, parse_workspace, path_inside, plan_summary
 from dora_moveit.arm_api.wire import (
     COMMANDS,
+    GATED_CMDS,
     GRIPPER_CMDS,
     MOTION_CMDS,
     BadRequest,
     make_reply,
     parse_request,
 )
-from dora_moveit.controller.messages import EE_KINDS
+from dora_moveit.arm_exec import ARM_EXEC_CONFIG_ENV
+from dora_moveit.controller.messages import DEFAULTS, EE_KINDS
 from dora_moveit.description.arm import ArmDescription
 
 POSE_REACH_TOL_M = 0.01  # a move_pose plan must end with the tool point this close to the requested position
@@ -76,6 +80,8 @@ class ArmCommandConfig:
     workspace: Optional[Box] = None
     motion_timeout_s: float = DEFAULT_MOTION_TIMEOUT_S
     end_effector: Optional[str] = None
+    managed: bool = False  # ARM_EXEC_CONFIG is set: the operator port refuses motion verbs (arm-exec/2)
+    arrival_tolerance: float = DEFAULTS.arrival_tolerance  # rad; the executor's, written into the app's env
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "ArmCommandConfig":
@@ -98,7 +104,17 @@ class ArmCommandConfig:
         end_effector = (env.get(END_EFFECTOR_ENV) or "").strip() or None
         if end_effector is not None and end_effector not in EE_KINDS:
             raise ValueError(f"{END_EFFECTOR_ENV}={end_effector!r}: expected one of {EE_KINDS} or empty")
-        return cls(operator_port, app_port, workspace, timeout, end_effector)
+        arrival_text = (env.get(ARRIVAL_TOLERANCE_ENV) or "").strip()
+        arrival = DEFAULTS.arrival_tolerance
+        if arrival_text:
+            try:
+                arrival = float(arrival_text)
+            except ValueError:
+                arrival = math.nan
+            if not (math.isfinite(arrival) and arrival > 0):
+                raise ValueError(f"{ARRIVAL_TOLERANCE_ENV}={arrival_text!r}: expected a positive number of rad")
+        managed = bool((env.get(ARM_EXEC_CONFIG_ENV) or "").strip())
+        return cls(operator_port, app_port, workspace, timeout, end_effector, managed, arrival)
 
 
 # ------------------------------------------------------------------ driver and state
@@ -114,7 +130,7 @@ class Driver(Protocol):
     def plan_relative_path(self, dx, dy, dz, max_relative_step_m=0.10): ...
     def execute(self, trajectory, wait=True, timeout=30.0) -> bool: ...
     def execution_result(self) -> Optional[bool]: ...
-    def stop(self, wait: bool = True, timeout: float = 3.0) -> bool: ...
+    def stop(self, wait: bool = True, timeout: float = 3.0, id: Optional[str] = None) -> bool: ...
     def estop(self, reason: str) -> None: ...
     def release(self, timeout: float = 3.0, wait: bool = True) -> bool: ...
     def send_gripper(self, position: float, effort: Optional[float] = None) -> Optional[str]: ...
@@ -146,7 +162,11 @@ class ArmCommandState:
         self.instance_id = instance_id if instance_id is not None else str(uuid.uuid4())
         self.capabilities = build_capabilities(
             description, self.chain.name, config.end_effector, config.workspace, config.motion_timeout_s,
-            config.operator_port, config.app_port, self.instance_id)
+            config.operator_port, config.app_port, self.instance_id, managed=config.managed,
+            arrival_tolerance=config.arrival_tolerance)
+        self.arrival_tolerance = config.arrival_tolerance
+        self.exec_config = None  # the arm-exec/2 ArmExecConfig in managed mode (set by the node)
+        self.exec_server = None  # the arm-exec/2 ArmExecServer in managed mode (built by the node, before any request)
         self.stamps: Dict[str, float] = {}  # input id -> receive time (the caller's monotonic clock)
         self.wall = wall
         self.fk = fk if fk is not None else _default_fk()
@@ -318,20 +338,34 @@ def _arm_motion(state: ArmCommandState, req: dict, motion_id: str, now: float) -
     return make_reply(req, "ok", motion_id=motion_id)
 
 
-def _gripper_motion(state: ArmCommandState, req: dict, motion_id: str, now: float) -> dict:
-    cmd = req["cmd"]
-    if state.config.end_effector is None:
-        return _refused(req, "no_end_effector")
-    position = {"gripper_open": 1.0, "gripper_close": 0.0}.get(cmd)
+def _gripper_target(req: dict):
+    position = {"gripper_open": 1.0, "gripper_close": 0.0}.get(req["cmd"])
     if position is None:
         position = float(req["position"])
-    effort = req.get("effort")
+    return position, req.get("effort")
+
+
+def gripper_refusal(state: ArmCommandState, req: dict) -> Optional[str]:
+    """arm_api's parameter checks of a gripper verb: ``no_end_effector`` (none declared), ``bad_params`` (a
+    ``position`` or ``effort`` outside [0, 1]), or None when they pass."""
+    if state.config.end_effector is None:
+        return "no_end_effector"
+    position, effort = _gripper_target(req)
     if not 0.0 <= position <= 1.0 or (effort is not None and not 0.0 <= effort <= 1.0):
-        return _refused(req, "bad_params")
+        return "bad_params"
+    return None
+
+
+def _gripper_motion(state: ArmCommandState, req: dict, motion_id: str, now: float) -> dict:
+    reason = gripper_refusal(state, req)
+    if reason is not None:
+        return _refused(req, reason)
+    position, effort = _gripper_target(req)
     rid = state.driver.send_gripper(position, None if effort is None else float(effort))
     if rid is None:
         return _refused(req, state.driver.last_error or "refused")
-    state.book.add(MotionRecord(motion_id, cmd, "gripper", now, phase="executing", executed=True, handle=rid))
+    state.book.add(MotionRecord(motion_id, req["cmd"], "gripper", now, phase="executing", executed=True,
+                                handle=rid))
     return make_reply(req, "ok", motion_id=motion_id)
 
 
@@ -345,6 +379,8 @@ def _dispatch(req: dict, port_kind: str, state: ArmCommandState, now: float) -> 
     driver = state.driver
     if port_kind not in COMMANDS[cmd].ports:
         return make_reply(req, "not_allowed", f"{cmd} is accepted on the operator port only")
+    if state.config.managed and cmd in GATED_CMDS:
+        return make_reply(req, "not_allowed", MANAGED_REASON)
 
     if cmd == "capabilities":
         return make_reply(req, "ok", capabilities=copy.deepcopy(state.capabilities))
@@ -367,27 +403,46 @@ def _dispatch(req: dict, port_kind: str, state: ArmCommandState, now: float) -> 
         _settle_all(state, "CANCELED", "user")
         return make_reply(req, "ok")
 
-    gate = _fresh_gate(state, now)
-    if gate is None:
-        return make_reply(req, "gate_unknown", f"no gate_status in the last {STALE_S} s")
     if cmd == "release":
+        gate = _fresh_gate(state, now)
+        if gate is None:
+            return make_reply(req, "gate_unknown", f"no gate_status in the last {STALE_S} s")
         if gate.get("mode") == "external":
             return _refused(req, "external_gate")
         driver.release(wait=False)
         return make_reply(req, "ok")
+    return start_motion(state, req, now)  # every command left is a motion or gripper verb
 
-    if gate.get("latched") is True:  # every command left is a motion or gripper verb
+
+def motion_gate(state: ArmCommandState, req: dict, now: float) -> Optional[dict]:
+    """The gate checks of a motion or gripper verb, in arm_api's order: ``gate_unknown`` (no gate_status in the last
+    2.0 s), ``estop_active`` (the gate is latched), ``busy`` (a motion of that resource is active); None when they
+    pass."""
+    gate = _fresh_gate(state, now)
+    if gate is None:
+        return make_reply(req, "gate_unknown", f"no gate_status in the last {STALE_S} s")
+    if gate.get("latched") is True:
         return make_reply(req, "estop_active", str(gate.get("latch_reason") or "the gate is latched"))
-    resource = "arm" if cmd in MOTION_CMDS else "gripper"
+    resource = "arm" if req["cmd"] in MOTION_CMDS else "gripper"
     active = state.book.active(resource)
     if active is not None:
         return make_reply(req, "busy", f"{resource} motion {active.motion_id} is active")
+    return None
+
+
+def start_motion(state: ArmCommandState, req: dict, now: float) -> dict:
+    """Start one motion or gripper verb: the one path of the operator and app ports and of arm-exec/2. The gate
+    checks (``motion_gate``), the motion id (``duplicate_motion_id`` when the history has it), then the motion. A
+    record is added only once every driver call succeeded; a driver error propagates (the caller answers nothing)."""
+    refusal = motion_gate(state, req, now)
+    if refusal is not None:
+        return refusal
     motion_id = req.get("motion_id") or req.get("id")
     if motion_id is None:
         motion_id = state.book.new_default_id(int(round(state.wall() * 1000)))
     elif state.book.get(motion_id) is not None:
         return _refused(req, "duplicate_motion_id")
-    if cmd in GRIPPER_CMDS:
+    if req["cmd"] in GRIPPER_CMDS:
         return _gripper_motion(state, req, motion_id, now)
     return _arm_motion(state, req, motion_id, now)
 

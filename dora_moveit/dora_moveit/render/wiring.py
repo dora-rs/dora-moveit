@@ -4,7 +4,7 @@ and conformance L0 (``static.safety_wiring``, ``static.render``). Pure functions
 
 from __future__ import annotations
 
-from typing import List, Mapping, Tuple
+from typing import Any, List, Mapping, Tuple
 
 from dora_moveit.render.merge import BACKBONE_IDS, CONTRACT_COMMAND_PORTS
 
@@ -15,7 +15,10 @@ ARM_FORBIDDEN_SOURCES = tuple(i for i in BACKBONE_IDS if i not in ("arm", "arm_g
 EXECUTOR_OUT = ("setpoint_out", "trajectory_out")
 
 
-def split_source(src: str) -> Tuple[str, str]:
+def split_source(src: Any) -> Tuple[str, str]:
+    """``(node, output)`` of an input's source: a ``node/output`` string or the long form ``{source: ...}``."""
+    if isinstance(src, Mapping):
+        src = src.get("source", "")
     node, _, out = str(src).partition("/")
     return node, out
 

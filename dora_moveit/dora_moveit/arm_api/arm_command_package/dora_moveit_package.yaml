@@ -13,9 +13,10 @@ provides:
     arm_command:
       module: dora_moveit.nodes.arm_command
       uses: [move_group]
-      inputs: {tick: dora/timer/millis/50}
+      inputs: {tick: dora/timer/millis/50, arm_status: arm/arm_status}
       vars:
         ARM_API_OPERATOR_PORT: {default: "9988"}
         ARM_API_APP_PORT: {default: "9989"}        # "off" disables the app port
         ARM_COMMAND_WORKSPACE: {default: ""}        # "" = no box; xmin,ymin,zmin,xmax,ymax,zmax (m, base frame)
         ARM_COMMAND_MOTION_TIMEOUT_S: {default: "30"}
+        ARM_EXEC_CONFIG: {default: ""}              # "" = standalone; a file path = managed mode (arm-exec/2)

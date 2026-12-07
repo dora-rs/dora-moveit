@@ -7,7 +7,7 @@ from typing import Optional
 
 from dora_moveit.arm_api import API_NAME, API_VERSION, MAX_RELATIVE_STEP_M
 from dora_moveit.arm_api.plans import Box
-from dora_moveit.arm_api.wire import COMMANDS, GRIPPER_CMDS
+from dora_moveit.arm_api.wire import COMMANDS, GATED_CMDS, GRIPPER_CMDS
 from dora_moveit.controller.messages import DEFAULTS
 from dora_moveit.description.arm import ArmDescription, Chain
 
@@ -49,7 +49,10 @@ def description_sha256(desc: ArmDescription, config: dict) -> str:
 
 def build_capabilities(desc: ArmDescription, chain_name: str, end_effector: Optional[str],
                        workspace: Optional[Box], motion_timeout_s: float, operator_port: int,
-                       app_port: Optional[int], instance_id: str) -> dict:
+                       app_port: Optional[int], instance_id: str, managed: bool = False,
+                       arrival_tolerance: Optional[float] = None) -> dict:
+    """``managed``: the motion verbs list no port (arm-exec/2 is their only door). ``arrival_tolerance`` replaces
+    the contract default in ``tolerances`` (the executor's value)."""
     has_gripper = end_effector is not None
     ee = {"kind": end_effector} if has_gripper else None
     limits = {
@@ -58,7 +61,10 @@ def build_capabilities(desc: ArmDescription, chain_name: str, end_effector: Opti
         "motion_timeout_s": float(motion_timeout_s),
     }
     tolerances = {k: float(v) for k, v in dataclasses.asdict(DEFAULTS).items()}
-    commands = {name: {"ports": list(spec.ports), "params": dict(spec.params)}
+    if arrival_tolerance is not None:
+        tolerances["arrival_tolerance"] = float(arrival_tolerance)
+    commands = {name: {"ports": [] if managed and name in GATED_CMDS else list(spec.ports),
+                       "params": dict(spec.params)}
                 for name, spec in COMMANDS.items() if has_gripper or name not in GRIPPER_CMDS}
     return {
         "api": API_NAME,

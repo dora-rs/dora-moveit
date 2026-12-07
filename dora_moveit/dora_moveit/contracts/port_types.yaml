@@ -155,7 +155,7 @@ types:
   - name: arm_status/v1
     encoding: uint8[] json
     producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
-    consumers: [safety.arm_gate, trajectory_execution.trajectory_executor]
+    consumers: [safety.arm_gate, trajectory_execution.trajectory_executor, nodes.arm_command]
     note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault, end_effector,
       [seq, stamp_mono_ns, source_instance, boot_id, stamp_uncertainty_ns]}; the optional source stamp (contract 1.2) is
       all or nothing, and a stamped status's stop carries stamp_mono_ns; end_effector only for an adapter with a gripper: {kind, position, target, id, state, fault}; on change, else at least every 0.2 s"

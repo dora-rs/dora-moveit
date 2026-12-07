@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import yaml
 
 import dora_moveit
-from dora_moveit.arm_api import END_EFFECTOR_ENV
+from dora_moveit.arm_api import ARRIVAL_TOLERANCE_ENV, END_EFFECTOR_ENV
 from dora_moveit.description.arm import DescriptionError
 from dora_moveit.description.package import MANIFEST_FILE, App, Package, PackageError
 from dora_moveit.description.versions import CONTRACTS_ENV, VersionError, contracts_dir
@@ -88,6 +88,15 @@ MOVE_GROUP_OUTPUTS = ["plan_request", "ik_request", "scene_command", "stop_reque
 # What any other app reads; it sends nothing to the core.
 PLAIN_APP_INPUTS: Dict[str, str] = {"arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"}
 ADAPTER_OUTPUTS = ["arm_joint_state", "arm_status"]
+# arm-exec/2 seq-checks both arm streams, and with dora's default queue of 10 a dropped message would read as a
+# sequence gap: the app's inputs from these sources are written in the long form with this queue size.
+ARM_STREAM_QUEUE_SOURCES = ("arm/arm_joint_state", "arm/arm_status")
+ARM_STREAM_QUEUE_SIZE = 100
+# Never queue_policy: backpressure here. In dora 1.1 that pins the adapter's output to the daemon path, where a
+# consumer whose queue is full holds the adapter's send_output (dora-daemon: up to 60 s): an app above the adapter
+# (arm_command included) must never stall the arm's control loop. The cost: dora's direct zenoh path can drop a
+# message under congestion, which the stamps show as a gap; arm_command's evidence then answers BACKEND_UNCONFIRMED
+# SEQ_GAP (never a positive), and the gateway revokes again for a fresh window (docs/ARM_EXEC.md).
 # What MoveGroup sends to the gate when the adapter declares an end effector (manifest 1.2).
 MOVE_GROUP_GRIPPER_OUTPUT = "end_effector_request"
 
@@ -439,6 +448,9 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
             if CONFIG_MODULE_ENV in names:
                 raise RenderError(f"{p_man}: {p_where}.{where}.{CONFIG_MODULE_ENV}: set (empty) by the renderer for "
                                   f"an app with uses: [move_group]; MoveGroup reads ROBOT_DESCRIPTION")
+            if ARRIVAL_TOLERANCE_ENV in names:
+                raise RenderError(f"{p_man}: {p_where}.{where}.{ARRIVAL_TOLERANCE_ENV}: set by the renderer to the "
+                                  f"executor's arrival tolerance")
             if END_EFFECTOR_ENV in names:
                 raise RenderError(f"{p_man}: {p_where}.{where}.{END_EFFECTOR_ENV}: set by the renderer from the "
                                   f"adapter's end_effector declaration")
@@ -468,6 +480,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
     # ---- the core backbone
     mg = "move_group" in app.uses
     core: List[dict] = []
+    executor_env: Dict[str, str] = {}
     if full:
         setpoint = adapter.mode == "setpoint"
 
@@ -521,6 +534,8 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
             raise RenderError(f"{p_man}: {p_where}.inputs.{key}: the core wires this input "
                               f"({app_inputs[key]}); choose another name")
         app_inputs[key] = src
+    app_inputs = {k: ({"source": v, "queue_size": ARM_STREAM_QUEUE_SIZE} if v in ARM_STREAM_QUEUE_SOURCES else v)
+                  for k, v in app_inputs.items()}
     app_node = {"id": "app",
                 **_run_target(app.path, app.module, expand(app.args, p_pkg, p_man, f"{p_where}.args"), python),
                 "inputs": app_inputs}
@@ -530,6 +545,7 @@ def render_flow(packages: Sequence[Package], req: FlowRequest, workspace: Path, 
     # shell cannot make it fail (both set) or change its config.
     app_node["env"] = {"ROBOT_DESCRIPTION": desc, **({CONFIG_MODULE_ENV: ""} if mg else {}),
                        **({END_EFFECTOR_ENV: adapter.end_effector} if mg and gripper else {}),
+                       **({ARRIVAL_TOLERANCE_ENV: executor_env["ARRIVAL_TOLERANCE"]} if mg else {}),
                        **{k: expand(v, p_pkg, p_man, f"{p_where}.env.{k}") for k, v in app.env.items()},
                        **{k: expand(v, p_pkg, p_man, f"{p_where}.vars.{k}") for k, v in var_values.items()}}
 

@@ -126,7 +126,8 @@ def test_setpoint_flow_with_move_group_matches_reference_wiring(tmp_path):
                                  "cartesian_trajectory": "app/cartesian_trajectory",
                                  "tick": "dora/timer/millis/20"},
                                 ["setpoint_out", "execution_status"]),
-        "app": ({"arm_joint_state": "arm/arm_joint_state", "gate_status": "arm_gate/gate_status",
+        "app": ({"arm_joint_state": {"source": "arm/arm_joint_state", "queue_size": 100},
+                 "gate_status": "arm_gate/gate_status",
                  "plan_status": "planner/plan_status", "trajectory": "planner/trajectory",
                  "execution_status": "trajectory_executor/execution_status", "ik_solution": "ik_solver/ik_solution",
                  "ik_status": "ik_solver/ik_status", "command_result": "planning_scene/command_result"},
@@ -166,10 +167,12 @@ def test_planner_from_request(ref_pkg, tmp_path):
 
 def test_app_without_uses_reads_only_the_arm(ref_pkg, tmp_path):
     nodes = nodes_of(render_flow([ref_pkg], request_from_preset([ref_pkg], "ref_fake"), tmp_path))
-    assert nodes["app"]["inputs"] == {"arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"}
+    assert nodes["app"]["inputs"] == {"arm_joint_state": {"source": "arm/arm_joint_state", "queue_size": 100},
+                                      "arm_status": {"source": "arm/arm_status", "queue_size": 100}}
     assert not nodes["app"].get("outputs")
     # nothing in the flow reads an app output that does not exist
-    assert not [(nid, k) for nid, n in nodes.items() for k, v in n.get("inputs", {}).items() if v.startswith("app/")]
+    assert not [(nid, k) for nid, n in nodes.items() for k, v in n.get("inputs", {}).items()
+                if str(v["source"] if isinstance(v, dict) else v).startswith("app/")]
 
 
 # ------------------------------------------------------------------------------------------------ env
@@ -335,7 +338,8 @@ def test_read_flow_has_no_command_ports(ref_pkg, tmp_path):
     assert list(nodes) == ["arm", "app"]
     assert nodes["arm"]["inputs"] == {"tick": "dora/timer/millis/20"}
     assert not set(nodes["arm"]["inputs"]) & set(CONTRACT_COMMAND_PORTS)
-    assert nodes["app"]["inputs"] == {"arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"}
+    assert nodes["app"]["inputs"] == {"arm_joint_state": {"source": "arm/arm_joint_state", "queue_size": 100},
+                                      "arm_status": {"source": "arm/arm_status", "queue_size": 100}}
     assert not [o for n in nodes.values() for o in n.get("outputs", []) if o in CONTRACT_COMMAND_PORTS]
     assert "ARM_CONTROLLER_MODE" not in r.text
 
@@ -779,3 +783,81 @@ def test_arm_command_app_on_the_reference_arm(tmp_path):
     assert (fake["env"]["ARM_API_OPERATOR_PORT"], fake["env"]["ARM_API_APP_PORT"]) == ("9988", "off")
     sim = nodes_of(render_flow(pkgs, FlowRequest(adapter="ref_sim", app="arm_command"), tmp_path / "ws"))["app"]
     assert "DORA_MOVEIT_END_EFFECTOR" not in sim["env"] and sim["env"]["ARM_COMMAND_MOTION_TIMEOUT_S"] == "30"
+
+
+# ------------------------------------------------------------------------------------------------ arm-exec/2 plumbing
+
+
+def test_move_group_app_gets_the_executors_arrival_tolerance(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["adapters"]["ref_fake"].update(
+        tolerances={"arrival_tolerance": 0.04}))
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws"))
+    assert nodes["app"]["env"]["ARRIVAL_TOLERANCE"] == nodes["trajectory_executor"]["env"]["ARRIVAL_TOLERANCE"] == "0.04"
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws2"))
+    assert nodes["app"]["env"]["ARRIVAL_TOLERANCE"] == "0.04"
+    nodes = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws3",
+                                 extra_tolerances={"arrival_tolerance": 0.05}))
+    assert nodes["app"]["env"]["ARRIVAL_TOLERANCE"] == nodes["trajectory_executor"]["env"]["ARRIVAL_TOLERANCE"] == "0.05"
+
+
+def test_plain_app_has_no_arrival_tolerance(ref_pkg, tmp_path):
+    nodes = nodes_of(render_flow([ref_pkg], request_from_preset([ref_pkg], "ref_fake"), tmp_path))
+    assert "ARRIVAL_TOLERANCE" not in nodes["app"]["env"]
+
+
+def test_package_may_not_set_arrival_tolerance_on_a_move_group_app(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"]["vars"].update(
+        ARRIVAL_TOLERANCE={"default": "0.1"}))
+    with pytest.raises(RenderError, match="ARRIVAL_TOLERANCE"):
+        render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+
+
+def test_app_arm_streams_get_a_queue_of_100(tmp_path):
+    pkg = copy_pkg(tmp_path)
+    r = render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws")
+    nodes = nodes_of(r)
+    assert nodes["app"]["inputs"]["arm_joint_state"] == {"source": "arm/arm_joint_state", "queue_size": 100}
+    assert nodes["app"]["inputs"]["gate_status"] == "arm_gate/gate_status"
+    # the core nodes keep plain strings
+    assert nodes["planning_scene"]["inputs"]["robot_state"] == "arm/arm_joint_state"
+    assert nodes["trajectory_executor"]["inputs"]["arm_status"] == "arm/arm_status"
+    assert "queue_size: 100" in r.text
+
+
+def test_plain_app_arm_streams_get_a_queue_of_100(ref_pkg, tmp_path):
+    nodes = nodes_of(render_flow([ref_pkg], request_from_preset([ref_pkg], "ref_fake"), tmp_path))
+    assert nodes["app"]["inputs"] == {
+        "arm_joint_state": {"source": "arm/arm_joint_state", "queue_size": 100},
+        "arm_status": {"source": "arm/arm_status", "queue_size": 100}}
+
+
+def test_arm_status_manifest_input_is_keyed_on_the_source(tmp_path):
+    pkg = copy_pkg(tmp_path, lambda d: d["provides"]["apps"]["moves"].update(
+        inputs={"status": "arm/arm_status", "other": "dora/timer/millis/50"}))
+    inputs = nodes_of(render_flow([pkg], request_from_preset([pkg], "ref_moves"), tmp_path / "ws"))["app"]["inputs"]
+    assert inputs["status"] == {"source": "arm/arm_status", "queue_size": 100}
+    assert inputs["other"] == "dora/timer/millis/50"
+
+
+def test_builtin_arm_command_flow_wires_arm_status_and_arrival_tolerance(ref_pkg, tmp_path):
+    from dora_moveit.arm_api import ARM_COMMAND_PACKAGE
+
+    cmd = load_package(ARM_COMMAND_PACKAGE)
+    r = render_flow([ref_pkg, cmd], FlowRequest(adapter="ref_fake", app="arm_command"), tmp_path)
+    nodes = nodes_of(r)
+    assert nodes["app"]["inputs"]["arm_status"] == {"source": "arm/arm_status", "queue_size": 100}
+    assert nodes["app"]["inputs"]["arm_joint_state"] == {"source": "arm/arm_joint_state", "queue_size": 100}
+    assert nodes["app"]["env"]["ARRIVAL_TOLERANCE"] == nodes["trajectory_executor"]["env"]["ARRIVAL_TOLERANCE"]
+
+
+def test_arm_command_never_holds_the_adapter_with_backpressure(ref_pkg, tmp_path):
+    # in dora 1.1 a queue_policy: backpressure input holds its producer's send_output while its queue is full (up
+    # to 60 s): an app above the adapter must never stall the arm's control loop (ARM_STREAM_QUEUE_SIZE)
+    from dora_moveit.arm_api import ARM_COMMAND_PACKAGE
+
+    for adapter in ("ref_fake", "ref_sim"):
+        r = render_flow([ref_pkg, load_package(ARM_COMMAND_PACKAGE)], FlowRequest(adapter=adapter, app="arm_command"),
+                        tmp_path / adapter)
+        for node in r.dataflow["nodes"]:
+            for spec in (node.get("inputs") or {}).values():
+                assert not (isinstance(spec, dict) and "queue_policy" in spec), (adapter, node["id"], spec)

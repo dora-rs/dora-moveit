@@ -35,3 +35,8 @@ interfaces:
     owner: dora-moveit
     doc: docs/ARM_API.md
     fingerprint: null
+  arm_exec:                        # arm-exec/2: arm_command's token-authenticated loopback protocol for a robot gateway
+    version: "2.0"                 # (schema and test vectors, copied byte for byte by the gateway: SHA-256 pinned)
+    owner: dora-moveit
+    doc: docs/ARM_EXEC.md
+    fingerprint: "e26df3702934be77"

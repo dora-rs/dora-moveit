@@ -151,6 +151,12 @@ dora-moveit-render --package <arm package> --package builtin:arm_command --works
 | `ARM_API_APP_PORT` | `9989` | The app port; `off` disables it. |
 | `ARM_COMMAND_WORKSPACE` | empty | Optional box `xmin,ymin,zmin,xmax,ymax,zmax` (m, base frame) every planned tool point must stay in; empty means no box. |
 | `ARM_COMMAND_MOTION_TIMEOUT_S` | `30` | A motion that has not ended by then is stopped and ends `ABORTED` (`timeout`). |
+| `ARM_EXEC_CONFIG` | empty | Empty: standalone. A file path: managed mode for arm-exec/2 (docs/ARM_API.md, "Managed mode (arm-exec/2)"). |
+| `ARRIVAL_TOLERANCE` | `0.02` | rad; set by the renderer to the executor's value for every `uses: [move_group]` app (a package may not set it) and reported as `capabilities.tolerances.arrival_tolerance`. |
+
+The renderer wires the app's `arm_joint_state` and `arm_status` inputs (any app) in the long form `{source: ...,
+queue_size: 100}`: arm-exec/2 checks the sequence numbers of both streams, and dora's default queue of 10 could drop
+a message, which would read as a gap.
 
 The gripper commands are served only when the adapter declares a gripper (`end_effector`): the renderer then tells
 the app through `DORA_MOVEIT_END_EFFECTOR=gripper`. The operator port belongs to the people at the robot (it can

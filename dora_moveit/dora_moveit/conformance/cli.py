@@ -36,6 +36,17 @@ It is separate from the levels. Prints one line ``<PASS|FAIL|SKIP> <id> <detail>
 (no FAIL) or ``arm_api: FAIL``; exit 0 / 1, 2 for a usage error or dora not found, 130 interrupted. The report is
 ``<work>/arm_api/report.json`` (``--work`` defaults to ``<workspace>/conformance/<arm>``); ports not given are free
 loopback ports.
+
+    dora-moveit-check arm-exec --package DIR [--package DIR ...] --arm ARM --workspace DIR
+                               --health-ttl-ns N --lease-ttl-ns N [--port N] [--operator-port N]
+
+runs arm-exec/2 (docs/ARM_EXEC.md) end to end on the arm's fake adapter: ``arm_command`` in managed mode, driven over
+the wire as a gateway would (``arm_exec/suite.py``), every reply checked against the packaged schema. The two TTLs
+are written into the ``ARM_EXEC_CONFIG`` the suite makes and have no default (they are the operator's safety
+values; pass synthetic ones). Prints one line ``<PASS|FAIL|SKIP> <id> <detail>`` per step, then ``arm_exec: PASS``
+(no FAIL, at least one step ran) or ``arm_exec: FAIL``; exit 0 / 1, 2 for a usage error or dora not found, 130
+interrupted. The report is ``<workspace>/conformance/<arm>/arm_exec/report.json``; ports not given are free loopback
+ports.
 """
 
 from __future__ import annotations
@@ -52,6 +63,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from dora_moveit.conformance.arm_api.checks import MOTION_IDS  # noqa: E402
 from dora_moveit.conformance.arm_api.suite import run_arm_api  # noqa: E402
 from dora_moveit.conformance.arm_check.report import Check, level_of, write_report  # noqa: E402
+from dora_moveit.conformance.arm_exec.checks import MIN_TTL_NS, STEP_IDS  # noqa: E402
+from dora_moveit.conformance.arm_exec.suite import run_arm_exec  # noqa: E402
 from dora_moveit.conformance.arm_check.static_checks import CoreSnapshot, core_untouched, run_static_detailed  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import UsageError as L1UsageError  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import run_l1  # noqa: E402
@@ -237,6 +250,47 @@ def cmd_arm_api(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+U64_MAX = 18446744073709551615
+
+
+def _ttl_ns(flag: str, text: str) -> int:
+    """A TTL from the command line: a whole number of nanoseconds, at least ``MIN_TTL_NS`` (the suite keeps health
+    and leases alive over a 50 ms tick); there is no default."""
+    if not (text.isascii() and text.isdigit()) or int(text) > U64_MAX:
+        raise UsageError(f"{flag} {text!r}: expected a whole number of nanoseconds")
+    value = int(text)
+    if value < MIN_TTL_NS:
+        raise UsageError(f"{flag} {value}: the suite needs at least {MIN_TTL_NS} ns (it renews and pulses several "
+                         f"times per TTL over a 50 ms tick)")
+    return value
+
+
+def cmd_arm_exec(args: argparse.Namespace) -> int:
+    for flag, port in (("--port", args.port), ("--operator-port", args.operator_port)):
+        if port is not None and not 0 < port <= 65535:
+            raise UsageError(f"{flag} {port}: expected a port in 1-65535")
+    if args.port is not None and args.port == args.operator_port:
+        raise UsageError(f"--port and --operator-port are both {args.port}; they must differ")
+    health = _ttl_ns("--health-ttl-ns", args.health_ttl_ns)
+    lease = _ttl_ns("--lease-ttl-ns", args.lease_ttl_ns)
+    workspace = Path(args.workspace).resolve()
+    work = workspace / "conformance" / args.arm
+    packages: List[Path] = [resolve_package_arg(p) for p in args.package]
+    try:
+        report = run_arm_exec(packages, args.arm, workspace, work, args.port, args.operator_port, health, lease,
+                              log=lambda s: print(s, flush=True))
+    except L1UsageError as exc:
+        raise UsageError(f"arm-exec: {exc}") from None
+    for c in report["checks"]:
+        _say(Check(c["id"], c["status"], c["detail"]))
+    failed = any(c["status"] == "FAIL" for c in report["checks"])
+    if not any(c["id"] in STEP_IDS and c["status"] != "SKIP" for c in report["checks"]):
+        print(f"no step ran: all {len(STEP_IDS)} are SKIP, so arm-exec/2 was not tried on this arm", flush=True)
+        failed = True
+    print(f"arm_exec: {'FAIL' if failed else 'PASS'}", flush=True)
+    return 1 if failed else 0
+
+
 def _package_name(path: Path) -> Optional[str]:
     try:
         from dora_moveit.description.package import load_package
@@ -265,9 +319,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     a.add_argument("--work", metavar="DIR", help="default <workspace>/conformance/<arm>")
     a.add_argument("--operator-port", type=int, metavar="N", help="default: a free loopback port")
     a.add_argument("--app-port", type=int, metavar="N", help="default: a free loopback port")
+    x = sub.add_parser("arm-exec", help="run arm-exec/2 end to end on the arm's fake adapter (arm_command in managed "
+                                        "mode)")
+    x.add_argument("--package", action="append", required=True, metavar="DIR",
+                   help="a package root or builtin:<name> (repeatable); builtin:arm_command is added when absent")
+    x.add_argument("--arm", required=True, help="the arm to check (a name in a package's provides.arms)")
+    x.add_argument("--workspace", required=True, metavar="DIR")
+    x.add_argument("--health-ttl-ns", required=True, metavar="N",
+                   help="health_max_ttl_ns of the config (no default: pass a synthetic value)")
+    x.add_argument("--lease-ttl-ns", required=True, metavar="N",
+                   help="lease_max_ttl_ns of the config (no default: pass a synthetic value)")
+    x.add_argument("--port", type=int, metavar="N", help="the arm-exec/2 port; default: a free loopback port")
+    x.add_argument("--operator-port", type=int, metavar="N", help="default: a free loopback port")
     args = p.parse_args(argv)
+    commands = {"arm-api": cmd_arm_api, "arm-exec": cmd_arm_exec, "check": cmd_check}
     try:
-        return cmd_arm_api(args) if args.command == "arm-api" else cmd_check(args)
+        return commands[args.command](args)
     except (UsageError, PackageError) as exc:
         print(f"dora-moveit-check: {exc}", file=sys.stderr)
         return 2

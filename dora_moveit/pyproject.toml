@@ -32,6 +32,10 @@ include = ["dora_moveit*"]
 [tool.setuptools.package-data]
 dora_moveit = [
     "contracts/*.yaml",
+    "contracts/*.json",
+    "contracts/*.sha256",
+    "contracts/test_vectors/*.json",
+    "contracts/test_vectors/*.sha256",
     "conformance/ref_arm_package/*.yaml",
     "conformance/ref_arm_package/arms/*.yaml",
     "conformance/ref_arm_package/sim/*.xml",
