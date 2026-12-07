@@ -1,0 +1,173 @@
+"""The published arm-exec/2 schema, test vectors and SHA-256 files (what the SDK copies byte for byte)."""
+
+import hashlib
+import json
+import subprocess
+import sys
+
+import pytest
+
+from dora_moveit.arm_exec import SCHEMA_PATH, VECTORS_PATH
+from dora_moveit.arm_exec.codec import WireError, canonical, load_schema, parse_strict
+from dora_moveit.description.versions import fingerprint, load_versions
+
+REPO = SCHEMA_PATH.parents[3]
+TOOL = REPO / "tools" / "arm_exec_vectors.py"
+
+SCHEMA = load_schema(SCHEMA_PATH)
+VECTORS = json.loads(VECTORS_PATH.read_text(encoding="utf-8")) if VECTORS_PATH.exists() else []
+
+R54_NAMES = {
+    "describe", "describe-no-fence-cap",
+    "lookup-arm-executed-measured", "lookup-arm-plan-only", "lookup-arm-plan-only-with-measured",
+    "lookup-gripper-reached", "lookup-gripper-blocked", "lookup-gripper-plan-only",
+    "lookup-gripper-plan-only-with-measured", "lookup-gripper-executed-without-measured",
+    "lookup-aborted-lease-expired", "lookup-canceled",
+    "lookup-measured-out-of-tolerance", "lookup-measured-names-differ", "lookup-executed-without-measured",
+    "evidence-positive-arm", "evidence-positive-arm-gripper", "evidence-stop-before-fence",
+    "reply-evidence-seq-gap", "reply-evidence-adapter-1-1", "reply-evidence-stop-not-confirmed",
+    "fence-ack-retire", "fence-ack-revoke", "fence-ack-retire-with-revoke-receipt", "fence-ack-seq-mismatch",
+    "reply-fence-superseded",
+    "rearm-attempt", "rearm-deadlines-not-increasing",
+    "health-pulse",
+    "request", "request-extra-key", "request-token-too-long", "reply-generic-error",
+    "binding-arm", "binding-arm-gripper", "binding-gripper-only",
+    # T2b adds the dispatch-<kind> vectors (one per Motion variant).
+}
+BAD_SEQ = ["0", "00", "01", "-1", "1.0", "1 "]
+INVALID = {
+    "describe-no-fence-cap", "lookup-arm-plan-only-with-measured", "lookup-gripper-plan-only-with-measured",
+    "lookup-gripper-executed-without-measured", "lookup-measured-out-of-tolerance",
+    "lookup-measured-names-differ", "lookup-executed-without-measured", "evidence-stop-before-fence",
+    "fence-ack-retire-with-revoke-receipt", "fence-ack-seq-mismatch", "rearm-deadlines-not-increasing",
+    "request-extra-key", "request-token-too-long", "binding-gripper-only",
+}
+ERROR_DETAILS = {
+    "reply-evidence-seq-gap": ("BACKEND_UNCONFIRMED", "SEQ_GAP"),
+    "reply-evidence-adapter-1-1": ("BACKEND_UNCONFIRMED", "UNSTAMPED"),
+    "reply-evidence-stop-not-confirmed": ("STOP_PENDING", None),
+}
+
+
+def _verdict(vec):
+    try:
+        value = parse_strict(vec["raw"].encode("utf-8"))
+        SCHEMA.validate(vec["kind"], value)
+        return True, value
+    except WireError:
+        return False, None
+
+
+@pytest.mark.parametrize("vec", VECTORS, ids=lambda v: f"{v['kind']}:{v['name']}")
+def test_vector_validates_as_declared(vec):
+    ok, value = _verdict(vec)
+    assert ok == vec["valid"]
+    if vec["valid"]:
+        assert vec["canonical"] == canonical(value)
+    else:
+        assert "canonical" not in vec
+
+
+def test_vector_names_unique_and_complete():
+    names = [v["name"] for v in VECTORS]
+    assert len(names) == len(set(names))
+    assert R54_NAMES <= set(names)
+    for seq in BAD_SEQ:
+        assert f"health-pulse-bad-seq-{seq!r}" in names
+
+
+def test_declared_invalid_vectors():
+    invalid = {v["name"] for v in VECTORS if not v["valid"]}
+    assert INVALID <= invalid
+    assert {v["name"]: v["valid"] for v in VECTORS if v["name"] in R54_NAMES} == {
+        n: n not in INVALID for n in R54_NAMES}
+    for seq in BAD_SEQ:
+        assert f"health-pulse-bad-seq-{seq!r}" in invalid
+
+
+def test_every_kind_has_a_valid_vector():
+    covered = {v["kind"] for v in VECTORS if v["valid"]}
+    assert set(SCHEMA.defs) - covered == set()
+
+
+@pytest.mark.parametrize("name,expect", sorted(ERROR_DETAILS.items()))
+def test_evidence_error_replies(name, expect):
+    vec = next(v for v in VECTORS if v["name"] == name)
+    error = json.loads(vec["raw"])["error"]
+    assert (error["code"], error.get("detail")) == expect
+
+
+def test_schema_has_no_dispatch_kinds_yet():
+    assert "Motion" not in SCHEMA.defs and "DispatchParams" not in SCHEMA.defs
+
+
+def test_schema_kinds_of_the_brief():
+    assert {
+        "Binding", "SourceTime", "HealthPulse", "LookupParams", "RenewParams", "CancelParams", "EvidenceParams",
+        "FenceRequest", "FenceAck", "FenceSuperseded", "RearmAttempt", "RearmParams", "RearmResult", "Plan",
+        "Measured", "GripperMeasured", "MotionRecord", "SystemRole", "JointRole", "GripperRole", "StopEnvelope",
+        "Describe", "StateValue", "ArmError", "ArmRequest", "ArmReply", "EmptyParams",
+    } <= set(SCHEMA.defs)
+
+
+def _resolve(spec, dotted):
+    """Walk a check path through required ``fields`` only (in every ``one_of`` alternative): an optional field
+    inside a check is a schema bug."""
+    specs = [spec]
+    for part in dotted.split("."):
+        nxt = []
+        for sp in specs:
+            for leaf in _leaves(sp):
+                assert part in leaf.get("fields", {}), f"check path {dotted!r}: {part!r} is not a required field"
+                nxt.append(leaf["fields"][part])
+        specs = nxt
+
+
+def _leaves(spec):
+    if "ref" in spec:
+        yield from _leaves(SCHEMA.defs[spec["ref"]])
+    elif "one_of" in spec:
+        for alt in spec["one_of"]:
+            yield from _leaves(alt)
+    else:
+        yield spec
+
+
+def _specs(spec):
+    yield spec
+    for alt in spec.get("one_of", ()):
+        yield from _specs(alt)
+    for group in ("fields", "optional"):
+        for sub in spec.get(group, {}).values():
+            yield from _specs(sub)
+    for key in ("map", "list"):
+        if key in spec:
+            yield from _specs(spec[key])
+
+
+def test_no_optional_field_inside_a_check():
+    n = 0
+    for spec in (s for top in SCHEMA.defs.values() for s in _specs(top)):
+        for check in spec.get("checks", ()):
+            n += 1
+            for path in check[1:]:
+                _resolve(spec, path)
+    assert n > 10
+
+
+@pytest.mark.parametrize("path", [SCHEMA_PATH, VECTORS_PATH], ids=lambda p: p.name)
+def test_sha256_files_match(path):
+    sha = path.with_name(path.name + ".sha256")
+    assert sha.read_text(encoding="ascii") == f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+
+
+def test_generator_check_passes():
+    done = subprocess.run([sys.executable, str(TOOL), "--check"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_versions_entry():
+    entry = load_versions()["arm_exec"]
+    assert entry.version == (2, 0) and entry.owner == "dora-moveit" and entry.doc == "docs/ARM_EXEC.md"
+    assert entry.fingerprint == fingerprint(SCHEMA.field_paths())
+    assert (REPO / entry.doc).is_file()

@@ -1,0 +1,888 @@
+[
+  {
+    "name": "binding-arm",
+    "kind": "Binding",
+    "raw": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"}"
+  },
+  {
+    "name": "binding-arm-gripper",
+    "kind": "Binding",
+    "raw": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"}"
+  },
+  {
+    "name": "binding-gripper-only",
+    "kind": "Binding",
+    "raw": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"gripper\"],\"robot_id\":\"robot\"}",
+    "valid": false
+  },
+  {
+    "name": "binding-gripper-before-arm",
+    "kind": "Binding",
+    "raw": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"gripper\",\"arm\"],\"robot_id\":\"robot\"}",
+    "valid": false
+  },
+  {
+    "name": "binding-no-resources",
+    "kind": "Binding",
+    "raw": "{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[],\"robot_id\":\"robot\"}",
+    "valid": false
+  },
+  {
+    "name": "source-time",
+    "kind": "SourceTime",
+    "raw": "{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"100\"}",
+    "valid": true,
+    "canonical": "{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"100\"}"
+  },
+  {
+    "name": "source-time-uncertainty-above-value",
+    "kind": "SourceTime",
+    "raw": "{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"101\",\"value_ns\":\"100\"}",
+    "valid": false
+  },
+  {
+    "name": "empty-params",
+    "kind": "EmptyParams",
+    "raw": "{}",
+    "valid": true,
+    "canonical": "{}"
+  },
+  {
+    "name": "empty-params-extra-key",
+    "kind": "EmptyParams",
+    "raw": "{\"x\":1}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1\",\"simulated\":true,\"valid_until_ns\":\"150\"}"
+  },
+  {
+    "name": "health-pulse-bad-seq-'0'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"0\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'00'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"00\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'01'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"01\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'-1'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"-1\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'1.0'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1.0\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'1 '",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1 \",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'+1'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"+1\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'18446744073709551616'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"18446744073709551616\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-'1e2'",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1e2\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-''",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-1",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":1,\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-1.0",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":1.0,\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-True",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":true,\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-bad-seq-None",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":null,\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "health-pulse-u64-max",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"18446744073709551615\",\"simulated\":true,\"valid_until_ns\":\"150\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"18446744073709551615\",\"simulated\":true,\"valid_until_ns\":\"150\"}"
+  },
+  {
+    "name": "health-pulse-deadline-ended",
+    "kind": "HealthPulse",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1\",\"simulated\":true,\"valid_until_ns\":\"100\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-params",
+    "kind": "LookupParams",
+    "raw": "{\"motion_id\":\"m1\"}",
+    "valid": true,
+    "canonical": "{\"motion_id\":\"m1\"}"
+  },
+  {
+    "name": "renew-params",
+    "kind": "RenewParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"sequence\":\"2\",\"task_id\":\"task-1\",\"valid_until_ns\":\"150\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"sequence\":\"2\",\"task_id\":\"task-1\",\"valid_until_ns\":\"150\"}"
+  },
+  {
+    "name": "renew-params-sequence-zero",
+    "kind": "RenewParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"sequence\":\"0\",\"task_id\":\"task-1\",\"valid_until_ns\":\"150\"}",
+    "valid": false
+  },
+  {
+    "name": "cancel-params",
+    "kind": "CancelParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "evidence-params",
+    "kind": "EvidenceParams",
+    "raw": "{\"after_fence_seq\":\"1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"window_ns\":\"200\"}",
+    "valid": true,
+    "canonical": "{\"after_fence_seq\":\"1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"window_ns\":\"200\"}"
+  },
+  {
+    "name": "evidence-params-window-zero",
+    "kind": "EvidenceParams",
+    "raw": "{\"after_fence_seq\":\"1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"window_ns\":\"0\"}",
+    "valid": false
+  },
+  {
+    "name": "plan",
+    "kind": "Plan",
+    "raw": "{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10}",
+    "valid": true,
+    "canonical": "{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10}"
+  },
+  {
+    "name": "plan-points-as-string",
+    "kind": "Plan",
+    "raw": "{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":\"10\"}",
+    "valid": false
+  },
+  {
+    "name": "plan-negative-duration",
+    "kind": "Plan",
+    "raw": "{\"duration_s\":-1.0,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10}",
+    "valid": false
+  },
+  {
+    "name": "measured",
+    "kind": "Measured",
+    "raw": "{\"positions\":{\"j1\":0.505,\"j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01}",
+    "valid": true,
+    "canonical": "{\"positions\":{\"j1\":0.505,\"j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01}"
+  },
+  {
+    "name": "gripper-measured",
+    "kind": "GripperMeasured",
+    "raw": "{\"outcome\":\"reached\",\"position\":0.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}",
+    "valid": true,
+    "canonical": "{\"outcome\":\"reached\",\"position\":0.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}"
+  },
+  {
+    "name": "gripper-measured-position-above-one",
+    "kind": "GripperMeasured",
+    "raw": "{\"outcome\":\"reached\",\"position\":1.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}",
+    "valid": false
+  },
+  {
+    "name": "gripper-measured-outcome-failed",
+    "kind": "GripperMeasured",
+    "raw": "{\"outcome\":\"failed\",\"position\":0.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-arm-executed-measured",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"positions\":{\"j1\":0.505,\"j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"positions\":{\"j1\":0.505,\"j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-arm-plan-only",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":true,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":true,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-arm-already-there",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-arm-plan-only-with-measured",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"measured\":{\"positions\":{\"j1\":0.505,\"j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":true,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-arm-active",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-arm-aborted-with-plan",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ABORTED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"execution_failed\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ABORTED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"execution_failed\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-gripper-reached",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"reached\",\"position\":0.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"reached\",\"position\":0.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-gripper-blocked",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"blocked\",\"position\":0.25,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"blocked\",\"position\":0.25,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-gripper-plan-only",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":true,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":true,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-gripper-plan-only-with-measured",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"measured\":{\"outcome\":\"reached\",\"position\":0.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":true,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-gripper-executed-without-measured",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-gripper-active",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-aborted-lease-expired",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ABORTED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"lease_expired\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ABORTED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"lease_expired\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-canceled",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"CANCELED\",\"plan_only\":false,\"reason\":\"revoked\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"CANCELED\",\"plan_only\":false,\"reason\":\"revoked\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-measured-out-of-tolerance",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"positions\":{\"j1\":0.6,\"j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-measured-names-differ",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"positions\":{\"j1\":0.5,\"j3\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-executed-without-measured",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan\":{\"duration_s\":1.5,\"final_joints\":{\"j1\":0.5,\"j2\":-0.25},\"max_joint_change_rad\":0.5,\"points\":10},\"plan_only\":false,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "lookup-succeeded-arm-without-plan",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":false,\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":true,\"reason\":\"done\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "evidence-positive-arm",
+    "kind": "StopEnvelope",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}"
+  },
+  {
+    "name": "evidence-positive-arm-gripper",
+    "kind": "StopEnvelope",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\",\"gripper\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"gripper\":{\"fault\":null,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"idle\"},\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\",\"gripper\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"gripper\":{\"fault\":null,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"idle\"},\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}"
+  },
+  {
+    "name": "evidence-stop-before-fence",
+    "kind": "StopEnvelope",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"105\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "evidence-joint-window-before-stop",
+    "kind": "StopEnvelope",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"119\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "evidence-instances-differ",
+    "kind": "StopEnvelope",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter-2\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "evidence-other-boot",
+    "kind": "StopEnvelope",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}},\"roles\":{\"joint_motion\":{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot-2\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}},\"system\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}},\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "system-role",
+    "kind": "SystemRole",
+    "raw": "{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}",
+    "valid": true,
+    "canonical": "{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"125\"},\"seq\":\"3\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"stop_changed_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"120\"},\"stop_id\":\"arm-exec:f1:backend\",\"stop_state\":\"confirmed\"}"
+  },
+  {
+    "name": "joint-role",
+    "kind": "JointRole",
+    "raw": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
+    "valid": true,
+    "canonical": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}"
+  },
+  {
+    "name": "joint-role-seq-inversion",
+    "kind": "JointRole",
+    "raw": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"9\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
+    "valid": false
+  },
+  {
+    "name": "joint-role-seq-as-number",
+    "kind": "JointRole",
+    "raw": "{\"first_seq\":10,\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
+    "valid": false
+  },
+  {
+    "name": "gripper-role",
+    "kind": "GripperRole",
+    "raw": "{\"fault\":null,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"idle\"}",
+    "valid": true,
+    "canonical": "{\"fault\":null,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"idle\"}"
+  },
+  {
+    "name": "gripper-role-failed-stopped",
+    "kind": "GripperRole",
+    "raw": "{\"fault\":\"stopped\",\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"failed\"}",
+    "valid": true,
+    "canonical": "{\"fault\":\"stopped\",\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"failed\"}"
+  },
+  {
+    "name": "gripper-role-fault-missing",
+    "kind": "GripperRole",
+    "raw": "{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"126\"},\"seq\":\"4\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\",\"state\":\"idle\"}",
+    "valid": false
+  },
+  {
+    "name": "fence-superseded",
+    "kind": "FenceSuperseded",
+    "raw": "{\"ack_pending\":false,\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"current_fence_seq\":\"2\",\"current_operation_id\":\"revoke-2\",\"requested_operation_id\":\"revoke-1\",\"simulated\":true}",
+    "valid": true,
+    "canonical": "{\"ack_pending\":false,\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"current_fence_seq\":\"2\",\"current_operation_id\":\"revoke-2\",\"requested_operation_id\":\"revoke-1\",\"simulated\":true}"
+  },
+  {
+    "name": "fence-superseded-ack-pending",
+    "kind": "FenceSuperseded",
+    "raw": "{\"ack_pending\":true,\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"current_fence_seq\":\"2\",\"current_operation_id\":\"revoke-2\",\"requested_operation_id\":\"revoke-1\",\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "fence-request-revoke",
+    "kind": "FenceRequest",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}"
+  },
+  {
+    "name": "fence-request-retire",
+    "kind": "FenceRequest",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "fence-request-retire-fields-on-revoke",
+    "kind": "FenceRequest",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "revoke-request",
+    "kind": "RevokeRequest",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}"
+  },
+  {
+    "name": "retire-request",
+    "kind": "RetireRequest",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "revoke-receipt",
+    "kind": "RevokeReceipt",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"}"
+  },
+  {
+    "name": "retire-receipt",
+    "kind": "RetireReceipt",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "fence-ack-revoke",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}",
+    "valid": true,
+    "canonical": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}"
+  },
+  {
+    "name": "fence-ack-retire",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"2\",\"fence_seq\":\"2\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}}",
+    "valid": true,
+    "canonical": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"2\",\"fence_seq\":\"2\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}}"
+  },
+  {
+    "name": "fence-ack-revoke-variant",
+    "kind": "FenceAckRevoke",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}",
+    "valid": true,
+    "canonical": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}"
+  },
+  {
+    "name": "fence-ack-retire-variant",
+    "kind": "FenceAckRetire",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"2\",\"fence_seq\":\"2\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}}",
+    "valid": true,
+    "canonical": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"2\",\"fence_seq\":\"2\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}}"
+  },
+  {
+    "name": "fence-ack-retire-with-revoke-receipt",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}}",
+    "valid": false
+  },
+  {
+    "name": "fence-ack-seq-mismatch",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"2\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}",
+    "valid": false
+  },
+  {
+    "name": "fence-ack-receipt-wrong-instance",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"other\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}",
+    "valid": false
+  },
+  {
+    "name": "fence-ack-receipt-wrong-epoch",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"2\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}",
+    "valid": false
+  },
+  {
+    "name": "fence-ack-retire-wrong-motion",
+    "kind": "FenceAck",
+    "raw": "{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"2\",\"fence_seq\":\"2\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"motion_id\":\"m2\",\"resource\":\"arm\",\"retired\":true,\"robot_id\":\"robot\",\"task_id\":\"task-1\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"}}",
+    "valid": false
+  },
+  {
+    "name": "rearm-attempt",
+    "kind": "RearmAttempt",
+    "raw": "{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"}",
+    "valid": true,
+    "canonical": "{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"}"
+  },
+  {
+    "name": "rearm-deadlines-not-increasing",
+    "kind": "RearmAttempt",
+    "raw": "{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"200\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"}",
+    "valid": false
+  },
+  {
+    "name": "rearm-epoch-must-advance",
+    "kind": "RearmAttempt",
+    "raw": "{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"1\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"}",
+    "valid": false
+  },
+  {
+    "name": "rearm-params",
+    "kind": "RearmParams",
+    "raw": "{\"attempt\":{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"},\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}}",
+    "valid": true,
+    "canonical": "{\"attempt\":{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"},\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}}"
+  },
+  {
+    "name": "rearm-result",
+    "kind": "RearmResult",
+    "raw": "{\"armed_at_ns\":\"180\",\"attempt_id\":\"attempt-1\",\"control_epoch\":\"2\"}",
+    "valid": true,
+    "canonical": "{\"armed_at_ns\":\"180\",\"attempt_id\":\"attempt-1\",\"control_epoch\":\"2\"}"
+  },
+  {
+    "name": "describe",
+    "kind": "Describe",
+    "raw": "{\"api_capabilities\":{\"v\":\"1.0\"},\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"capabilities\":[\"arm.motion/2\",\"arm.lease/2\",\"arm.fence/2\",\"arm.stop_evidence/2\"],\"control_epoch\":\"1\",\"latched\":true,\"max_motions\":32,\"protocol\":\"arm-exec/2\",\"ready\":true,\"restart_required\":false,\"simulated\":true}",
+    "valid": true,
+    "canonical": "{\"api_capabilities\":{\"v\":\"1.0\"},\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"capabilities\":[\"arm.motion/2\",\"arm.lease/2\",\"arm.fence/2\",\"arm.stop_evidence/2\"],\"control_epoch\":\"1\",\"latched\":true,\"max_motions\":32,\"protocol\":\"arm-exec/2\",\"ready\":true,\"restart_required\":false,\"simulated\":true}"
+  },
+  {
+    "name": "describe-gripper",
+    "kind": "Describe",
+    "raw": "{\"api_capabilities\":{\"v\":\"1.0\"},\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"capabilities\":[\"arm.motion/2\",\"arm.lease/2\",\"arm.fence/2\",\"arm.stop_evidence/2\",\"gripper.motion/2\"],\"control_epoch\":\"1\",\"latched\":true,\"max_motions\":32,\"protocol\":\"arm-exec/2\",\"ready\":true,\"restart_required\":false,\"simulated\":true}",
+    "valid": true,
+    "canonical": "{\"api_capabilities\":{\"v\":\"1.0\"},\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"capabilities\":[\"arm.motion/2\",\"arm.lease/2\",\"arm.fence/2\",\"arm.stop_evidence/2\",\"gripper.motion/2\"],\"control_epoch\":\"1\",\"latched\":true,\"max_motions\":32,\"protocol\":\"arm-exec/2\",\"ready\":true,\"restart_required\":false,\"simulated\":true}"
+  },
+  {
+    "name": "describe-no-fence-cap",
+    "kind": "Describe",
+    "raw": "{\"api_capabilities\":{\"v\":\"1.0\"},\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"capabilities\":[\"arm.motion/2\",\"arm.lease/2\",\"arm.stop_evidence/2\"],\"control_epoch\":\"1\",\"latched\":true,\"max_motions\":32,\"protocol\":\"arm-exec/2\",\"ready\":true,\"restart_required\":false,\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "describe-max-motions-below-32",
+    "kind": "Describe",
+    "raw": "{\"api_capabilities\":{\"v\":\"1.0\"},\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"capabilities\":[\"arm.motion/2\",\"arm.lease/2\",\"arm.fence/2\",\"arm.stop_evidence/2\"],\"control_epoch\":\"1\",\"latched\":true,\"max_motions\":31,\"protocol\":\"arm-exec/2\",\"ready\":true,\"restart_required\":false,\"simulated\":true}",
+    "valid": false
+  },
+  {
+    "name": "sample",
+    "kind": "Sample",
+    "raw": "{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}",
+    "valid": true,
+    "canonical": "{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}"
+  },
+  {
+    "name": "state-value",
+    "kind": "StateValue",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"position\":[0.1,0.0,0.5]}}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"position\":[0.1,0.0,0.5]}}"
+  },
+  {
+    "name": "state-value-no-sample",
+    "kind": "StateValue",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":null},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"position\":[0.1,0.0,0.5]}}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":null},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"position\":[0.1,0.0,0.5]}}"
+  },
+  {
+    "name": "state-value-extra-key",
+    "kind": "StateValue",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"extra\":1,\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"position\":[0.1,0.0,0.5]}}",
+    "valid": false
+  },
+  {
+    "name": "error-refused",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"REFUSED\",\"detail\":\"LATCHED\"}",
+    "valid": true,
+    "canonical": "{\"code\":\"REFUSED\",\"detail\":\"LATCHED\"}"
+  },
+  {
+    "name": "error-refused-unknown-detail",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"REFUSED\",\"detail\":\"SOMETHING\"}",
+    "valid": false
+  },
+  {
+    "name": "error-refused-without-detail",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"REFUSED\"}",
+    "valid": false
+  },
+  {
+    "name": "error-backend-unconfirmed",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"NO_FENCE_STOP\"}",
+    "valid": true,
+    "canonical": "{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"NO_FENCE_STOP\"}"
+  },
+  {
+    "name": "error-backend-unconfirmed-unknown-detail",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"LATCHED\"}",
+    "valid": false
+  },
+  {
+    "name": "error-busy-with-detail",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"BUSY\",\"detail\":\"arm motion active\"}",
+    "valid": true,
+    "canonical": "{\"code\":\"BUSY\",\"detail\":\"arm motion active\"}"
+  },
+  {
+    "name": "error-not-found",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"NOT_FOUND\"}",
+    "valid": true,
+    "canonical": "{\"code\":\"NOT_FOUND\"}"
+  },
+  {
+    "name": "error-unknown-code",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"OOPS\"}",
+    "valid": false
+  },
+  {
+    "name": "error-fence-superseded-without-body",
+    "kind": "ArmError",
+    "raw": "{\"code\":\"FENCE_SUPERSEDED\"}",
+    "valid": false
+  },
+  {
+    "name": "request",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-health",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-health\",\"op\":\"health\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1\",\"simulated\":true,\"valid_until_ns\":\"150\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-health\",\"op\":\"health\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"issued_at_ns\":\"100\",\"sequence\":\"1\",\"simulated\":true,\"valid_until_ns\":\"150\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-lookup",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-lookup\",\"op\":\"lookup\",\"params\":{\"motion_id\":\"m1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-lookup\",\"op\":\"lookup\",\"params\":{\"motion_id\":\"m1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-renew",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-renew\",\"op\":\"renew\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"sequence\":\"2\",\"task_id\":\"task-1\",\"valid_until_ns\":\"150\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-renew\",\"op\":\"renew\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"sequence\":\"2\",\"task_id\":\"task-1\",\"valid_until_ns\":\"150\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-cancel",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-cancel\",\"op\":\"cancel\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-cancel\",\"op\":\"cancel\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion_id\":\"m1\",\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-retire",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-retire\",\"op\":\"retire\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-retire\",\"op\":\"retire\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"retire\",\"motion_id\":\"m1\",\"operation_id\":\"retire-1\",\"simulated\":true,\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-revoke",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-revoke\",\"op\":\"revoke\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-revoke\",\"op\":\"revoke\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-evidence",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-evidence\",\"op\":\"evidence\",\"params\":{\"after_fence_seq\":\"1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"window_ns\":\"200\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-evidence\",\"op\":\"evidence\",\"params\":{\"after_fence_seq\":\"1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"window_ns\":\"200\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-rearm",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-rearm\",\"op\":\"rearm\",\"params\":{\"attempt\":{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"},\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-rearm\",\"op\":\"rearm\",\"params\":{\"attempt\":{\"D_adapter\":\"200\",\"D_provider\":\"220\",\"D_relay\":\"210\",\"attempt_id\":\"attempt-1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"expected_epoch\":\"1\",\"new_epoch\":\"2\",\"reason\":\"operator\",\"simulated\":true,\"stop_revision\":\"1\"},\"fence\":{\"ack_at_ns\":\"110\",\"applied_fence_seq\":\"1\",\"fence_seq\":\"1\",\"receipt\":{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"resources\":[\"arm\"],\"revoked\":true,\"robot_id\":\"robot\"},\"request\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"kind\":\"revoke\",\"operation_id\":\"revoke-1\",\"simulated\":true,\"stop_revision\":\"1\"}}},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-state",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-state\",\"op\":\"state\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-state\",\"op\":\"state\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-extra-key",
+    "kind": "ArmRequest",
+    "raw": "{\"extra\":1,\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
+    "name": "request-token-too-long",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
+    "name": "request-token-max-length",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-empty-token",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
+    "name": "request-unknown-op",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-release\",\"op\":\"release\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
+    "name": "request-wrong-protocol",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-describe\",\"op\":\"describe\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/1\"}",
+    "valid": false
+  },
+  {
+    "name": "request-params-of-another-op",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-lookup\",\"op\":\"lookup\",\"params\":{},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
+    "name": "request-evidence-without-epoch",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-evidence\",\"op\":\"evidence\",\"params\":{\"after_fence_seq\":\"1\",\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"window_ns\":\"200\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
+    "name": "reply-ok",
+    "kind": "ArmReply",
+    "raw": "{\"id\":\"req-1\",\"ok\":true,\"v\":\"arm-exec/2\",\"value\":{}}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-1\",\"ok\":true,\"v\":\"arm-exec/2\",\"value\":{}}"
+  },
+  {
+    "name": "reply-ok-with-error",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"BAD_REQUEST\"},\"id\":\"req-1\",\"ok\":true,\"v\":\"arm-exec/2\",\"value\":{}}",
+    "valid": false
+  },
+  {
+    "name": "reply-error-with-value",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"BAD_REQUEST\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":{}}",
+    "valid": false
+  },
+  {
+    "name": "reply-generic-error",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"BAD_REQUEST\"},\"id\":\"invalid\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}",
+    "valid": true,
+    "canonical": "{\"error\":{\"code\":\"BAD_REQUEST\"},\"id\":\"invalid\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}"
+  },
+  {
+    "name": "reply-evidence-seq-gap",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"SEQ_GAP\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}",
+    "valid": true,
+    "canonical": "{\"error\":{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"SEQ_GAP\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}"
+  },
+  {
+    "name": "reply-evidence-adapter-1-1",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"UNSTAMPED\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}",
+    "valid": true,
+    "canonical": "{\"error\":{\"code\":\"BACKEND_UNCONFIRMED\",\"detail\":\"UNSTAMPED\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}"
+  },
+  {
+    "name": "reply-evidence-stop-not-confirmed",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"STOP_PENDING\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}",
+    "valid": true,
+    "canonical": "{\"error\":{\"code\":\"STOP_PENDING\"},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}"
+  },
+  {
+    "name": "reply-fence-superseded",
+    "kind": "ArmReply",
+    "raw": "{\"error\":{\"code\":\"FENCE_SUPERSEDED\",\"superseded\":{\"ack_pending\":false,\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"current_fence_seq\":\"2\",\"current_operation_id\":\"revoke-2\",\"requested_operation_id\":\"revoke-1\",\"simulated\":true}},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}",
+    "valid": true,
+    "canonical": "{\"error\":{\"code\":\"FENCE_SUPERSEDED\",\"superseded\":{\"ack_pending\":false,\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"current_fence_seq\":\"2\",\"current_operation_id\":\"revoke-2\",\"requested_operation_id\":\"revoke-1\",\"simulated\":true}},\"id\":\"req-1\",\"ok\":false,\"v\":\"arm-exec/2\",\"value\":null}"
+  }
+]

@@ -54,6 +54,7 @@ def test_versions_unchanged(monkeypatch):
         "port_types": ((2, 3), "459f8cf714eb84d8"),
         "arm_controller_contract": ((1, 2), "970c4e30a7815030"),
         "arm_api": ((1, 0), None),
+        "arm_exec": ((2, 0), "862d7d8398baa80c"),
     }
 
 

@@ -1,0 +1,1532 @@
+{
+  "ArmError": {
+    "one_of": [
+      {
+        "fields": {
+          "code": {
+            "enum": [
+              "FENCE_SUPERSEDED"
+            ]
+          },
+          "superseded": {
+            "ref": "FenceSuperseded"
+          }
+        }
+      },
+      {
+        "fields": {
+          "code": {
+            "enum": [
+              "REFUSED"
+            ]
+          },
+          "detail": {
+            "enum": [
+              "unknown_name",
+              "limits",
+              "step_too_long",
+              "bad_params",
+              "no_end_effector",
+              "multi_chain",
+              "DUPLICATE_MOTION_ID",
+              "LATCHED",
+              "NOT_LATCHED",
+              "HEALTH",
+              "LEASE",
+              "DEADLINE",
+              "REVOKE_REQUIRED",
+              "OPERATION_CONFLICT",
+              "CAPACITY"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "code": {
+            "enum": [
+              "BACKEND_UNCONFIRMED"
+            ]
+          },
+          "detail": {
+            "enum": [
+              "UNSTAMPED",
+              "SEQ_GAP",
+              "NEW_INSTANCE",
+              "BOOT_MISMATCH",
+              "STAMP_BACKWARDS",
+              "NO_FENCE_STOP",
+              "STOP_FAILED",
+              "STOP_BEFORE_FENCE",
+              "MOTION_ACTIVE",
+              "GRIPPER_FAULT",
+              "NO_GRIPPER_STATE"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "code": {
+            "enum": [
+              "BAD_REQUEST",
+              "STOP_PENDING",
+              "BACKEND_IDENTITY",
+              "GATE_UNKNOWN",
+              "ESTOP_ACTIVE",
+              "BUSY",
+              "NOT_ACTIVE",
+              "NOT_FOUND"
+            ]
+          }
+        },
+        "optional": {
+          "detail": {
+            "type": "text"
+          }
+        }
+      }
+    ]
+  },
+  "ArmReply": {
+    "one_of": [
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "ok": {
+            "enum": [
+              true
+            ]
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          },
+          "value": {
+            "type": "json"
+          }
+        }
+      },
+      {
+        "fields": {
+          "error": {
+            "ref": "ArmError"
+          },
+          "id": {
+            "type": "id"
+          },
+          "ok": {
+            "enum": [
+              false
+            ]
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          },
+          "value": {
+            "type": "null"
+          }
+        }
+      }
+    ]
+  },
+  "ArmRequest": {
+    "one_of": [
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "describe"
+            ]
+          },
+          "params": {
+            "ref": "EmptyParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "health"
+            ]
+          },
+          "params": {
+            "ref": "HealthPulse"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "lookup"
+            ]
+          },
+          "params": {
+            "ref": "LookupParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "renew"
+            ]
+          },
+          "params": {
+            "ref": "RenewParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "cancel"
+            ]
+          },
+          "params": {
+            "ref": "CancelParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "retire"
+            ]
+          },
+          "params": {
+            "ref": "RetireRequest"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "revoke"
+            ]
+          },
+          "params": {
+            "ref": "RevokeRequest"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "evidence"
+            ]
+          },
+          "params": {
+            "ref": "EvidenceParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "rearm"
+            ]
+          },
+          "params": {
+            "ref": "RearmParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
+              "state"
+            ]
+          },
+          "params": {
+            "ref": "EmptyParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "Binding": {
+    "fields": {
+      "backend_instance": {
+        "type": "id"
+      },
+      "boot_id": {
+        "type": "id"
+      },
+      "resources": {
+        "enum": [
+          [
+            "arm"
+          ],
+          [
+            "arm",
+            "gripper"
+          ]
+        ],
+        "list": {
+          "enum": [
+            "arm",
+            "gripper"
+          ]
+        },
+        "max": 2,
+        "min": 1
+      },
+      "robot_id": {
+        "type": "id"
+      }
+    }
+  },
+  "CancelParams": {
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "motion_id": {
+        "type": "id"
+      },
+      "task_id": {
+        "type": "id"
+      }
+    }
+  },
+  "Describe": {
+    "fields": {
+      "api_capabilities": {
+        "type": "json"
+      },
+      "binding": {
+        "ref": "Binding"
+      },
+      "capabilities": {
+        "enum": [
+          [
+            "arm.motion/2",
+            "arm.lease/2",
+            "arm.fence/2",
+            "arm.stop_evidence/2"
+          ],
+          [
+            "arm.motion/2",
+            "arm.lease/2",
+            "arm.fence/2",
+            "arm.stop_evidence/2",
+            "gripper.motion/2"
+          ]
+        ],
+        "list": {
+          "enum": [
+            "arm.motion/2",
+            "arm.lease/2",
+            "arm.fence/2",
+            "arm.stop_evidence/2",
+            "gripper.motion/2"
+          ]
+        },
+        "max": 5,
+        "min": 4
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "latched": {
+        "type": "bool"
+      },
+      "max_motions": {
+        "min": 32,
+        "type": "u32"
+      },
+      "protocol": {
+        "enum": [
+          "arm-exec/2"
+        ]
+      },
+      "ready": {
+        "type": "bool"
+      },
+      "restart_required": {
+        "type": "bool"
+      },
+      "simulated": {
+        "type": "bool"
+      }
+    }
+  },
+  "EmptyParams": {
+    "fields": {}
+  },
+  "EvidenceParams": {
+    "fields": {
+      "after_fence_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "window_ns": {
+        "min": 1,
+        "type": "u64"
+      }
+    }
+  },
+  "FenceAck": {
+    "one_of": [
+      {
+        "ref": "FenceAckRevoke"
+      },
+      {
+        "ref": "FenceAckRetire"
+      }
+    ]
+  },
+  "FenceAckRetire": {
+    "checks": [
+      [
+        "eq",
+        "fence_seq",
+        "applied_fence_seq"
+      ],
+      [
+        "eq",
+        "request.binding.robot_id",
+        "receipt.robot_id"
+      ],
+      [
+        "eq",
+        "request.binding.backend_instance",
+        "receipt.backend_instance"
+      ],
+      [
+        "eq",
+        "request.control_epoch",
+        "receipt.control_epoch"
+      ],
+      [
+        "eq",
+        "request.task_id",
+        "receipt.task_id"
+      ],
+      [
+        "eq",
+        "request.motion_id",
+        "receipt.motion_id"
+      ]
+    ],
+    "fields": {
+      "ack_at_ns": {
+        "type": "u64"
+      },
+      "applied_fence_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "fence_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "receipt": {
+        "ref": "RetireReceipt"
+      },
+      "request": {
+        "ref": "RetireRequest"
+      }
+    }
+  },
+  "FenceAckRevoke": {
+    "checks": [
+      [
+        "eq",
+        "fence_seq",
+        "applied_fence_seq"
+      ],
+      [
+        "eq",
+        "request.binding.robot_id",
+        "receipt.robot_id"
+      ],
+      [
+        "eq",
+        "request.binding.backend_instance",
+        "receipt.backend_instance"
+      ],
+      [
+        "eq",
+        "request.control_epoch",
+        "receipt.control_epoch"
+      ]
+    ],
+    "fields": {
+      "ack_at_ns": {
+        "type": "u64"
+      },
+      "applied_fence_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "fence_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "receipt": {
+        "ref": "RevokeReceipt"
+      },
+      "request": {
+        "ref": "RevokeRequest"
+      }
+    }
+  },
+  "FenceRequest": {
+    "one_of": [
+      {
+        "ref": "RevokeRequest"
+      },
+      {
+        "ref": "RetireRequest"
+      }
+    ]
+  },
+  "FenceSuperseded": {
+    "fields": {
+      "ack_pending": {
+        "enum": [
+          false
+        ]
+      },
+      "binding": {
+        "ref": "Binding"
+      },
+      "current_fence_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "current_operation_id": {
+        "type": "id"
+      },
+      "requested_operation_id": {
+        "type": "id"
+      },
+      "simulated": {
+        "type": "bool"
+      }
+    }
+  },
+  "GripperMeasured": {
+    "fields": {
+      "outcome": {
+        "enum": [
+          "reached",
+          "blocked"
+        ]
+      },
+      "position": {
+        "max": 1,
+        "min": 0,
+        "type": "number"
+      },
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_status"
+        ]
+      }
+    }
+  },
+  "GripperRole": {
+    "fields": {
+      "fault": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "text"
+          }
+        ]
+      },
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_status"
+        ]
+      },
+      "source_instance": {
+        "type": "id"
+      },
+      "state": {
+        "enum": [
+          "idle",
+          "reached",
+          "blocked",
+          "failed"
+        ]
+      }
+    }
+  },
+  "HealthPulse": {
+    "checks": [
+      [
+        "lt",
+        "issued_at_ns",
+        "valid_until_ns"
+      ]
+    ],
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "issued_at_ns": {
+        "type": "u64"
+      },
+      "sequence": {
+        "min": 1,
+        "type": "u64"
+      },
+      "simulated": {
+        "type": "bool"
+      },
+      "valid_until_ns": {
+        "min": 1,
+        "type": "u64"
+      }
+    }
+  },
+  "JointRole": {
+    "checks": [
+      [
+        "le",
+        "first_seq",
+        "last_seq"
+      ],
+      [
+        "le",
+        "window_start.value_ns",
+        "window_end.value_ns"
+      ]
+    ],
+    "fields": {
+      "first_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "joint_position_range_rad": {
+        "map": {
+          "type": "number"
+        },
+        "max": 64
+      },
+      "last_seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "max_gap_ns": {
+        "type": "u64"
+      },
+      "samples": {
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_joint_state"
+        ]
+      },
+      "source_instance": {
+        "type": "id"
+      },
+      "window_end": {
+        "ref": "SourceTime"
+      },
+      "window_start": {
+        "ref": "SourceTime"
+      }
+    }
+  },
+  "LookupParams": {
+    "fields": {
+      "motion_id": {
+        "type": "id"
+      }
+    }
+  },
+  "Measured": {
+    "fields": {
+      "positions": {
+        "map": {
+          "type": "number"
+        },
+        "max": 64
+      },
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_joint_state"
+        ]
+      },
+      "tolerance_rad": {
+        "min": 0,
+        "type": "number"
+      }
+    }
+  },
+  "MotionRecord": {
+    "one_of": [
+      {
+        "checks": [
+          [
+            "within",
+            "measured.positions",
+            "plan.final_joints",
+            "measured.tolerance_rad"
+          ]
+        ],
+        "fields": {
+          "backend_instance": {
+            "type": "id"
+          },
+          "control_epoch": {
+            "min": 1,
+            "type": "u64"
+          },
+          "executed": {
+            "enum": [
+              true
+            ]
+          },
+          "measured": {
+            "ref": "Measured"
+          },
+          "motion_id": {
+            "type": "id"
+          },
+          "phase": {
+            "enum": [
+              "SUCCEEDED"
+            ]
+          },
+          "plan": {
+            "ref": "Plan"
+          },
+          "plan_only": {
+            "enum": [
+              false
+            ]
+          },
+          "reason": {
+            "type": "text"
+          },
+          "resource": {
+            "enum": [
+              "arm"
+            ]
+          },
+          "task_id": {
+            "type": "id"
+          }
+        }
+      },
+      {
+        "fields": {
+          "backend_instance": {
+            "type": "id"
+          },
+          "control_epoch": {
+            "min": 1,
+            "type": "u64"
+          },
+          "executed": {
+            "enum": [
+              false
+            ]
+          },
+          "motion_id": {
+            "type": "id"
+          },
+          "phase": {
+            "enum": [
+              "SUCCEEDED"
+            ]
+          },
+          "plan": {
+            "ref": "Plan"
+          },
+          "plan_only": {
+            "type": "bool"
+          },
+          "reason": {
+            "type": "text"
+          },
+          "resource": {
+            "enum": [
+              "arm"
+            ]
+          },
+          "task_id": {
+            "type": "id"
+          }
+        }
+      },
+      {
+        "fields": {
+          "backend_instance": {
+            "type": "id"
+          },
+          "control_epoch": {
+            "min": 1,
+            "type": "u64"
+          },
+          "executed": {
+            "type": "bool"
+          },
+          "motion_id": {
+            "type": "id"
+          },
+          "phase": {
+            "enum": [
+              "ACTIVE",
+              "ABORTED",
+              "CANCELED"
+            ]
+          },
+          "plan_only": {
+            "type": "bool"
+          },
+          "reason": {
+            "type": "text"
+          },
+          "resource": {
+            "enum": [
+              "arm"
+            ]
+          },
+          "task_id": {
+            "type": "id"
+          }
+        },
+        "optional": {
+          "plan": {
+            "ref": "Plan"
+          }
+        }
+      },
+      {
+        "fields": {
+          "backend_instance": {
+            "type": "id"
+          },
+          "control_epoch": {
+            "min": 1,
+            "type": "u64"
+          },
+          "executed": {
+            "enum": [
+              true
+            ]
+          },
+          "measured": {
+            "ref": "GripperMeasured"
+          },
+          "motion_id": {
+            "type": "id"
+          },
+          "phase": {
+            "enum": [
+              "SUCCEEDED"
+            ]
+          },
+          "plan_only": {
+            "enum": [
+              false
+            ]
+          },
+          "reason": {
+            "type": "text"
+          },
+          "resource": {
+            "enum": [
+              "gripper"
+            ]
+          },
+          "task_id": {
+            "type": "id"
+          }
+        }
+      },
+      {
+        "fields": {
+          "backend_instance": {
+            "type": "id"
+          },
+          "control_epoch": {
+            "min": 1,
+            "type": "u64"
+          },
+          "executed": {
+            "enum": [
+              false
+            ]
+          },
+          "motion_id": {
+            "type": "id"
+          },
+          "phase": {
+            "enum": [
+              "SUCCEEDED"
+            ]
+          },
+          "plan_only": {
+            "enum": [
+              true
+            ]
+          },
+          "reason": {
+            "type": "text"
+          },
+          "resource": {
+            "enum": [
+              "gripper"
+            ]
+          },
+          "task_id": {
+            "type": "id"
+          }
+        }
+      },
+      {
+        "fields": {
+          "backend_instance": {
+            "type": "id"
+          },
+          "control_epoch": {
+            "min": 1,
+            "type": "u64"
+          },
+          "executed": {
+            "type": "bool"
+          },
+          "motion_id": {
+            "type": "id"
+          },
+          "phase": {
+            "enum": [
+              "ACTIVE",
+              "ABORTED",
+              "CANCELED"
+            ]
+          },
+          "plan_only": {
+            "type": "bool"
+          },
+          "reason": {
+            "type": "text"
+          },
+          "resource": {
+            "enum": [
+              "gripper"
+            ]
+          },
+          "task_id": {
+            "type": "id"
+          }
+        }
+      }
+    ]
+  },
+  "Plan": {
+    "fields": {
+      "duration_s": {
+        "min": 0,
+        "type": "number"
+      },
+      "final_joints": {
+        "map": {
+          "type": "number"
+        },
+        "max": 64
+      },
+      "max_joint_change_rad": {
+        "min": 0,
+        "type": "number"
+      },
+      "points": {
+        "type": "u32"
+      }
+    }
+  },
+  "RearmAttempt": {
+    "checks": [
+      [
+        "lt",
+        "expected_epoch",
+        "new_epoch"
+      ],
+      [
+        "lt",
+        "D_adapter",
+        "D_relay"
+      ],
+      [
+        "lt",
+        "D_relay",
+        "D_provider"
+      ]
+    ],
+    "fields": {
+      "D_adapter": {
+        "min": 1,
+        "type": "u64"
+      },
+      "D_provider": {
+        "min": 1,
+        "type": "u64"
+      },
+      "D_relay": {
+        "min": 1,
+        "type": "u64"
+      },
+      "attempt_id": {
+        "type": "id"
+      },
+      "binding": {
+        "ref": "Binding"
+      },
+      "expected_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "new_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "reason": {
+        "type": "text"
+      },
+      "simulated": {
+        "type": "bool"
+      },
+      "stop_revision": {
+        "type": "u64"
+      }
+    }
+  },
+  "RearmParams": {
+    "fields": {
+      "attempt": {
+        "ref": "RearmAttempt"
+      },
+      "fence": {
+        "ref": "FenceAck"
+      }
+    }
+  },
+  "RearmResult": {
+    "fields": {
+      "armed_at_ns": {
+        "type": "u64"
+      },
+      "attempt_id": {
+        "type": "id"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      }
+    }
+  },
+  "RenewParams": {
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "motion_id": {
+        "type": "id"
+      },
+      "sequence": {
+        "min": 1,
+        "type": "u64"
+      },
+      "task_id": {
+        "type": "id"
+      },
+      "valid_until_ns": {
+        "min": 1,
+        "type": "u64"
+      }
+    }
+  },
+  "RetireReceipt": {
+    "fields": {
+      "backend_instance": {
+        "type": "id"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "motion_id": {
+        "type": "id"
+      },
+      "resource": {
+        "enum": [
+          "arm",
+          "gripper"
+        ]
+      },
+      "retired": {
+        "enum": [
+          true
+        ]
+      },
+      "robot_id": {
+        "type": "id"
+      },
+      "task_id": {
+        "type": "id"
+      }
+    }
+  },
+  "RetireRequest": {
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "kind": {
+        "enum": [
+          "retire"
+        ]
+      },
+      "motion_id": {
+        "type": "id"
+      },
+      "operation_id": {
+        "type": "id"
+      },
+      "simulated": {
+        "type": "bool"
+      },
+      "task_id": {
+        "type": "id"
+      }
+    }
+  },
+  "RevokeReceipt": {
+    "fields": {
+      "backend_instance": {
+        "type": "id"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "resources": {
+        "enum": [
+          [
+            "arm"
+          ],
+          [
+            "arm",
+            "gripper"
+          ]
+        ],
+        "list": {
+          "enum": [
+            "arm",
+            "gripper"
+          ]
+        },
+        "max": 2,
+        "min": 1
+      },
+      "revoked": {
+        "enum": [
+          true
+        ]
+      },
+      "robot_id": {
+        "type": "id"
+      }
+    }
+  },
+  "RevokeRequest": {
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "kind": {
+        "enum": [
+          "revoke"
+        ]
+      },
+      "operation_id": {
+        "type": "id"
+      },
+      "simulated": {
+        "type": "bool"
+      },
+      "stop_revision": {
+        "type": "u64"
+      }
+    }
+  },
+  "Sample": {
+    "fields": {
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_joint_state",
+          "arm_status"
+        ]
+      },
+      "source_instance": {
+        "type": "id"
+      }
+    }
+  },
+  "SourceTime": {
+    "checks": [
+      [
+        "le",
+        "uncertainty_ns",
+        "value_ns"
+      ]
+    ],
+    "fields": {
+      "clock_domain": {
+        "type": "id"
+      },
+      "uncertainty_ns": {
+        "type": "u64"
+      },
+      "value_ns": {
+        "type": "u64"
+      }
+    }
+  },
+  "StateValue": {
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "gate": {
+        "type": "json"
+      },
+      "gripper": {
+        "type": "json"
+      },
+      "joints": {
+        "fields": {
+          "names": {
+            "list": {
+              "type": "id"
+            },
+            "max": 64
+          },
+          "positions": {
+            "list": {
+              "type": "number"
+            },
+            "max": 64
+          },
+          "sample": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "ref": "Sample"
+              }
+            ]
+          }
+        }
+      },
+      "latched": {
+        "type": "bool"
+      },
+      "motions": {
+        "list": {
+          "ref": "MotionRecord"
+        },
+        "max": 64
+      },
+      "tool_pose": {
+        "type": "json"
+      }
+    }
+  },
+  "StopEnvelope": {
+    "checks": [
+      [
+        "le",
+        "fence.ack_at_ns",
+        "roles.system.stop_changed_at.value_ns"
+      ],
+      [
+        "le",
+        "roles.system.stop_changed_at.value_ns",
+        "roles.joint_motion.window_start.value_ns"
+      ],
+      [
+        "eq",
+        "roles.system.source_instance",
+        "roles.joint_motion.source_instance"
+      ],
+      [
+        "eq",
+        "binding.boot_id",
+        "roles.joint_motion.window_start.clock_domain"
+      ]
+    ],
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "fence": {
+        "ref": "FenceAck"
+      },
+      "roles": {
+        "fields": {
+          "joint_motion": {
+            "ref": "JointRole"
+          },
+          "system": {
+            "ref": "SystemRole"
+          }
+        },
+        "optional": {
+          "gripper": {
+            "ref": "GripperRole"
+          }
+        }
+      },
+      "simulated": {
+        "type": "bool"
+      }
+    }
+  },
+  "SystemRole": {
+    "fields": {
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_status"
+        ]
+      },
+      "source_instance": {
+        "type": "id"
+      },
+      "stop_changed_at": {
+        "ref": "SourceTime"
+      },
+      "stop_id": {
+        "type": "id"
+      },
+      "stop_state": {
+        "enum": [
+          "confirmed"
+        ]
+      }
+    }
+  }
+}

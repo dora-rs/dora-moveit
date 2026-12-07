@@ -1,5 +1,22 @@
 # Interface changes
 
+## 2026-12-0x (arm_exec 2.0)
+
+- **`arm_exec` 2.0** (new): the wire contract of `arm-exec/2` (`docs/ARM_EXEC.md`), the token-authenticated loopback
+  UDP protocol a robot gateway uses to drive `arm_command`. Its definition is the schema
+  `dora_moveit/contracts/arm_exec_v2.schema.json` plus the test vectors `contracts/test_vectors/arm_exec_v2.json`,
+  each with a `.sha256` file (`sha256sum` format). The fingerprint covers the schema's field paths.
+  - The schema vocabulary is the one of nav-exec/2 plus three additions, which a validator of the gateway must
+    also implement: the scalar type `u32` (a JSON integer 0..4294967295), the spec `{"list": spec, "min": n,
+    "max": n}`, and the check `["within", A, B, T]` (the maps A and B have the same keys and every
+    `|A[k] - B[k]| <= T`).
+  - The gateway copies the schema and the vectors byte-identical and pins their SHA-256; a copy that differs is a
+    different contract.
+  - Every u64 is a canonical decimal string; `plan.points` and `max_motions` are JSON integers.
+  - Every added `REFUSED` and `BACKEND_UNCONFIRMED` detail is an enum in the schema.
+- `arm_status/v1` consumers in `port_types.yaml` now include `nodes.arm_command`. A consumer list is not versioned
+  (`port_types` stays 2.3).
+
 ## 2026-12-06 (contract 1.2, port_types 2.3)
 
 - **`arm_controller_contract` 1.2** (was 1.1). Minor: optional source stamps. An adapter that reports 1.0 or 1.1

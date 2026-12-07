@@ -39,3 +39,10 @@ A test compares it with the code. When the fields change, bump the version, add 
 `dora_moveit.description.versions` reads `versions.yaml` and `port_types.yaml` from the `contracts` directory
 inside the installed package, or from the directory named by `DORA_MOVEIT_CONTRACTS`; a directory named there
 that has no `versions.yaml` is an error, never a silent fallback.
+
+## Published schema files
+
+`arm_exec` is defined by a schema and test vectors under `dora_moveit/contracts/` instead of a field table in code.
+Each file has a `.sha256` next to it (`sha256sum` format: `<hex>  <file name>`), which a consumer pins when it copies
+the file byte-identical. `python tools/arm_exec_vectors.py` writes the vectors and both SHA files;
+`--check` exits 1 when one is out of date.
