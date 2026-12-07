@@ -1,5 +1,33 @@
 # Interface changes
 
+## 2026-12-06 (contract 1.2, port_types 2.3)
+
+- **`arm_controller_contract` 1.2** (was 1.1). Minor: optional source stamps; a 1.0 or 1.1 adapter stays valid.
+  - New optional top-level fields on `arm_joint_state` and `arm_status`: `seq` (integer >= 1), `stamp_mono_ns`
+    (integer >= 0), `source_instance` (string), `boot_id` (string) and optional `stamp_uncertainty_ns` (integer >= 0,
+    absent = 0). On a stamped `arm_status`, `stop` (when not null) also carries `stamp_mono_ns` (integer >= 0).
+    Integers are JSON integers, not booleans, up to 18446744073709551615. `source_instance` and `boot_id` are 1 to
+    128 characters of `[A-Za-z0-9_.:-]`.
+  - All or nothing: a message has all four of `seq`, `stamp_mono_ns`, `source_instance`, `boot_id` or none of them.
+    `stamp_uncertainty_ns` without the four is refused, and so is `stop.stamp_mono_ns` on a status without them. A
+    stamped status whose `stop` is not null has `stop.stamp_mono_ns`. `release` has no stamp.
+  - Meanings: `arm_joint_state.stamp_mono_ns` is the `CLOCK_MONOTONIC` time in ns when the positions were read from
+    the controller, never later than the oldest reading in the message. `arm_status.stamp_mono_ns` is the read time
+    of the newest measurement the status is based on. `stop.stamp_mono_ns` is when the adapter first reported this
+    stop id in this state, at or after the change. `seq` rises by 1 per published message of one port of one
+    `source_instance`, from 1, never reused; each port has its own counter. `boot_id` is the stamping host's
+    `/proc/sys/kernel/random/boot_id`, stripped. Within one `source_instance` and port `stamp_mono_ns` never
+    decreases and a lost message stays visible as a gap. The wall-clock `stamp` stays and is never evidence.
+  - Compatibility: a 1.2 core reads 1.0 and 1.1 messages as before, and a message without the group encodes byte for
+    byte as in 1.1 (apart from `contract`). The core's decoders are strict (unknown keys refused), so a 1.1 core
+    refuses a stamped message, as a 1.0 core refuses `end_effector`. An adapter that stamps needs a 1.2 core;
+    adapters and core share one environment, so this holds wherever a package pins core >= this release. "1.1
+    consumers keep working" holds for consumers that ignore unknown keys, not for the core's own nodes.
+  - `CONTRACT_VERSION` is `"1.2"`: an adapter built on `SetpointAdapterCore` reports `"1.2"` and must stamp. An
+    adapter that reports `"1.1"` or `"1.0"` sends no stamps and stays valid.
+- **`port_types` 2.3** (was 2.2). Minor: optional fields on `arm_joint_state` and `arm_status` (the notes of both
+  ports): the source stamp above and `arm_status.stop.stamp_mono_ns`. No new ports.
+
 ## 2026-12-06 (arm_api 1.0)
 
 - **`arm_api` 1.0** (new): the command interface of the `arm_command` app (`docs/ARM_API.md`): two loopback UDP

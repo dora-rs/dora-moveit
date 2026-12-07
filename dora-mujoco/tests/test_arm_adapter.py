@@ -558,7 +558,7 @@ def test_contract_node_ports(node):
     assert js.chains["main"].names == names
     np.testing.assert_allclose(js.chains["main"].position, ready, atol=1e-3)
     st = decode_status(_last(node.sent, "arm_status"))
-    assert st.contract == "1.1" and st.mode == "setpoint" and st.enabled and st.fault is None
+    assert st.contract == "1.2" and st.mode == "setpoint" and st.enabled and st.fault is None
 
     # the legacy control port is ignored, with one warning
     ctrl_before = node.sim.data.ctrl.copy()

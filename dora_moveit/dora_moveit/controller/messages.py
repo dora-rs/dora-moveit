@@ -1,22 +1,31 @@
-"""Messages of the arm controller contract 1.1 (docs/ARM_CONTROLLER_CONTRACT.md).
+"""Messages of the arm controller contract 1.2 (docs/ARM_CONTROLLER_CONTRACT.md).
 
 Every message is UTF-8 JSON in a uint8 Arrow array. Units: rad, rad/s, s. Joints are addressed by chain name
 and joint name; a message whose names do not match the arm description is rejected whole, never matched by
 position. Decoders raise ``ContractError`` on anything off-format; ``decode_estop`` never raises: a bad
 emergency-stop message is still an emergency stop.
+
+Contract 1.2 adds optional source stamps to ``arm_joint_state`` and ``arm_status`` (``SourceStamp``) and
+``stop.stamp_mono_ns`` to a stamped ``arm_status``: all or nothing. A message without them encodes byte for byte
+as in 1.1 (apart from ``contract``); the decoders stay strict, so a 1.1 core refuses a stamped message.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 import pyarrow as pa
 
-CONTRACT_VERSION = "1.1"
+CONTRACT_VERSION = "1.2"
+
+U64_MAX = 2**64 - 1
+# ``source_instance`` and ``boot_id``: 1-128 characters of [A-Za-z0-9_.:-].
+_IDENT = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 
 MODES = ("setpoint", "trajectory")
 TIMINGS = ("exact", "controller")
@@ -59,6 +68,11 @@ ARM_CONTROLLER_FIELDS: Tuple[str, ...] = (
     "arm_joint_state.chains.*.names",
     "arm_joint_state.chains.*.position",
     "arm_joint_state.chains.*.velocity",
+    "arm_joint_state.seq",
+    "arm_joint_state.stamp_mono_ns",
+    "arm_joint_state.source_instance",
+    "arm_joint_state.boot_id",
+    "arm_joint_state.stamp_uncertainty_ns",
     "arm_status.stamp",
     "arm_status.contract",
     "arm_status.mode",
@@ -70,6 +84,12 @@ ARM_CONTROLLER_FIELDS: Tuple[str, ...] = (
     "arm_status.stop",
     "arm_status.stop.id",
     "arm_status.stop.state",
+    "arm_status.stop.stamp_mono_ns",
+    "arm_status.seq",
+    "arm_status.stamp_mono_ns",
+    "arm_status.source_instance",
+    "arm_status.boot_id",
+    "arm_status.stamp_uncertainty_ns",
     "arm_status.release",
     "arm_status.release.id",
     "arm_status.release.state",
@@ -135,9 +155,20 @@ class ChainState:
 
 
 @dataclass(frozen=True)
+class SourceStamp:
+    """Contract 1.2: where and when a message was measured. ``uncertainty_ns`` 0 is not sent (absent = 0)."""
+    seq: int
+    stamp_mono_ns: int
+    source_instance: str
+    boot_id: str
+    uncertainty_ns: int = 0
+
+
+@dataclass(frozen=True)
 class JointState:
     stamp: float
     chains: Dict[str, ChainState]
+    source: Optional[SourceStamp] = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +204,7 @@ class Trajectory:
 class Ack:
     id: str
     state: str
+    stamp_mono_ns: Optional[int] = None  # only ``stop`` of a stamped status carries it
 
 
 @dataclass(frozen=True)
@@ -218,6 +250,7 @@ class ArmStatus:
     execution: Optional[ExecState]
     fault: Optional[str]
     end_effector: Optional[EndEffectorState] = None
+    source: Optional[SourceStamp] = None
 
 
 Message = Union[JointState, Setpoint, Trajectory, ArmStatus, EndEffectorCommand]
@@ -234,13 +267,30 @@ def _opt(value, fn):
     return None if value is None else fn(value)
 
 
+def _source_body(source: Optional[SourceStamp]) -> dict:
+    if source is None:
+        return {}
+    body = {"seq": source.seq, "stamp_mono_ns": source.stamp_mono_ns,
+            "source_instance": source.source_instance, "boot_id": source.boot_id}
+    if source.uncertainty_ns:
+        body["stamp_uncertainty_ns"] = source.uncertainty_ns
+    return body
+
+
+def _stop_body(a: Ack) -> dict:
+    body = {"id": a.id, "state": a.state}
+    if a.stamp_mono_ns is not None:
+        body["stamp_mono_ns"] = a.stamp_mono_ns
+    return body
+
+
 def encode(msg: Message) -> pa.Array:
     """A contract message as a uint8 Arrow array of UTF-8 JSON."""
     if isinstance(msg, JointState):
         return _bytes_array({"stamp": msg.stamp, "chains": {
             name: {"names": list(c.names), "position": list(c.position),
                    "velocity": None if c.velocity is None else list(c.velocity)}
-            for name, c in msg.chains.items()}})
+            for name, c in msg.chains.items()}, **_source_body(msg.source)})
     if isinstance(msg, Setpoint):
         return _bytes_array({"seq": msg.seq, "expires_in": msg.expires_in, "chains": {
             name: {"names": list(c.names), "position": list(c.position)} for name, c in msg.chains.items()}})
@@ -257,10 +307,11 @@ def encode(msg: Message) -> pa.Array:
             "stamp": msg.stamp, "contract": msg.contract, "mode": msg.mode, "timing": msg.timing,
             "enabled": msg.enabled,
             "estop": _opt(msg.estop, lambda e: {"reason": e.reason, "state": e.state}),
-            "stop": _opt(msg.stop, lambda a: {"id": a.id, "state": a.state}),
+            "stop": _opt(msg.stop, _stop_body),
             "release": _opt(msg.release, lambda a: {"id": a.id, "state": a.state}),
             "execution": _opt(msg.execution, lambda x: {"id": x.id, "state": x.state, "reason": x.reason}),
             "fault": msg.fault}
+        body.update(_source_body(msg.source))
         if msg.end_effector is not None:
             e = msg.end_effector
             body["end_effector"] = {"kind": e.kind, "position": e.position, "target": e.target, "id": e.id,
@@ -379,8 +430,47 @@ def _chains(value: Any, path: str) -> dict:
     return value
 
 
+def _u64(value: Any, path: str, minimum: int = 0) -> int:
+    if type(value) is not int:
+        raise ContractError(f"{path}: expected an integer")
+    if not minimum <= value <= U64_MAX:
+        raise ContractError(f"{path}: {value} is outside [{minimum}, {U64_MAX}]")
+    return value
+
+
+def _ident(value: Any, path: str) -> str:
+    if not isinstance(value, str) or not _IDENT.fullmatch(value):
+        raise ContractError(f"{path}: expected 1-128 characters of [A-Za-z0-9_.:-]")
+    return value
+
+
+_SOURCE_KEYS = ("seq", "stamp_mono_ns", "source_instance", "boot_id")
+_SOURCE_OPTIONAL = "stamp_uncertainty_ns"
+
+
+def _source(d: dict, path: str) -> Optional[SourceStamp]:
+    """The source stamp group of a message object (already checked for unknown keys): all four keys or none."""
+    present = [k for k in _SOURCE_KEYS if k in d]
+    if not present:
+        if _SOURCE_OPTIONAL in d:
+            raise ContractError(f"{path}.{_SOURCE_OPTIONAL}: without {', '.join(_SOURCE_KEYS)}")
+        return None
+    missing = [k for k in _SOURCE_KEYS if k not in d]
+    if missing:
+        raise ContractError(f"{path}.{missing[0]}: missing (the source stamp is all or nothing: "
+                            f"{', '.join(_SOURCE_KEYS)})")
+    return SourceStamp(
+        seq=_u64(d["seq"], f"{path}.seq", 1),
+        stamp_mono_ns=_u64(d["stamp_mono_ns"], f"{path}.stamp_mono_ns"),
+        source_instance=_ident(d["source_instance"], f"{path}.source_instance"),
+        boot_id=_ident(d["boot_id"], f"{path}.boot_id"),
+        uncertainty_ns=_u64(d.get(_SOURCE_OPTIONAL, 0), f"{path}.{_SOURCE_OPTIONAL}"))
+
+
 def decode_state(value) -> JointState:
-    d = _obj(_loads(value, "arm_joint_state"), "arm_joint_state", ("stamp", "chains"))
+    d = _obj(_loads(value, "arm_joint_state"), "arm_joint_state", ("stamp", "chains"),
+             _SOURCE_KEYS + (_SOURCE_OPTIONAL,))
+    source = _source(d, "arm_joint_state")
     chains = {}
     for cname, c in _chains(d["chains"], "arm_joint_state.chains").items():
         p = f"arm_joint_state.chains.{cname}"
@@ -394,7 +484,7 @@ def decode_state(value) -> JointState:
                 raise ContractError(f"chain {cname!r}: {p}.velocity has {len(vel)} values for {len(names)} joint names")
             velocity = tuple(None if v is None else _num(v, f"{p}.velocity[{i}]") for i, v in enumerate(vel))
         chains[cname] = ChainState(names, position, velocity)
-    return JointState(_num(d["stamp"], "arm_joint_state.stamp"), chains)
+    return JointState(_num(d["stamp"], "arm_joint_state.stamp"), chains, source)
 
 
 def decode_setpoint(value) -> Setpoint:
@@ -437,17 +527,21 @@ def decode_trajectory(value) -> Trajectory:
         chains=spec, points=tuple(points))
 
 
-def _ack(value: Any, path: str, states: Tuple[str, ...]) -> Optional[Ack]:
+def _ack(value: Any, path: str, states: Tuple[str, ...], stamped: bool = False) -> Optional[Ack]:
+    """A ``stop`` or ``release`` object. ``stamped``: ``stamp_mono_ns`` is required (the stop of a stamped status);
+    otherwise it is an unknown key (an unstamped status's stop, and ``release`` always)."""
     if value is None:
         return None
-    v = _obj(value, path, ("id", "state"))
-    return Ack(_str(v["id"], f"{path}.id"), _enum(v["state"], f"{path}.state", states))
+    v = _obj(value, path, ("id", "state") + (("stamp_mono_ns",) if stamped else ()))
+    stamp = _u64(v["stamp_mono_ns"], f"{path}.stamp_mono_ns") if stamped else None
+    return Ack(_str(v["id"], f"{path}.id"), _enum(v["state"], f"{path}.state", states), stamp)
 
 
 def decode_status(value) -> ArmStatus:
     p = "arm_status"
     d = _obj(_loads(value, p), p, ("stamp", "contract", "mode", "timing", "enabled", "estop", "stop", "release",
-                                   "execution", "fault"), ("end_effector",))
+                                   "execution", "fault"), ("end_effector",) + _SOURCE_KEYS + (_SOURCE_OPTIONAL,))
+    source = _source(d, p)
     if not isinstance(d["enabled"], bool):
         raise ContractError(f"{p}.enabled: expected a boolean")
     timing = d["timing"]
@@ -480,9 +574,9 @@ def decode_status(value) -> ArmStatus:
         contract=_str(d["contract"], f"{p}.contract"),
         mode=_enum(d["mode"], f"{p}.mode", MODES),
         timing=timing, enabled=d["enabled"], estop=estop,
-        stop=_ack(d["stop"], f"{p}.stop", STOP_STATES),
+        stop=_ack(d["stop"], f"{p}.stop", STOP_STATES, source is not None),
         release=_ack(d["release"], f"{p}.release", RELEASE_STATES),
-        execution=execution, fault=fault, end_effector=end_effector)
+        execution=execution, fault=fault, end_effector=end_effector, source=source)
 
 
 def _ee_unit(value: Any, path: str) -> float:

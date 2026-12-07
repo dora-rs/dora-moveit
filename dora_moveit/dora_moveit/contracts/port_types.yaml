@@ -1,11 +1,11 @@
-# Port types 2.2: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
+# Port types 2.3: every port the core operators (dora_moveit/dora_moveit) send or receive. 1.0 registered the
 # ports as they were at the start of the hardware-decoupling work; 2.0 adds the arm controller contract's ports
 # (docs/ARM_CONTROLLER_CONTRACT.md) and the safety gate's. joint_state and robot_state changed from float32[] to
 # JSON (arm_joint_state) when the core switched to the contract (a major change, A2). 2.1 adds optional plan
 # request ids (plan_request, plan_status, trajectory, cartesian_trajectory, stop_request, estop_request, halt,
 # execution_status) and 3-value position-only ik_request; a message without them behaves as in 2.0. 2.2 adds the optional end-effector (gripper) ports end_effector, end_effector_in and
 # end_effector_request, and the optional fields arm_status.end_effector, gate_status.end_effector_dropped and
-# gate_status.adapter.end_effector; a flow whose adapter declares no gripper does not use them. A test scans the
+# gate_status.adapter.end_effector; a flow whose adapter declares no gripper does not use them. 2.3 adds the optional source stamps (seq, stamp_mono_ns, source_instance, boot_id, stamp_uncertainty_ns) to arm_joint_state and arm_status and stop.stamp_mono_ns to a stamped arm_status (arm controller contract 1.2); an adapter that does not stamp does not use them. A test scans the
 # core's send_output("...") and input ids and fails when a port is missing here or registered but unused
 # (a `deprecated` port may be unused).
 #
@@ -151,13 +151,14 @@ types:
     producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [trajectory_execution.trajectory_executor, workflow.move_group, workflow.dual_move_group,
                 workflow.motion_commander, ik_solver.ik_op, motion_planner.planning_scene_op]
-    note: "{stamp, chains: {<chain>: {names, position, velocity}}}; at least 20 Hz; unmeasured velocity is null"
+    note: "{stamp, chains: {<chain>: {names, position, velocity}}, [seq, stamp_mono_ns, source_instance, boot_id, stamp_uncertainty_ns]}; at least 20 Hz; unmeasured velocity is null; the optional source stamp (contract 1.2) is all or nothing: stamp_mono_ns is the CLOCK_MONOTONIC ns of the reading"
   - name: arm_status/v1
     encoding: uint8[] json
     producers: [hardware node, simulator, controller.reference_setpoint, controller.reference_trajectory]
     consumers: [safety.arm_gate, trajectory_execution.trajectory_executor]
-    note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault, end_effector};
-      end_effector only for an adapter with a gripper: {kind, position, target, id, state, fault}; on change, else at least every 0.2 s"
+    note: "{stamp, contract, mode, timing, enabled, estop, stop, release, execution, fault, end_effector,
+      [seq, stamp_mono_ns, source_instance, boot_id, stamp_uncertainty_ns]}; the optional source stamp (contract 1.2) is
+      all or nothing, and a stamped status's stop carries stamp_mono_ns; end_effector only for an adapter with a gripper: {kind, position, target, id, state, fault}; on change, else at least every 0.2 s"
   - name: joint_setpoint/v1
     encoding: uint8[] json
     unit: rad

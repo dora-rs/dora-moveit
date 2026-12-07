@@ -1,6 +1,6 @@
 # Arm controller contract
 
-**Interface version: `arm_controller_contract` 1.1** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
+**Interface version: `arm_controller_contract` 1.2** (`dora_moveit/dora_moveit/contracts/versions.yaml`; rules in `contracts/README.md`).
 
 dora-moveit does not know any particular arm. An arm joins a dataflow through an **adapter node** (role
 `arm[<name>]`) that keeps to the contract below. The core's trajectory executor and safety gate talk to the
@@ -14,7 +14,9 @@ clock. Joints are addressed by **chain name and joint name**, both taken from th
 is refused as a whole; nothing is matched by position.
 
 An adapter may also drive a gripper through the optional `end_effector` port (1.1, see "End effector" below).
-A 1.0 adapter, with no gripper, is still a valid 1.1 adapter.
+A 1.0 adapter, with no gripper, is still a valid 1.1 adapter. An adapter may stamp its `arm_joint_state` and
+`arm_status` with a source stamp (1.2, see "Source stamps (1.2)" below); a 1.0 or 1.1 adapter sends none and stays
+valid.
 
 ## Version
 
@@ -23,11 +25,15 @@ fields, enum values and optional ports; a major version is needed when a field i
 optional one becomes required, or a meaning or unit changes.
 
 `arm_status.contract` is the MAJOR.MINOR of the contract the adapter keeps (`CONTRACT_VERSION` in `messages.py`,
-`"1.1"` for this document). A consumer accepts any version with the same major and reads no behaviour from the
-minor: a `"1.0"` adapter and a `"1.1"` adapter are read alike, and a `"1.1"` adapter without a gripper is valid. An
-adapter built on `SetpointAdapterCore` reports the core's `CONTRACT_VERSION`, so it says `"1.1"` from this version
-on, with or without a gripper. The other direction does not hold: a 1.0 core refuses an `arm_status` that carries
-`end_effector` (an unknown key), so an adapter that reports `end_effector` needs a 1.1 core.
+`"1.2"` for this document). A consumer accepts any version with the same major and reads no behaviour from the
+minor: a `"1.0"`, a `"1.1"` and a `"1.2"` adapter are read alike, and a `"1.1"` adapter without a gripper is valid.
+An adapter built on `SetpointAdapterCore` reports the core's `CONTRACT_VERSION`, so it says `"1.2"` from this version
+on, with or without a gripper, and it must stamp (L1 `A9.source_stamps` fails it otherwise). An adapter that reports
+`"1.1"` or `"1.0"` sends no stamps and stays valid. The other direction does not hold: a 1.0 core refuses an
+`arm_status` that carries `end_effector` (an unknown key), so an adapter that reports `end_effector` needs a 1.1
+core, and a 1.1 core refuses a stamped message, so an adapter that stamps needs a 1.2 core. A 1.2 core reads 1.0 and
+1.1 messages as before, and a message without the stamp group encodes byte for byte as in 1.1 (apart from
+`contract`). Adapters and core share one environment, so this holds wherever a package pins core 1.2 or later.
 
 ## Ports
 
@@ -43,7 +49,7 @@ follows it itself).
 | in | `estop` | both | `{"reason": str}`: any content, a malformed message included, is an emergency stop; latched |
 | in | `release` | both | `{"id": str}`: clear the estop latch and hold the current position |
 | in | `end_effector` | both, optional | `{"id": str, "position": 0..1, "effort": 0..1 \| null}`: move the gripper (see "End effector") |
-| out | `arm_joint_state` | both | `{"stamp": s, "chains": {<chain>: {"names": [...], "position": [...], "velocity": [rad/s or null, ...] or null}}}`, at least 20 Hz. A velocity that is not measured is `null`, never 0 |
+| out | `arm_joint_state` | both | `{"stamp": s, "chains": {<chain>: {"names": [...], "position": [...], "velocity": [rad/s or null, ...] or null}}}` plus the optional source stamp (1.2), at least 20 Hz. A velocity that is not measured is `null`, never 0 |
 | out | `arm_status` | both | see below; sent at once when something changes, otherwise at least every 0.2 s |
 
 `timing: exact` means the adapter follows the point times as given; `controller` means the times are a hint and
@@ -53,14 +59,16 @@ the controller may retime within its limits. `goal_tolerance` is the arrival dis
 `arm_status`:
 
 ```json
-{"stamp": s, "contract": "1.1", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
+{"stamp": s, "contract": "1.2", "mode": "setpoint|trajectory", "timing": "exact|controller|null", "enabled": bool,
  "estop": null | {"reason": str, "state": "issued|confirmed"},
- "stop": null | {"id": str, "state": "issued|confirmed|failed"},
+ "stop": null | {"id": str, "state": "issued|confirmed|failed", "stamp_mono_ns": int},  // stamp: only when stamped
  "release": null | {"id": str, "state": "done|refused"},
  "execution": null | {"id": str, "state": "accepted|running|succeeded|failed|cancelled|stopped", "reason": str},
  "fault": null | str,
  "end_effector": {"kind": "gripper", "position": 0..1, "target": 0..1 | null, "id": str | null,
                   "state": "idle|moving|reached|blocked|failed", "fault": str | null}}   // optional
+ // optional source stamp (1.2), all four or none: "seq": int, "stamp_mono_ns": int, "source_instance": str,
+ // "boot_id": str; and optionally "stamp_uncertainty_ns": int
 ```
 
 - `stop` and `estop` are answered with `issued` at once. When the arm measurably holds still (below) the state
@@ -145,6 +153,48 @@ Adapter rules:
 - An arm fault alone leaves the gripper holding. A gripper hardware fault latches an estop with that reason.
 - The gripper is disabled after the arm is at rest at exit.
 - A gripper command never clears a stop or an estop.
+
+## Source stamps (1.2, optional)
+
+An adapter may stamp `arm_joint_state` and `arm_status` so that a consumer can tell when a measurement was made and
+that no message of the stream was skipped. A later protocol relies on this to prove arrival and stop.
+
+Fields. Top-level, on both `arm_joint_state` and `arm_status`: `seq` (integer >= 1), `stamp_mono_ns` (integer >= 0),
+`source_instance` (string), `boot_id` (string) and optional `stamp_uncertainty_ns` (integer >= 0, absent = 0). On
+`arm_status.stop` (when not null): `stamp_mono_ns` (integer >= 0). Integers are JSON integers, not booleans, in
+0..18446744073709551615 (`seq` from 1; the decimal-string form belongs to `arm-exec/2` only). `source_instance` and
+`boot_id` are 1 to 128 characters of `[A-Za-z0-9_.:-]` (a uuid4 string and a `/proc/sys/kernel/random/boot_id` value
+fit).
+
+All or nothing. A message has all four of `seq`, `stamp_mono_ns`, `source_instance`, `boot_id` or none of them.
+`stamp_uncertainty_ns` without the four is refused, and so is `stop.stamp_mono_ns` on a status without them. A
+stamped status whose `stop` is not null has `stop.stamp_mono_ns`. `release.stamp_mono_ns` does not exist.
+
+Meanings.
+
+- `arm_joint_state.stamp_mono_ns`: `CLOCK_MONOTONIC` ns when the positions were read from the controller, never later
+  than the oldest reading in the message (publish or receive time is wrong).
+- `arm_status.stamp_mono_ns`: the read time of the newest measurement the status is based on (with a gripper: when
+  `end_effector.position` was read).
+- `stop.stamp_mono_ns`: `CLOCK_MONOTONIC` ns when the adapter first reported this stop id in this state: at or after
+  the change, never before it.
+- `seq`: +1 per published message of one port of one `source_instance`, from 1, never reused. Each port
+  (`arm_joint_state`, `arm_status`) has its own counter; one `source_instance` per process start.
+- `boot_id`: the stamping host's `/proc/sys/kernel/random/boot_id`, stripped.
+
+Rules. Within one `source_instance` and port, `seq` rises by exactly 1 and `stamp_mono_ns` never decreases. A lost
+message stays visible as a gap (no renumbering). Rates are unchanged: `arm_joint_state` at least 20 Hz;
+`arm_status` on change and at least every 0.2 s. The wall-clock `stamp` stays for 1.1 consumers and is never
+evidence; nor is any receive time taken by a consumer.
+
+Compatibility. A 1.2 core reads 1.0 and 1.1 messages as before, and a message without the group encodes byte for
+byte as in 1.1 (apart from `contract`). The core's decoders are strict (unknown keys refused), so a **1.1 core
+refuses a stamped message**, as a 1.0 core refuses `end_effector`. An adapter that stamps needs a 1.2 core; adapters
+and core share one environment, so this holds wherever a package pins core 1.2 or later. "1.1 consumers keep
+working" holds for consumers that ignore unknown keys, not for the core's own nodes.
+
+Codec: `SourceStamp` and the `source` field of `JointState` and `ArmStatus` in `messages.py`; `Ack.stamp_mono_ns` for
+the stop.
 
 ## Core side
 
@@ -261,6 +311,10 @@ only. Items 19 to 22 apply only to an adapter that declares a gripper; their che
 
 ## Remaining risks
 
+- **A stamp is only as honest as the adapter's read point.** `stamp_mono_ns` is what the adapter says it is. An
+  adapter that stamps the publish time instead of the time it read the controller produces well-formed stamps that
+  prove nothing. The contract and L1 can check the format, the order and that a stamp is not in the future or
+  absurdly old, not where in the driver the clock was read; that stays review work.
 - **A motor that loses its link may not stay put.** The contract can require that a lost link is reported and
   latched (item 17); it cannot say what the motor does once the link is gone. Some drives keep holding their last
   command, some time out and disable (the arm then falls under gravity). Each package writes down which one its
