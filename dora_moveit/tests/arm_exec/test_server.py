@@ -744,6 +744,50 @@ def test_health_lapse_stops_cancels_health_expired_and_latches(rig):
     assert rig.ok("describe", {})["latched"] is True
 
 
+@pytest.mark.parametrize("kind", ["lease", "deadline"])
+def test_lease_or_deadline_stop_that_raises_is_sent_again_on_the_next_tick(rig, kind):
+    """The motions stay ACTIVE while the stop raises; the next tick sends a new stop and ends them as usual."""
+    rig.arm()
+    short = 200_000_000
+    motion = named(budget=short) if kind == "deadline" else named()
+    rig.ok("dispatch", rig.dispatch_params(motion, motion_id="m-1", lease_ttl=short if kind == "lease" else
+                                           LEASE_MAX_TTL))
+    rig.ok("dispatch", rig.dispatch_params(grip(0.0), motion_id="g-1", task_id="task-2"))
+    rig.driver.raise_on.add("stop")
+    rig.step(0.2)  # the lease or the deadline passed: its stop raises
+    assert stops(rig) == [f"arm-exec:f1:{INST8}"]
+    assert (rig.lookup("m-1")["phase"], rig.lookup("g-1")["phase"]) == ("ACTIVE", "ACTIVE")
+    rig.step(0.01)  # raises again
+    assert rig.lookup("m-1")["phase"] == "ACTIVE"
+    rig.driver.raise_on.clear()
+    rig.step(0.01)
+    letter = "l" if kind == "lease" else "d"
+    assert stops(rig) == [f"arm-exec:f1:{INST8}", f"arm-exec:{letter}3:{INST8}"]
+    reason = "lease_expired" if kind == "lease" else "deadline"
+    assert (rig.lookup("m-1")["phase"], rig.lookup("m-1")["reason"]) == ("ABORTED", reason)
+    assert (rig.lookup("g-1")["phase"], rig.lookup("g-1")["reason"]) == ("CANCELED", "domain_stop")
+    assert rig.ok("describe", {})["latched"] is False
+    rig.step(0.1)
+    assert len(stops(rig)) == 2
+
+
+def test_health_stop_that_raises_is_sent_again_on_the_next_tick(rig):
+    rig.arm()
+    rig.ok("dispatch", rig.dispatch_params(named(), motion_id="m-1"))
+    rig.driver.raise_on.add("stop")
+    rig.t += 3.0
+    rig.gate()
+    rig.step()  # the health lapsed: latched at once, its stop raises
+    assert rig.ok("describe", {})["latched"] is True
+    assert stops(rig) == [f"arm-exec:f1:{INST8}"] and rig.lookup("m-1")["phase"] == "ACTIVE"
+    rig.driver.raise_on.clear()
+    rig.step(0.01)  # the same health stop again, before the lapsed lease's stop
+    assert stops(rig) == [f"arm-exec:f1:{INST8}", f"arm-exec:h1:{INST8}"]
+    assert (rig.lookup("m-1")["phase"], rig.lookup("m-1")["reason"]) == ("CANCELED", "health_expired")
+    rig.step(0.1)
+    assert len(stops(rig)) == 2
+
+
 def test_gate_latch_cancels_estop_including_a_motion_waiting_for_its_proof(rig):
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(named()))
@@ -861,6 +905,29 @@ def test_dispatch_stamp_step_details(rig, detail, feed):
     rig.arm()
     feed(rig)
     rig.err("dispatch", rig.dispatch_params(named()), "BACKEND_UNCONFIRMED", detail)
+
+
+@pytest.mark.parametrize("silent", ["both", "arm_joint_state", "arm_status"])
+def test_dispatch_after_a_silent_stream_is_unstamped_as_ready_is_false(rig, silent):
+    """Ruling B23 (M1): step 7 also refuses ``UNSTAMPED`` when a required stream's newest message is older than the
+    freshness bound ``describe.ready`` uses (2.0 s), so dispatch and ready agree; a plan-only motion skips it."""
+    rig.arm()
+    for _ in range(5):  # 2.5 s; the silent stream sends nothing
+        rig.advance(0.5)
+        if silent != "arm_joint_state" and silent != "both":
+            rig.joints()
+        if silent != "arm_status" and silent != "both":
+            rig.status()
+    rig.health()
+    assert rig.ok("describe", {})["ready"] is False
+    rig.err("dispatch", rig.dispatch_params(named()), "BACKEND_UNCONFIRMED", "UNSTAMPED")
+    rig.err("dispatch", rig.dispatch_params(grip(0.0), motion_id="g-1"), "BACKEND_UNCONFIRMED", "UNSTAMPED")
+    assert called(rig.driver, "begin_motion_async") == [] and called(rig.driver, "send_gripper") == []
+    rig.ok("dispatch", rig.dispatch_params(named(plan_only=True), motion_id="m-plan"))
+    rig.ok("cancel", rig.cancel_params("m-plan"))
+    rig.streams()
+    assert rig.ok("describe", {})["ready"] is True
+    assert rig.ok("dispatch", rig.dispatch_params(named()))["phase"] == "ACTIVE"
 
 
 def test_dispatch_gripper_needs_the_status_stream_stamped(rig):
@@ -1058,15 +1125,24 @@ def test_datagram_over_65507_bytes_gets_the_generic_reply(rig):
     assert rig.server.handle(over.encode(), rig.t, rig.now_ns) == GENERIC_REPLY
 
 
-def test_dispatch_whose_driver_call_raises_gets_no_reply_and_a_stop(rig, capsys):
+def test_dispatch_whose_driver_call_raises_gets_no_reply_a_stop_and_an_aborted_failed_record(rig, capsys):
+    """Ruling B24: the dispatch gets no reply (unknown outcome), the domain is stopped, and the motion is recorded
+    ``ABORTED`` ``failed`` with its params digest: lookup and the replay answer it, nothing is applied again."""
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(grip(0.0), motion_id="g-1", task_id="task-2"))
     rig.driver.raise_on.add("begin_motion_async")
-    assert rig.send("dispatch", rig.dispatch_params(named())) is None
-    rig.err("lookup", {"motion_id": "m-1"}, "NOT_FOUND")  # unknown outcome
+    params = rig.dispatch_params(named())
+    assert rig.send("dispatch", params) is None
+    rec = rig.lookup("m-1")
+    assert (rec["phase"], rec["reason"], rec["plan_only"], rec["executed"]) == ("ABORTED", "failed", False, True)
     assert stops(rig)[-1] == f"arm-exec:c1:{INST8}"  # best effort: whatever was sent is stopped
     assert (rig.lookup("g-1")["phase"], rig.lookup("g-1")["reason"]) == ("CANCELED", "domain_stop")
     assert not rig.server.authority.latched  # the stop was sent: nothing runs without a record
+    rig.driver.raise_on.clear()
+    assert rig.ok("dispatch", params) == rec  # the retry is a lookup (B16)
+    rig.err("dispatch", dict(params, task_id="task-9"), "REFUSED", "DUPLICATE_MOTION_ID")
+    assert len(called(rig.driver, "begin_motion_async")) == 1
+    assert rig.state.book.get("m-1").state == "ABORTED"  # arm_api's history has it too
     assert TOKEN not in capsys.readouterr().out
 
 
@@ -1087,9 +1163,39 @@ def test_dispatch_whose_driver_call_and_stop_both_raise_latches_the_domain(rig, 
     assert rig.server.authority.latched and rig.server.authority.needs_revoke
     rig.driver.raise_on.clear()
     assert rig.ok("describe", {})["latched"] is True
-    rig.err("lookup", {"motion_id": "x-1"}, "NOT_FOUND")
-    rig.err("dispatch", params, "REFUSED", "LATCHED")
+    rec = rig.lookup("x-1")
+    assert (rec["phase"], rec["reason"], rec["executed"]) == ("ABORTED", "failed", True)  # B24
+    assert rig.ok("dispatch", params) == rec  # the retry is a lookup: never a second motion
+    other = dict(params, motion_id="x-2")
+    rig.err("dispatch", other, "REFUSED", "LATCHED")
     assert len(called(rig.driver, failing)) == 1
+
+
+def test_arm_relative_whose_execute_raises_is_never_applied_again(rig):
+    """Ruling B24: an ``arm_relative`` step may have reached the adapter before ``execute`` raised; a retry of the
+    same dispatch returns the ``ABORTED`` ``failed`` record and never moves the arm a second step."""
+    rig.arm()
+    rig.driver.relative = CartesianPath([HOME, MID], 1.0, "", 0.0)
+    params = rig.dispatch_params(dict(RELATIVE), motion_id="r-1")
+    rig.driver.raise_on.add("execute")
+    assert rig.send("dispatch", params) is None
+    rig.driver.raise_on.clear()
+    rec = rig.lookup("r-1")
+    assert (rec["phase"], rec["reason"], rec["plan_only"], rec["executed"]) == ("ABORTED", "failed", False, True)
+    assert stops(rig)[-1] == f"arm-exec:c1:{INST8}" and not rig.server.authority.latched
+    for _ in range(2):
+        assert rig.ok("dispatch", params) == rec
+    rig.step(0.05)
+    assert rig.lookup("r-1") == rec  # final
+    assert len(called(rig.driver, "execute")) == 1 and len(called(rig.driver, "plan_relative_path")) == 1
+
+
+def test_plan_only_dispatch_whose_driver_call_raises_is_recorded_not_executed(rig):
+    rig.arm()
+    rig.driver.raise_on.add("begin_motion_async")
+    assert rig.send("dispatch", rig.dispatch_params(named(plan_only=True))) is None
+    rec = rig.lookup("m-1")
+    assert (rec["phase"], rec["reason"], rec["plan_only"], rec["executed"]) == ("ABORTED", "failed", True, False)
 
 
 def test_cancel_whose_stop_raises_gets_no_reply_latches_and_keeps_the_motions_active(rig):

@@ -15,12 +15,14 @@ Readings the Design leaves open are chosen toward refusing, stopping or staying 
 "Gateway notes"):
 
 * A motion's frame (``arm_pose``, ``arm_relative``) is checked with resource and kind (step 5).
-* Step 7 needs both stamped streams ready (``SampleStore.stream_state``) for every motion that is not plan only.
+* Step 7 needs both stamped streams ready (``SampleStore.stream_state``) and received within ``describe.ready``'s
+  freshness bound (Ruling B23) for every motion that is not plan only.
 * After ``restart_required`` the positive ops answer ``BACKEND_UNCONFIRMED`` ``NEW_INSTANCE``: ``dispatch`` (not plan
   only, step 7), ``renew``, ``evidence`` and ``rearm``; and no arrival is confirmed any more.
 * A dispatch whose driver call raised gets no reply (the outcome is unknown) and a stop ``arm-exec:c<n>:<inst8>``:
   a motion that may have started never runs without a record, a lease and a deadline. When that stop, or a cancel
   stop, raises, the domain latches and needs a revoke (``Authority.stop_failed``, as a retire whose stop raises).
+  The motion is recorded ``ABORTED`` ``failed`` (Ruling B24): ``lookup`` and the replay answer it.
 * The gate level given to the authority's tick is the last fresh one (a stale gate is no new observation).
 * An evidence gripper role must come from the system role's ``source_instance`` (else ``NEW_INSTANCE``).
 """
@@ -193,12 +195,16 @@ class ArmExecServer:
                 "capabilities": list(CAPABILITIES) + ([GRIPPER_CAPABILITY] if self._gripper else []),
                 "api_capabilities": copy.deepcopy(self.state.capabilities), "max_motions": self.config.max_motions}
 
+    def _streams_fresh(self, now_ns: int) -> bool:
+        """Both ports received a message in the last ``STALE_S`` (2.0 s): the freshness bound of ``ready`` and of
+        dispatch step 7 (Ruling B23)."""
+        return all(port in self._received and 0 <= now_ns - self._received[port] <= STALE_S * NS
+                   for port in (JOINT_SOURCE_ID, STATUS_SOURCE_ID))
+
     def _ready(self, now: float, now_ns: int) -> bool:
         """A fresh gate, both stamped streams of this boot clean and received in the last 2.0 s, no restart."""
-        fresh = all(port in self._received and 0 <= now_ns - self._received[port] <= STALE_S * NS
-                    for port in (JOINT_SOURCE_ID, STATUS_SOURCE_ID))
-        return (fresh and _fresh_gate(self.state, now) is not None and self.samples.stream_state() is None
-                and not self.samples.restart_required)
+        return (self._streams_fresh(now_ns) and _fresh_gate(self.state, now) is not None
+                and self.samples.stream_state() is None and not self.samples.restart_required)
 
     def _state(self, params: dict, now: float, now_ns: int) -> dict:
         snap = status_snapshot(self.state, now)
@@ -259,8 +265,9 @@ class ArmExecServer:
         if REQ_ID_RE.fullmatch(motion_id) is None:  # 6
             return _refused("bad_params")
         plan_only = motion["plan_only"]
-        if not plan_only:  # 7
-            detail = self.samples.stream_state() or ("NEW_INSTANCE" if self.samples.restart_required else None)
+        if not plan_only:  # 7 (B23: a stream silent for longer than ready's bound is UNSTAMPED too)
+            detail = (self.samples.stream_state() or ("NEW_INSTANCE" if self.samples.restart_required else None)
+                      or (None if self._streams_fresh(now_ns) else "UNSTAMPED"))
             if detail is not None:
                 return _error("BACKEND_UNCONFIRMED", detail)
         req = _api_request(motion, motion_id)
@@ -278,7 +285,10 @@ class ArmExecServer:
             try:
                 reply = start_motion(self.state, req, now)
             except Exception:
-                self._stop_after_failed_dispatch()
+                try:  # B24: recorded first, so neither the stop nor its failure can leave the motion unrecorded
+                    self._record_failed_dispatch(params, req, digest, lease_until, hard_deadline, now, now_ns)
+                finally:
+                    self._stop_after_failed_dispatch()
                 raise
             if reply.get("result") != "ok":
                 return api_error(reply)
@@ -287,6 +297,22 @@ class ArmExecServer:
                         dispatched_ns=now_ns, joint_names=self.joint_names)
         self._add(er)
         return self._wire(er)
+
+    def _record_failed_dispatch(self, params: dict, req: dict, digest: str, lease_until: int, hard_deadline: int,
+                                now: float, now_ns: int) -> None:
+        """Ruling B24: a dispatch whose driver call raised is recorded ``ABORTED`` ``failed`` with its params digest,
+        in arm_api's history too: ``lookup`` and the replay (B16) answer it, so a retry never applies the motion again
+        (an ``arm_relative`` step above all). ``executed`` is ``not plan_only``: a driver call that raised may have
+        sent the motion. The dispatch itself still gets no reply (the outcome is unknown)."""
+        motion = params["motion"]
+        rec = MotionRecord(params["motion_id"], req["cmd"], params["resource"], now, plan_only=motion["plan_only"],
+                           executed=not motion["plan_only"])
+        rec.finish("ABORTED", "failed")
+        if self.state.book.get(rec.motion_id) is None:
+            self.state.book.add(rec)
+        er = ExecRecord(rec, params["task_id"], self.authority.control_epoch, digest, 1, lease_until, hard_deadline,
+                        override=("ABORTED", "failed"), dispatched_ns=now_ns, joint_names=self.joint_names)
+        self._add(er)
 
     def _plan_only_gripper(self, req: dict, now: float) -> Union[MotionRecord, dict]:
         """R2.4/R2.5: arm_api's parameter checks (an ArmError when they refuse), nothing sent to the driver, the
