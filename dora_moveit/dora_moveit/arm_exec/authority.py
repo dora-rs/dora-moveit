@@ -17,8 +17,10 @@ Readings the Design leaves open are chosen toward refusing or stopping:
   once), so a refused attempt never arms later; a new ``attempt_id`` is needed.
 * A revoke latches and needs a revoke until its stop was sent; a retire whose stop raises latches and needs a
   revoke. The exception propagates (no reply: the outcome is unknown).
-* The gate is level-triggered: every tick (and every rearm) that sees it latched sets ``needs_revoke``, so a revoke
-  taken while the operator's latch holds must be repeated after the release.
+* The gate is level-triggered: every tick (and every rearm) that sees it latched sets ``needs_revoke``. A revoke
+  taken while the operator estop is held (the last gate level a tick or a rearm observed was latched) is voided: it
+  still stops, finalizes and acknowledges, but leaves ``needs_revoke`` set; the gateway revokes again after the
+  release. Before the first observation the level counts as released.
 * ``max_pending`` never evicts the latest revoke, the latest rearm attempt or the record just added; those may keep
   the count above the bound (at most two), because revoke and rearm are never refused for capacity.
 * Rearm order 11 takes a positive system role only when its ``stop_id`` is the latest revoke's stop; any other
@@ -105,6 +107,7 @@ class Authority:
         self._attempts: Dict[str, Tuple[dict, dict]] = {}  # attempt_id -> (params, result)
         self._latest_revoke: Optional[int] = None
         self._latest_attempt: Optional[str] = None
+        self._gate_latched = False  # the last gate level a tick or a rearm observed
 
     # ------------------------------------------------------------ scope
 
@@ -208,7 +211,9 @@ class Authority:
     def revoke(self, req: dict, now_ns: int, stop: Callable[[str], None],
                finalize_all: Callable[[str], None]) -> dict:
         """Fence the whole domain: stop, finalize every ACTIVE motion (``finalize_all("revoked")``, called after the
-        stop with ``fence_seq`` already the new fence), latch; this revoke is the fresh fence a rearm needs."""
+        stop with ``fence_seq`` already the new fence), latch. This revoke is the fresh fence a rearm needs, unless
+        the operator estop is held (the last gate level observed was latched): then it is voided and the gateway
+        revokes again after the release."""
         err = self._scope(req, "le", True)
         if err is not None:
             return err
@@ -227,7 +232,7 @@ class Authority:
         self.needs_revoke = True  # until this fence's stop was sent
         stop(stop_id)
         finalize_all("revoked")
-        self.needs_revoke = False
+        self.needs_revoke = self._gate_latched  # a revoke during a held estop is voided
         self.stop_revision = rev
         receipt = {"robot_id": self.binding["robot_id"], "backend_instance": self.binding["backend_instance"],
                    "control_epoch": req["control_epoch"], "resources": list(self.binding["resources"]),
@@ -301,12 +306,13 @@ class Authority:
     def on_tick(self, now_ns: int, gate_latched: bool, leases: Dict[str, int]) -> List[Tuple[str, str]]:
         """The stops due: ``("health", stop_id)`` when an armed domain's health lapsed (it latches and needs a
         revoke), then ``("lease", motion_id)`` per lapsed lease, earliest first (no latch). A latched gate latches and
-        needs a revoke (arm_api settles the motions)."""
+        needs a revoke (arm_api settles the motions); its level is kept for ``revoke``."""
         actions: List[Tuple[str, str]] = []
         if not self.latched and not self._health_current(now_ns):
             self.latched = True
             self.needs_revoke = True
             actions.append(("health", self.next_stop_id("h")))
+        self._gate_latched = bool(gate_latched)
         if gate_latched:
             self.latched = True
             self.needs_revoke = True
@@ -347,6 +353,7 @@ class Authority:
             return None
         if not isinstance(gate, dict) or not isinstance(gate.get("latched"), bool):  # 3
             return _error("GATE_UNKNOWN")
+        self._gate_latched = gate["latched"]
         if gate["latched"]:
             self.latched = True  # a latched gate observed: as on a tick
             self.needs_revoke = True

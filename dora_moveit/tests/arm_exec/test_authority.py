@@ -598,12 +598,48 @@ def test_gate_latched_observed_latches_and_sets_needs_revoke():
     assert a.latched and a.needs_revoke
 
 
-def test_gate_latched_on_a_later_tick_voids_a_revoke_taken_during_it():
+def test_revoke_while_the_estop_is_held_stays_voided_after_the_release():
+    """Ruling: a revoke taken while the operator estop is held is voided; the gateway revokes again after release."""
+    a, _ = armed()
+    assert a.on_tick(NOW + 1, True, {}) == []  # operator estop held
+    calls = Calls()
+    f2 = do_revoke(a, "rv-2", rev=2, calls=calls)  # still a fence: it stops and acknowledges
+    assert calls.log == [("stop", f"arm-exec:f2:{INST8}"), ("finalize", "revoked")]
+    assert a.latched and a.needs_revoke  # but not the fresh fence a rearm needs
+    assert a.on_tick(NOW + 2, False, {}) == []  # release lands before any later tick sees the latch
+    reply = a.rearm(rearm_params(attempt("a-2", 2, 3, 2), f2), NOW + 2, GATE_OK, system_ok(f2))
+    check_error(reply, "REFUSED", "REVOKE_REQUIRED")
+    assert a.latched and a.control_epoch == 2
+    f3 = do_revoke(a, "rv-3", rev=2)  # revoked again after the release
+    assert not a.needs_revoke
+    check_rearmed(a.rearm(rearm_params(attempt("a-3", 2, 3, 2), f3), NOW + 3, GATE_OK, system_ok(f3)))
+    assert not a.latched and a.control_epoch == 3
+
+
+def test_revoke_while_a_rearm_saw_the_estop_held_stays_voided():
+    a, f1 = armed()
+    check_error(a.rearm(rearm_params(attempt("a-2", 2, 3), f1), NOW, GATE_LATCHED, system_ok(f1)), "ESTOP_ACTIVE")
+    f2 = do_revoke(a, "rv-2", rev=2)
+    assert a.needs_revoke
+    check_error(a.rearm(rearm_params(attempt("a-3", 2, 3, 2), f2), NOW, GATE_OK, system_ok(f2)),
+                "REFUSED", "REVOKE_REQUIRED")
+
+
+def test_revoke_after_a_released_tick_clears_needs_revoke():
     a, _ = armed()
     a.on_tick(NOW + 1, True, {})
+    a.on_tick(NOW + 2, False, {})  # the gate was seen released before the revoke
+    f2 = do_revoke(a, "rv-2", rev=2)
+    assert a.latched and not a.needs_revoke
+    check_rearmed(a.rearm(rearm_params(attempt("a-2", 2, 3, 2), f2), NOW + 2, GATE_OK, system_ok(f2)))
+    assert not a.latched and a.control_epoch == 3
+
+
+def test_gate_still_latched_on_a_later_tick_voids_a_revoke():
+    a, _ = armed()  # the gate was last seen released: this revoke counts until a tick sees the latch
     do_revoke(a, "rv-2", rev=2)
     assert not a.needs_revoke
-    a.on_tick(NOW + 2, True, {})  # still latched after the revoke: the revoke must come after the release
+    a.on_tick(NOW + 2, True, {})
     assert a.needs_revoke
 
 
