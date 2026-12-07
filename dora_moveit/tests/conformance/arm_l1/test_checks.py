@@ -984,3 +984,115 @@ def test_a9_partial_source_group_fails():
 
 def test_a9_no_messages_fails():
     assert a9([]).status == "FAIL"
+
+
+# ---------------------------------------------------------------- A9: the stop stamps, one instance for both ports
+
+MS = 1_000_000
+
+
+def stop_stream(reports, send_at=None, stop_id="s1", tx_offset=-5 * MS, n=60, tx=True):
+    """A clean stamped stream of ``n`` states (10 ms apart) and a status every 5 states. ``reports``: ``{state
+    index: (stop id, state, stop stamp offset in ns from M0)}``; a status from that index on carries that stop
+    until the next entry (``None``: no stop). ``send_at``: the state index at which the probe sent ``stop_id``
+    (its ``tx_mono_ns`` is that state's stamp + ``tx_offset``; ``tx=False``: the line has none)."""
+    events = [stamped(state(T0 + k * DT, Q0), k + 1, M0 + k * 10 * MS) for k in range(n)]
+    current = None
+    for m, k in enumerate(range(0, n, 5)):
+        current = reports.get(k, current) if k in reports else current
+        fields = {"contract": "1.2"}
+        if current is not None:
+            fields["stop"] = {"id": current[0], "state": current[1]}
+        events.append(stamped(status(T0 + k * DT + 1e-4, **fields), m + 1, M0 + k * 10 * MS,
+                              stop_stamp=None if current is None else M0 + current[2]))
+    if send_at is not None:
+        e = sent(T0 + send_at * DT - 1e-4, "stop", {"id": stop_id})
+        if tx:
+            e["tx_mono_ns"] = M0 + send_at * 10 * MS + tx_offset
+        events.append(e)
+    return events
+
+
+GOOD_STOP = {10: ("s1", "issued", 100 * MS + 1), 30: ("s1", "confirmed", 300 * MS + 1)}
+
+
+def test_a9_good_stop_stamps_pass():
+    r = a9(stop_stream(GOOD_STOP, send_at=10))
+    assert r.status == "PASS", r.detail
+
+
+def test_a9_stop_stamp_later_than_receipt_fails():
+    ev = stop_stream({10: ("s1", "issued", 100 * MS + LAG + 1)}, send_at=10)
+    r = a9(ev)
+    assert r.status == "FAIL" and "stop.stamp_mono_ns" in r.detail and "later than" in r.detail
+    assert "arm_status #3 (seq 3)" in r.detail
+
+
+def test_a9_stop_stamp_must_stay_while_the_stop_is_unchanged():
+    ev = stop_stream(GOOD_STOP, send_at=10)
+    late = [e for e in ev if e["port"] == "arm_status" and (e["msg"].get("stop") or {}).get("state") == "issued"]
+    late[1]["msg"]["stop"]["stamp_mono_ns"] += 1  # the second issued report: its stop stamp moved
+    r = a9(ev)
+    assert r.status == "FAIL" and "changed" in r.detail and "'s1' issued" in r.detail and "seq 4" in r.detail
+
+
+def test_a9_confirmed_before_issued_fails():
+    ev = stop_stream({10: ("s1", "issued", 100 * MS + 1), 30: ("s1", "confirmed", 100 * MS)}, send_at=10)
+    r = a9(ev)
+    assert r.status == "FAIL" and "confirmed" in r.detail and "before" in r.detail and "seq 7" in r.detail
+
+
+def test_a9_reissued_stop_is_judged_against_its_own_issue():
+    reports = dict(GOOD_STOP)
+    reports[40] = ("s1", "issued", 400 * MS + 1)  # the same id again (after a followed command)
+    reports[50] = ("s1", "confirmed", 500 * MS + 1)
+    assert a9(stop_stream(reports, send_at=10)).status == "PASS"
+    reports[50] = ("s1", "confirmed", 350 * MS)  # after the first issue, before the second
+    r = a9(stop_stream(reports, send_at=10))
+    assert r.status == "FAIL" and "confirmed" in r.detail
+
+
+def test_a9_first_report_stamped_before_the_probe_sent_the_stop_fails():
+    ev = stop_stream({10: ("s1", "issued", 100 * MS - 6 * MS)}, send_at=10)  # the read time before the stop
+    r = a9(ev)
+    assert r.status == "FAIL" and "before the probe sent it" in r.detail and "seq 3" in r.detail
+    # stamped exactly at the send: fine (at or after)
+    assert a9(stop_stream({10: ("s1", "issued", 95 * MS)}, send_at=10)).status == "PASS"
+
+
+def test_a9_first_report_judged_after_an_old_report_of_the_same_id():
+    # s1 was already confirmed before the probe sends s1 again: its old stamp is not the new stop's first report
+    reports = {0: ("s1", "confirmed", 0), 20: ("s1", "issued", 200 * MS + 1), 30: ("s1", "confirmed", 300 * MS)}
+    assert a9(stop_stream(reports, send_at=20)).status == "PASS"
+    reports[20] = ("s1", "issued", 190 * MS)
+    assert a9(stop_stream(reports, send_at=20)).status == "FAIL"
+
+
+def test_a9_sent_stop_without_tx_mono_ns_fails():
+    r = a9(stop_stream(GOOD_STOP, send_at=10, tx=False))
+    assert r.status == "FAIL" and "tx_mono_ns" in r.detail
+
+
+def test_a9_adapter_stop_not_sent_by_the_probe_is_judged_without_a_send_time():
+    ev = stop_stream({10: ("upstream_lost:joint_setpoint", "issued", 100 * MS + 1),
+                      30: ("upstream_lost:joint_setpoint", "confirmed", 300 * MS)})
+    assert a9(ev).status == "PASS"
+
+
+def test_a9_one_source_instance_for_both_ports():
+    ev = clean_stream()
+    for e in ev:
+        if e["port"] == "arm_status":
+            e["msg"]["source_instance"] = "inst-status"
+    r = a9(ev)
+    assert r.status == "FAIL" and "'inst1'" in r.detail and "'inst-status'" in r.detail
+    assert "both ports" in r.detail
+
+
+def test_a9_pass_text_over_all_scenarios_is_the_total(tmp_path):
+    for name, n in (("boot", 30), ("stop", 50)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "record.jsonl").write_text("".join(json.dumps(e) + "\n" for e in clean_stream(n)))
+    r = judge("setpoint", SPEC_MAP, LOWER, UPPER, DEFAULTS, tmp_path, ["boot", "stop"], "A9")
+    assert len(r) == 1 and r[0].status == "PASS", r[0].detail
+    assert r[0].detail.startswith("2 scenarios, in all: 80 arm_joint_state and 8 arm_status stamped")

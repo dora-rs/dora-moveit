@@ -61,6 +61,7 @@ CASES: Sequence[Case] = (
     Case("stamp_backwards", "setpoint", "stamp_backwards", "A9.source_stamps"),
     Case("stamp_wall_clock", "setpoint", "stamp_wall_clock", "A9.source_stamps"),
     Case("stamp_unstamped_stop", "setpoint", "stamp_unstamped_stop", "A9.source_stamps"),
+    Case("stamp_stop_at_read", "setpoint", "stamp_stop_at_read", "A9.source_stamps"),
     Case("good_setpoint_gripper", "setpoint", "", None, True),
     Case("gripper_object", "setpoint", "", None, True, (("REF_GRIPPER_OBJECT", "0.4"),)),  # the close ends blocked
     Case("gripper_opens_on_estop", "setpoint", "gripper_opens_on_estop", "E2.estop_holds", True),

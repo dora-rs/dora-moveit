@@ -37,7 +37,8 @@ import numpy as np
 import yaml
 
 from dora_moveit.conformance._dora_guard import guarded, pdeathsig_preexec  # noqa: E402
-from dora_moveit.conformance.arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
+from dora_moveit.conformance.arm_l1.checks import (  # noqa: E402
+    ALL, CHECKS, CheckResult, Recording, load_recording, source_stamps_detail, stamped_counts)
 from dora_moveit.conformance.arm_l1.scenarios import (  # noqa: E402
     EE_SCENARIOS, MODE_SCENARIOS, SCENARIOS, Arm, planned_duration)
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
@@ -47,6 +48,7 @@ from dora_moveit.description.arm import load_arm_description  # noqa: E402
 PROBE_MODULE = "dora_moveit.conformance.arm_l1.probe"
 STARTUP_MARGIN_S = 3.0
 TICK = "dora/timer/millis/10"
+PROBE_QUEUE_SIZE = 1000  # the probe's inputs from the adapter: a stall of the probe is never a lost message (A9)
 ADAPTER_INPUTS = {
     "setpoint": ("joint_setpoint", "stop", "estop", "release"),
     "trajectory": ("joint_trajectory", "stop", "estop", "release"),
@@ -106,7 +108,8 @@ def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, o
         "id": "l1_probe",
         "path": sys.executable,
         "args": f"-m {PROBE_MODULE}",
-        "inputs": {"tick": TICK, "arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"},
+        "inputs": dict({"tick": TICK}, **{p: {"source": f"arm/{p}", "queue_size": PROBE_QUEUE_SIZE}
+                                          for p in ("arm_joint_state", "arm_status")}),
         "outputs": list(PROBE_OUTPUTS),
         "env": {"L1_SCENARIO": scenario, "L1_MODE": mode, "L1_DESCRIPTION": str(description),
                 "L1_RECORD": str(scn_dir / "record.jsonl"),
@@ -274,6 +277,10 @@ def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenar
                                                          f"format with the description's names"))
             elif all(r.status == "SKIP" for r in per):
                 results.append(CheckResult(c.id, "SKIP", per[0].detail))
+            elif c.id == "A9.source_stamps":  # the counts summed over the scenarios that PASSed
+                passed = [stamped_counts(records[s]) for s, r in zip(scenarios, per) if r.status == "PASS"]
+                results.append(CheckResult(c.id, "PASS", f"{len(passed)} scenarios, in all: " + source_stamps_detail(
+                    sum(n for n, _ in passed), sum(n for _, n in passed))))
             else:
                 results.append(CheckResult(c.id, "PASS", f"{len(scenarios)} scenarios: {per[-1].detail}"))
         else:

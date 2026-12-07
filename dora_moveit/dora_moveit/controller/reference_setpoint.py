@@ -24,7 +24,8 @@ the gripper too.
 
 Every output is stamped (contract 1.2, ``SourceStamper``): ``arm_joint_state`` with the time of the step that
 produced the positions, ``arm_status`` with the newest such read time, only when it is sent. Faults of the stamps
-(``stamp_*`` below): a skipped seq, a stamp that goes backwards, a wall-clock stamp, a stop without its stamp.
+(``stamp_*`` below): a skipped seq, a stamp that goes backwards, a wall-clock stamp, a stop without its stamp, a stop
+stamped with the read time.
 
 Faults of the gripper (any ``REF_FAULT`` list below also applies): ``gripper_opens_on_estop`` (on estop the gripper
 goes to 1.0), ``gripper_accepts_out_of_range`` (a position above 1 is taken as 1.0 instead of refused),
@@ -84,6 +85,7 @@ COMMON_FAULTS = (
     "stamp_backwards",       # one arm_joint_state stamp is 1 ms below the previous one
     "stamp_wall_clock",      # stamps with time.time_ns() instead of the monotonic clock
     "stamp_unstamped_stop",  # a stamped arm_status whose stop lacks stop.stamp_mono_ns (sent as raw JSON)
+    "stamp_stop_at_read",    # stamps the stop with the status's read time (before the stop arrived), not its report
 )
 SETPOINT_FAULTS = COMMON_FAULTS + (
     "ignore_expiry",         # keeps following the last setpoint after it expired
@@ -380,6 +382,8 @@ class StandIn:
         changed = self.last_status is None or key != self.last_status
         if changed or now - self.last_status_t >= STATUS_PERIOD_S - 1e-9:
             stamped = self.stamper.stamp_status(dataclasses.replace(s, stamp=self.wall()), self.read_ns)
+            if self.fault == "stamp_stop_at_read" and stamped.stop is not None:
+                stamped = dataclasses.replace(stamped, stop=dataclasses.replace(stamped.stop, stamp_mono_ns=self.read_ns))
             if self.fault == "stamp_unstamped_stop" and stamped.stop is not None:
                 body = json.loads(bytes(encode(stamped).to_pylist()))
                 del body["stop"]["stamp_mono_ns"]  # the codec refuses this status: raw JSON

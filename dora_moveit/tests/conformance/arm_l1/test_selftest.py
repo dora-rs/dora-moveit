@@ -76,7 +76,7 @@ def test_gripper_case_without_gripper_truth_is_not_evidence(tmp_path):
 
 def test_stamp_cases_must_fail_a9_and_are_judged_on_the_stop_scenario(tmp_path):
     by_name = {c.name: c for c in selftest.CASES}
-    for n in ("stamp_seq_skip", "stamp_backwards", "stamp_wall_clock", "stamp_unstamped_stop"):
+    for n in ("stamp_seq_skip", "stamp_backwards", "stamp_wall_clock", "stamp_unstamped_stop", "stamp_stop_at_read"):
         assert by_name[n][1:] == ("setpoint", n, "A9.source_stamps", False, ())
     case = by_name["stamp_seq_skip"]
     report = {"checks": [{"id": "A9.source_stamps", "status": "FAIL", "detail": "x"},

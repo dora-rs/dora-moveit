@@ -1102,18 +1102,102 @@ def check_source_stamps(rec, truth, spec, lower, upper, d) -> CheckResult:
             problems.append(f"{name(port, k, src)}: stamp_mono_ns is {(rx - src.stamp_mono_ns) / 1e9:.3f} s older "
                             f"than the probe's receipt (limit {STAMP_MAX_AGE_NS / 1e9:.1f} s)")
             break
+    first_instance: Dict[str, str] = {}
+    for port, k, e, src, why in entries:
+        if src is not None:
+            first_instance.setdefault(port, src.source_instance)
+    if len(set(first_instance.values())) > 1:
+        problems.append(f"arm_joint_state source_instance {first_instance['arm_joint_state']!r} but arm_status "
+                        f"source_instance {first_instance['arm_status']!r}: one source instance stamps both ports")
     for port, k, e, src, why in entries:
         stop = e["msg"].get("stop") if port == "arm_status" else None
         if src is not None and stop is not None and not (isinstance(stop, dict) and _is_uint(stop.get("stamp_mono_ns"))):
             problems.append(f"{name(port, k, src)}: stamped status with a stop but no stop.stamp_mono_ns")
             break
+    statuses = [(k, src, e.get("rx_mono_ns"), e["msg"]) for port, k, e, src, why in entries
+                if port == "arm_status" and src is not None]
+    problems += _stop_stamp_problems(statuses, rec.sent("stop"))
     if problems:
         extra = f" (+{len(problems) - 3} more)" if len(problems) > 3 else ""
         return _fail(id, "; ".join(problems[:3]) + extra)
-    n_state = sum(1 for x in entries if x[0] == "arm_joint_state")
-    return CheckResult(id, "PASS", f"{n_state} arm_joint_state and {len(entries) - n_state} arm_status stamped: "
-                                   f"seq +1, stamps never backwards, one source instance, this host's boot id, "
-                                   f"each stamp within {STAMP_MAX_AGE_NS / 1e9:.1f} s before receipt")
+    return CheckResult(id, "PASS", source_stamps_detail(*stamped_counts(rec)))
+
+
+def stamped_counts(rec: Recording) -> Tuple[int, int]:
+    """How many ``arm_joint_state`` and ``arm_status`` JSON objects the probe received (all stamped at PASS)."""
+    return tuple(sum(1 for e in rec.got(port) if isinstance(e.get("msg"), dict)) for port in _STAMP_PORTS)
+
+
+def source_stamps_detail(n_state: int, n_status: int) -> str:
+    """The PASS text of ``A9.source_stamps`` for these message counts."""
+    return (f"{n_state} arm_joint_state and {n_status} arm_status stamped: seq +1, stamps never backwards, one source "
+            f"instance, this host's boot id, each stamp within {STAMP_MAX_AGE_NS / 1e9:.1f} s before receipt; stop "
+            f"stamps constant per stop state, confirmed not before issued, not before the probe sent the stop")
+
+
+def _stop_stamp_problems(statuses, sent_stops) -> List[str]:
+    """The stop stamps of the stamped ``arm_status`` messages ``[(k, source, rx_mono_ns, msg)]`` (receive order),
+    the first offence of each kind:
+
+    (a) a stop stamp later than the probe's receipt of its status;
+    (b) a stop stamp that changes while ``(stop.id, stop.state)`` stays the same from one status to the next;
+    (c) a ``confirmed`` stamp lower than the stamp of the latest ``issued`` report of the same stop id;
+    (d) the first report of a stop the probe sent (the first status received after the send whose stop has that
+        id and differs from the stop shown just before the send) stamped before the probe's ``tx_mono_ns``.
+    """
+    problems: List[str] = []
+    kinds = set()
+
+    def report(kind: str, text: str) -> None:
+        if kind not in kinds:
+            kinds.add(kind)
+            problems.append(text)
+
+    def stop_of(msg: dict):
+        stop = msg.get("stop")
+        if isinstance(stop, dict) and _is_uint(stop.get("stamp_mono_ns")):
+            return (stop.get("id"), stop.get("state")), stop["stamp_mono_ns"]
+        return None, None
+
+    prev_pair = prev_ns = None
+    issued: Dict[object, int] = {}  # stop id -> stamp of its latest issued report
+    for k, src, rx, msg in statuses:
+        pair, ns = stop_of(msg)
+        where = f"arm_status #{k} (seq {src.seq})"
+        if pair is not None:
+            if _is_uint(rx) and ns > rx:
+                report("a", f"{where}: stop.stamp_mono_ns {ns} is later than the probe's receipt {rx}")
+            if pair == prev_pair and ns != prev_ns:
+                report("b", f"{where}: stop.stamp_mono_ns changed ({prev_ns} -> {ns}) while the stop stayed "
+                            f"{pair[0]!r} {pair[1]}")
+            if pair[1] == "issued" and pair != prev_pair:
+                issued[pair[0]] = ns
+            elif pair[1] == "confirmed" and pair[0] in issued and ns < issued[pair[0]]:
+                report("c", f"{where}: stop {pair[0]!r} confirmed at {ns}, before it was issued "
+                            f"({issued[pair[0]]})")
+        prev_pair, prev_ns = pair, ns
+    for e in sent_stops:
+        msg, tx = e.get("msg"), e.get("tx_mono_ns")
+        if not (isinstance(msg, dict) and isinstance(msg.get("id"), str)):
+            continue  # no id: nothing to find in the statuses
+        sid = msg["id"]
+        if not _is_uint(tx):
+            report("d0", f"the record has no tx_mono_ns for the stop {sid!r} the probe sent")
+            continue
+        before = None
+        for k, src, rx, m in statuses:
+            if not _is_uint(rx):
+                continue
+            pair, ns = stop_of(m)
+            if rx <= tx:
+                before = pair
+                continue
+            if pair is not None and pair[0] == sid and pair != before:
+                if ns < tx:
+                    report("d", f"arm_status #{k} (seq {src.seq}): stop {sid!r} first reported with "
+                                f"stop.stamp_mono_ns {ns}, before the probe sent it ({tx})")
+                break
+    return problems
 
 
 # ---------------------------------------------------------------- registry

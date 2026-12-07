@@ -735,3 +735,20 @@ def test_bad_variant_stamp_unstamped_stop(module, tmp_path):
     assert with_stop and all("stamp_mono_ns" not in m["stop"] and "seq" in m for m in with_stop)
     assert all("stamp_mono_ns" in m for _, m in r.raw_statuses)
     assert len(r.statuses) < len(r.raw_statuses)  # the codec refuses the stop-carrying ones
+
+
+@pytest.mark.parametrize("module", [reference_setpoint, reference_trajectory])
+def test_bad_variant_stamp_stop_at_read(module, tmp_path):
+    def stop_stamps(run):
+        return [(s.stop.state, s.stop.stamp_mono_ns, s.source.stamp_mono_ns) for _, s in run.statuses
+                if s.stop is not None]
+
+    good = Run(module, tmp_path, 1.0, at=_stop_scenario(module))
+    bad = Run(module, tmp_path, 1.0, at=_stop_scenario(module), fault="stamp_stop_at_read")
+    t_stop_ns = int(round((good.t0 + 0.4) * 1e9))  # the stop event arrives at 0.4 s, before that tick
+    assert stop_stamps(good)[0][1] == t_stop_ns
+    assert all(len({ns for st, ns, _ in stop_stamps(good) if st == state}) == 1 for state in ("issued", "confirmed"))
+    got = stop_stamps(bad)
+    assert got and all(ns == read for _, ns, read in got)  # the stop carries the status's read time
+    assert got[0][1] < t_stop_ns  # first reported with a time before the stop arrived
+    assert len({ns for state, ns, _ in got if state == "confirmed"}) > 1  # and moves while the stop is unchanged
