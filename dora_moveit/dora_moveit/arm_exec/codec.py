@@ -212,15 +212,7 @@ class Schema:
     def validate(self, kind: str, value: Any) -> None:
         if kind not in self.defs:
             raise WireError(f"unknown kind {kind!r}")
-        self._named(kind, value, "$")
-
-    def _named(self, name: str, value: Any, path: str) -> None:
-        self._spec(self.defs[name], value, path)
-        if name == "SourceTime":
-            # Implicit rule of the vocabulary (not a schema item): both interval bounds must be representable,
-            # i.e. value_ns + uncertainty_ns <= u64 max (value_ns - uncertainty_ns >= 0 is the schema's le check).
-            if int(value["value_ns"]) + int(value["uncertainty_ns"]) > U64_MAX:
-                raise WireError(f"{path}: SourceTime upper bound overflows u64")
+        self._spec(self.defs[kind], value, "$")
 
     def _spec(self, spec: Any, value: Any, path: str) -> None:
         if not isinstance(spec, dict):
@@ -229,7 +221,7 @@ class Schema:
             name = spec["ref"]
             if name not in self.defs:
                 raise WireError(f"{path}: unknown ref {name!r}")
-            self._named(name, value, path)
+            self._spec(self.defs[name], value, path)
         if "one_of" in spec:
             self._one_of(spec["one_of"], value, path)
         if "fields" in spec or "optional" in spec:

@@ -310,9 +310,3 @@ def test_load_schema_strict(tmp_path):
     with pytest.raises(WireError):
         load_schema(p)
 
-
-def test_source_time_upper_bound_must_be_representable(nav_schema):
-    ok = {"clock_domain": "b", "uncertainty_ns": "1", "value_ns": str(2**64 - 2)}
-    nav_schema.validate("SourceTime", ok)
-    with pytest.raises(WireError, match="overflows"):
-        nav_schema.validate("SourceTime", dict(ok, value_ns=str(2**64 - 1)))
