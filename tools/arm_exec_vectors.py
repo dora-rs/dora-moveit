@@ -210,6 +210,11 @@ def build():
         dispatch(dict(m_pose, orientation=[0.0, 0.0, 1.0])), False)
     add("dispatch-extra-motion-key", "DispatchParams", dispatch(dict(m_named, extra=1)), False)
     add("dispatch-lease-sequence-2", "DispatchParams", mutated(dispatch(m_named), "lease.sequence", "2"), False)
+    add("dispatch-lease-valid-until-zero", "DispatchParams",
+        mutated(dispatch(m_named), "lease.valid_until_ns", "0"), False)
+    add("dispatch-lease-valid-until-one", "DispatchParams", mutated(dispatch(m_named), "lease.valid_until_ns", "1"))
+    add("dispatch-arm-joints-name-with-slash", "DispatchParams",
+        dispatch(motion("arm_joints", positions={"arm/j1": 0.5, "arm/j2": -0.25})))
     add("dispatch-resource-unknown", "DispatchParams", mutated(dispatch(m_named), "resource", "base"), False)
     add("motion-arm-named", "Motion", m_named)
     add("request-dispatch", "ArmRequest", req("dispatch", dispatch(m_named)))
@@ -234,7 +239,9 @@ def build():
     add("plan-negative-duration", "Plan", mutated(PLAN, "duration_s", -1.0), False)
     add("measured", "Measured", MEASURED)
     add("gripper-measured", "GripperMeasured", GRIPPER_MEASURED)
-    add("gripper-measured-position-above-one", "GripperMeasured", mutated(GRIPPER_MEASURED, "position", 1.5), False)
+    # B21: a measured opening is reported as measured, never bounded (the SDK's MeasuredGripper.position is not)
+    add("gripper-measured-position-above-one", "GripperMeasured", mutated(GRIPPER_MEASURED, "position", 1.0000001))
+    add("gripper-measured-position-below-zero", "GripperMeasured", mutated(GRIPPER_MEASURED, "position", -0.001))
     add("gripper-measured-outcome-failed", "GripperMeasured", mutated(GRIPPER_MEASURED, "outcome", "failed"), False)
 
     add("lookup-arm-executed-measured", "MotionRecord", record(plan=PLAN, measured=MEASURED))
@@ -249,6 +256,8 @@ def build():
         record("gripper", measured=GRIPPER_MEASURED))
     add("lookup-gripper-blocked", "MotionRecord",
         record("gripper", measured=dict(GRIPPER_MEASURED, outcome="blocked", position=0.25)))
+    add("lookup-gripper-reached-position-above-one", "MotionRecord",
+        record("gripper", measured=dict(GRIPPER_MEASURED, position=1.0000001)))
     add("lookup-gripper-plan-only", "MotionRecord", record("gripper", executed=False, plan_only=True))
     add("lookup-gripper-plan-only-with-measured", "MotionRecord",
         record("gripper", executed=False, plan_only=True, measured=GRIPPER_MEASURED), False)
@@ -278,6 +287,10 @@ def build():
     add("joint-role", "JointRole", JOINT)
     add("joint-role-seq-inversion", "JointRole", mutated(JOINT, "last_seq", "9"), False)
     add("joint-role-seq-as-number", "JointRole", mutated(JOINT, "first_seq", 10), False)
+    add("joint-role-two-samples", "JointRole", dict(JOINT, last_seq="11", samples="2"))
+    add("joint-role-one-sample", "JointRole", dict(JOINT, last_seq="10", samples="1"), False)
+    add("joint-role-joint-name-with-slash", "JointRole",
+        mutated(JOINT, "joint_position_range_rad", {"arm/j1": 0.0005, "arm/j2": 0.0}))
     add("gripper-role", "GripperRole", GRIPPER_ROLE)
     add("gripper-role-failed-stopped", "GripperRole", dict(GRIPPER_ROLE, state="failed", fault="stopped"))
     add("gripper-role-fault-missing", "GripperRole", mutated(GRIPPER_ROLE, "fault", DELETE), False)
@@ -337,6 +350,7 @@ def build():
     add("tool-pose-status-sample", "ToolPose", mutated(tool_pose, "sample", status_sample), False)
     add("gripper-state", "GripperState", gripper)
     add("gripper-state-unstamped", "GripperState", mutated(gripper, "sample", None))
+    add("gripper-state-position-outside-0-1", "GripperState", dict(gripper, position=1.0000001, target=-0.001))
     add("gripper-state-bad-state", "GripperState", mutated(gripper, "state", "open"), False)
     add("gripper-state-joint-sample", "GripperState", mutated(gripper, "sample", sample), False)
     state = {"binding": binding(), "control_epoch": "1", "latched": False,
@@ -346,6 +360,8 @@ def build():
     add("state-value", "StateValue", state)
     add("state-value-no-sample", "StateValue", mutated(state, "joints.sample", None))
     add("state-value-no-gripper", "StateValue", mutated(state, "gripper", None))
+    add("state-value-joint-name-with-slash", "StateValue", mutated(state, "joints.names", ["arm/j1", "arm/j2"]))
+    add("measured-joint-name-with-slash", "Measured", dict(MEASURED, positions={"arm/j1": 0.505, "arm/j2": -0.25}))
     add("state-value-status-joint-sample", "StateValue", mutated(state, "joints.sample", status_sample), False)
     add("state-tool-pose-untyped", "StateValue", mutated(state, "tool_pose", 42), False)
     add("state-gripper-untyped", "StateValue", mutated(state, "gripper", "anything"), False)

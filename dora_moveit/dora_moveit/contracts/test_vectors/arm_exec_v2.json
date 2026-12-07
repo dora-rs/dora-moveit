@@ -333,6 +333,26 @@
     "valid": false
   },
   {
+    "name": "dispatch-lease-valid-until-zero",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"0\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-lease-valid-until-one",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"1\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"1\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-arm-joints-name-with-slash",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_joints\",\"plan_only\":false,\"positions\":{\"arm/j1\":0.5,\"arm/j2\":-0.25}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_joints\",\"plan_only\":false,\"positions\":{\"arm/j1\":0.5,\"arm/j2\":-0.25}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
     "name": "dispatch-resource-unknown",
     "kind": "DispatchParams",
     "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"base\",\"task_id\":\"task-1\"}",
@@ -434,8 +454,16 @@
   {
     "name": "gripper-measured-position-above-one",
     "kind": "GripperMeasured",
-    "raw": "{\"outcome\":\"reached\",\"position\":1.5,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}",
-    "valid": false
+    "raw": "{\"outcome\":\"reached\",\"position\":1.0000001,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}",
+    "valid": true,
+    "canonical": "{\"outcome\":\"reached\",\"position\":1.0000001,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}"
+  },
+  {
+    "name": "gripper-measured-position-below-zero",
+    "kind": "GripperMeasured",
+    "raw": "{\"outcome\":\"reached\",\"position\":-0.001,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}",
+    "valid": true,
+    "canonical": "{\"outcome\":\"reached\",\"position\":-0.001,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"}"
   },
   {
     "name": "gripper-measured-outcome-failed",
@@ -497,6 +525,13 @@
     "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"blocked\",\"position\":0.25,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
     "valid": true,
     "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"blocked\",\"position\":0.25,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "lookup-gripper-reached-position-above-one",
+    "kind": "MotionRecord",
+    "raw": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"reached\",\"position\":1.0000001,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"measured\":{\"outcome\":\"reached\",\"position\":1.0000001,\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"8\",\"source_id\":\"arm_status\"},\"motion_id\":\"m1\",\"phase\":\"SUCCEEDED\",\"plan_only\":false,\"reason\":\"done\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
   },
   {
     "name": "lookup-gripper-plan-only",
@@ -625,6 +660,26 @@
     "kind": "JointRole",
     "raw": "{\"first_seq\":10,\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
     "valid": false
+  },
+  {
+    "name": "joint-role-two-samples",
+    "kind": "JointRole",
+    "raw": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"11\",\"max_gap_ns\":\"20\",\"samples\":\"2\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
+    "valid": true,
+    "canonical": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"11\",\"max_gap_ns\":\"20\",\"samples\":\"2\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}"
+  },
+  {
+    "name": "joint-role-one-sample",
+    "kind": "JointRole",
+    "raw": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"j1\":0.0005,\"j2\":0.0},\"last_seq\":\"10\",\"max_gap_ns\":\"20\",\"samples\":\"1\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
+    "valid": false
+  },
+  {
+    "name": "joint-role-joint-name-with-slash",
+    "kind": "JointRole",
+    "raw": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"arm/j1\":0.0005,\"arm/j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}",
+    "valid": true,
+    "canonical": "{\"first_seq\":\"10\",\"joint_position_range_rad\":{\"arm/j1\":0.0005,\"arm/j2\":0.0},\"last_seq\":\"20\",\"max_gap_ns\":\"20\",\"samples\":\"11\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\",\"window_end\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"340\"},\"window_start\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"130\"}}"
   },
   {
     "name": "gripper-role",
@@ -891,6 +946,13 @@
     "canonical": "{\"age_s\":0.1,\"fault\":null,\"id\":\"g-1\",\"kind\":\"gripper\",\"position\":1.0,\"sample\":null,\"state\":\"reached\",\"target\":1.0}"
   },
   {
+    "name": "gripper-state-position-outside-0-1",
+    "kind": "GripperState",
+    "raw": "{\"age_s\":0.1,\"fault\":null,\"id\":\"g-1\",\"kind\":\"gripper\",\"position\":1.0000001,\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"6\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\"},\"state\":\"reached\",\"target\":-0.001}",
+    "valid": true,
+    "canonical": "{\"age_s\":0.1,\"fault\":null,\"id\":\"g-1\",\"kind\":\"gripper\",\"position\":1.0000001,\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"6\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\"},\"state\":\"reached\",\"target\":-0.001}"
+  },
+  {
     "name": "gripper-state-bad-state",
     "kind": "GripperState",
     "raw": "{\"age_s\":0.1,\"fault\":null,\"id\":\"g-1\",\"kind\":\"gripper\",\"position\":1.0,\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"6\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\"},\"state\":\"open\",\"target\":1.0}",
@@ -922,6 +984,20 @@
     "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"age_s\":0.04,\"frame\":\"base\",\"orientation\":[0.0,0.0,0.0,1.0],\"position\":[0.1,0.0,0.5],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}}}",
     "valid": true,
     "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":null,\"joints\":{\"names\":[\"j1\",\"j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"age_s\":0.04,\"frame\":\"base\",\"orientation\":[0.0,0.0,0.0,1.0],\"position\":[0.1,0.0,0.5],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}}}"
+  },
+  {
+    "name": "state-value-joint-name-with-slash",
+    "kind": "StateValue",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":{\"age_s\":0.1,\"fault\":null,\"id\":\"g-1\",\"kind\":\"gripper\",\"position\":1.0,\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"6\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\"},\"state\":\"reached\",\"target\":1.0},\"joints\":{\"names\":[\"arm/j1\",\"arm/j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"age_s\":0.04,\"frame\":\"base\",\"orientation\":[0.0,0.0,0.0,1.0],\"position\":[0.1,0.0,0.5],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}}}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"gate\":{\"state\":\"ok\"},\"gripper\":{\"age_s\":0.1,\"fault\":null,\"id\":\"g-1\",\"kind\":\"gripper\",\"position\":1.0,\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"6\",\"source_id\":\"arm_status\",\"source_instance\":\"adapter\"},\"state\":\"reached\",\"target\":1.0},\"joints\":{\"names\":[\"arm/j1\",\"arm/j2\"],\"positions\":[0.5,-0.25],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}},\"latched\":false,\"motions\":[{\"backend_instance\":\"backend\",\"control_epoch\":\"1\",\"executed\":true,\"motion_id\":\"m1\",\"phase\":\"ACTIVE\",\"plan_only\":false,\"reason\":\"executing\",\"resource\":\"arm\",\"task_id\":\"task-1\"}],\"tool_pose\":{\"age_s\":0.04,\"frame\":\"base\",\"orientation\":[0.0,0.0,0.0,1.0],\"position\":[0.1,0.0,0.5],\"sample\":{\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"140\"},\"seq\":\"5\",\"source_id\":\"arm_joint_state\",\"source_instance\":\"adapter\"}}}"
+  },
+  {
+    "name": "measured-joint-name-with-slash",
+    "kind": "Measured",
+    "raw": "{\"positions\":{\"arm/j1\":0.505,\"arm/j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01}",
+    "valid": true,
+    "canonical": "{\"positions\":{\"arm/j1\":0.505,\"arm/j2\":-0.25},\"sampled_at\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"1\",\"value_ns\":\"150\"},\"seq\":\"7\",\"source_id\":\"arm_joint_state\",\"tolerance_rad\":0.01}"
   },
   {
     "name": "state-value-status-joint-sample",

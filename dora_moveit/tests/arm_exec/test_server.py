@@ -513,6 +513,26 @@ def test_gripper_without_a_matching_status_is_aborted_arrival_unconfirmed(rig):
     assert (rec["phase"], rec["reason"]) == ("ABORTED", "arrival_unconfirmed")
 
 
+@pytest.mark.parametrize("position", [1.0000001, -0.001])
+def test_gripper_position_slightly_outside_0_1_is_reported_and_every_reply_stays_schema_valid(rig, position):
+    """Ruling B21 (C1): a measured opening is reported as measured, never judged; lookup, the dispatch replay and
+    state stay valid replies (``ask`` validates each against the schema)."""
+    rig.arm()
+    params = rig.dispatch_params(grip(1.0), motion_id="g-1")
+    rig.ok("dispatch", params)
+    rig.driver.gripper_answers["g1"] = "reached"
+    rig.step(0.05)
+    rig.status(ee=EndEffectorState("gripper", position, 1.0, "g1", "reached", None))
+    rig.step(0.01)
+    rec = rig.lookup("g-1")
+    assert (rec["phase"], rec["measured"]["position"]) == ("SUCCEEDED", position)
+    assert rig.ok("dispatch", params) == rec  # the B16 replay of the same record
+    rig.driver.gripper = dict(GRIPPER_REPORT, position=position, target=position, id="g1", state="reached")
+    rig.gate()
+    gripper = rig.ok("state", {})["gripper"]
+    assert (gripper["position"], gripper["target"]) == (position, position)
+
+
 def test_gripper_plan_only_succeeds_at_once_and_sends_nothing(rig):
     rig.arm()
     rig.joints(stamped=False)  # plan only skips the stamp check

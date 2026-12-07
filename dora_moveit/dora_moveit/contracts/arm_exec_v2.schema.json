@@ -544,6 +544,7 @@
             ]
           },
           "valid_until_ns": {
+            "min": 1,
             "type": "u64"
           }
         }
@@ -737,8 +738,6 @@
         ]
       },
       "position": {
-        "max": 1,
-        "min": 0,
         "type": "number"
       },
       "sampled_at": {
@@ -831,8 +830,6 @@
         ]
       },
       "position": {
-        "max": 1,
-        "min": 0,
         "type": "number"
       },
       "sample": {
@@ -860,8 +857,6 @@
             "type": "null"
           },
           {
-            "max": 1,
-            "min": 0,
             "type": "number"
           }
         ]
@@ -928,6 +923,7 @@
         "type": "u64"
       },
       "samples": {
+        "min": 2,
         "type": "u64"
       },
       "source_id": {
@@ -1751,7 +1747,7 @@
         "fields": {
           "names": {
             "list": {
-              "type": "id"
+              "type": "text"
             },
             "max": 64
           },
