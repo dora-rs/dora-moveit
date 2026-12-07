@@ -306,3 +306,17 @@ def test_no_layout_fields_in_core():
                 if token in line:
                     hits.append(f"{path.relative_to(CORE)}:{lineno}: {token}")
     assert not hits, "simulation layout fields in the core:\n" + "\n".join(hits)
+
+
+def test_stop_with_an_explicit_id_sends_exactly_that_id(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    assert mg.stop(wait=False, id="arm-exec:f1:abcd1234") is True
+    assert [m["id"] for m in node.sent_on("stop_request")] == ["arm-exec:f1:abcd1234"]
+    assert mg.stop(wait=False) is True
+    assert re.fullmatch(rf"mg-stop-{os.getpid()}-\d+", node.sent_on("stop_request")[1]["id"])
+
+
+def test_stop_with_an_explicit_id_waits_for_that_id(mg_fake_node):
+    mg, node = mg_fake_node.mg, mg_fake_node.node
+    node.reply = lambda port, value: [gate_status_event(stop={"id": "arm-exec:c1:abcd1234", "state": "confirmed"})]
+    assert mg.stop(id="arm-exec:c1:abcd1234") is True

@@ -24,10 +24,12 @@ from scipy.spatial.transform import Rotation
 
 from dora_moveit.arm_api import (
     APP_PORT_ENV,
+    ARRIVAL_TOLERANCE_ENV,
     DEFAULT_APP_PORT,
     DEFAULT_MOTION_TIMEOUT_S,
     DEFAULT_OPERATOR_PORT,
     END_EFFECTOR_ENV,
+    MANAGED_REASON,
     MAX_RELATIVE_STEP_M,
     MOTION_TIMEOUT_ENV,
     OPERATOR_PORT_ENV,
@@ -39,13 +41,15 @@ from dora_moveit.arm_api.motions import MotionBook, MotionRecord
 from dora_moveit.arm_api.plans import Box, chain_limits, parse_workspace, path_inside, plan_summary
 from dora_moveit.arm_api.wire import (
     COMMANDS,
+    GATED_CMDS,
     GRIPPER_CMDS,
     MOTION_CMDS,
     BadRequest,
     make_reply,
     parse_request,
 )
-from dora_moveit.controller.messages import EE_KINDS
+from dora_moveit.arm_exec import ARM_EXEC_CONFIG_ENV
+from dora_moveit.controller.messages import DEFAULTS, EE_KINDS
 from dora_moveit.description.arm import ArmDescription
 
 POSE_REACH_TOL_M = 0.01  # a move_pose plan must end with the tool point this close to the requested position
@@ -76,6 +80,8 @@ class ArmCommandConfig:
     workspace: Optional[Box] = None
     motion_timeout_s: float = DEFAULT_MOTION_TIMEOUT_S
     end_effector: Optional[str] = None
+    managed: bool = False  # ARM_EXEC_CONFIG is set: the operator port refuses motion verbs (arm-exec/2)
+    arrival_tolerance: float = DEFAULTS.arrival_tolerance  # rad; the executor's, written into the app's env
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "ArmCommandConfig":
@@ -98,7 +104,17 @@ class ArmCommandConfig:
         end_effector = (env.get(END_EFFECTOR_ENV) or "").strip() or None
         if end_effector is not None and end_effector not in EE_KINDS:
             raise ValueError(f"{END_EFFECTOR_ENV}={end_effector!r}: expected one of {EE_KINDS} or empty")
-        return cls(operator_port, app_port, workspace, timeout, end_effector)
+        arrival_text = (env.get(ARRIVAL_TOLERANCE_ENV) or "").strip()
+        arrival = DEFAULTS.arrival_tolerance
+        if arrival_text:
+            try:
+                arrival = float(arrival_text)
+            except ValueError:
+                arrival = math.nan
+            if not (math.isfinite(arrival) and arrival > 0):
+                raise ValueError(f"{ARRIVAL_TOLERANCE_ENV}={arrival_text!r}: expected a positive number of rad")
+        managed = bool((env.get(ARM_EXEC_CONFIG_ENV) or "").strip())
+        return cls(operator_port, app_port, workspace, timeout, end_effector, managed, arrival)
 
 
 # ------------------------------------------------------------------ driver and state
@@ -114,7 +130,7 @@ class Driver(Protocol):
     def plan_relative_path(self, dx, dy, dz, max_relative_step_m=0.10): ...
     def execute(self, trajectory, wait=True, timeout=30.0) -> bool: ...
     def execution_result(self) -> Optional[bool]: ...
-    def stop(self, wait: bool = True, timeout: float = 3.0) -> bool: ...
+    def stop(self, wait: bool = True, timeout: float = 3.0, id: Optional[str] = None) -> bool: ...
     def estop(self, reason: str) -> None: ...
     def release(self, timeout: float = 3.0, wait: bool = True) -> bool: ...
     def send_gripper(self, position: float, effort: Optional[float] = None) -> Optional[str]: ...
@@ -146,7 +162,10 @@ class ArmCommandState:
         self.instance_id = instance_id if instance_id is not None else str(uuid.uuid4())
         self.capabilities = build_capabilities(
             description, self.chain.name, config.end_effector, config.workspace, config.motion_timeout_s,
-            config.operator_port, config.app_port, self.instance_id)
+            config.operator_port, config.app_port, self.instance_id, managed=config.managed,
+            arrival_tolerance=config.arrival_tolerance)
+        self.arrival_tolerance = config.arrival_tolerance
+        self.exec_config = None  # the arm-exec/2 ArmExecConfig in managed mode (set by the node)
         self.stamps: Dict[str, float] = {}  # input id -> receive time (the caller's monotonic clock)
         self.wall = wall
         self.fk = fk if fk is not None else _default_fk()
@@ -345,6 +364,8 @@ def _dispatch(req: dict, port_kind: str, state: ArmCommandState, now: float) -> 
     driver = state.driver
     if port_kind not in COMMANDS[cmd].ports:
         return make_reply(req, "not_allowed", f"{cmd} is accepted on the operator port only")
+    if state.config.managed and cmd in GATED_CMDS:
+        return make_reply(req, "not_allowed", MANAGED_REASON)
 
     if cmd == "capabilities":
         return make_reply(req, "ok", capabilities=copy.deepcopy(state.capabilities))

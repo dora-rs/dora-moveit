@@ -664,3 +664,84 @@ def test_config_from_env_errors_name_the_variable(env, names):
     with pytest.raises(ValueError) as e:
         ArmCommandConfig.from_env(env)
     assert all(n in str(e.value) for n in names)
+
+
+# ------------------------------------------------------------------ managed mode (arm-exec/2)
+
+MANAGED = ArmCommandConfig(managed=True)
+MOTION_VERBS = ("move_named", "move_joints", "move_pose", "move_relative", "gripper", "gripper_open", "gripper_close")
+VALID = {"move_named": {"name": "ready"}, "move_joints": {"positions": [0.0, 0.0, 0.0, 0.0]},
+         "move_pose": {"position": [0.1, 0.0, 0.2]}, "move_relative": {"dx": 0.01}, "gripper": {"position": 0.5}}
+
+
+def test_unmanaged_is_the_default():
+    assert ArmCommandConfig().managed is False
+    assert ArmCommandConfig.from_env({}).managed is False
+    assert ArmCommandConfig.from_env({"ARM_EXEC_CONFIG": "/some/file.json"}).managed is True
+    assert ArmCommandConfig.from_env({"ARM_EXEC_CONFIG": ""}).managed is False
+
+
+def test_managed_operator_port_refuses_motion_verbs(ref_arm_description_env):
+    s = make_state(config=ArmCommandConfig(managed=True, end_effector="gripper"))
+    fresh_gate(s, 0.0)
+    for cmd in MOTION_VERBS:
+        r = ask(s, "operator", cmd=cmd, **VALID.get(cmd, {}))
+        assert r["result"] == "not_allowed" and "managed by arm-exec/2" in r["reason"], cmd
+    assert called(s.driver, "begin_motion_async") == [] and called(s.driver, "send_gripper") == []
+
+
+def test_managed_motion_refusal_does_not_need_a_gate(ref_arm_description_env):
+    s = make_state(config=MANAGED)
+    assert ask(s, "operator", cmd="move_named", name="ready")["result"] == "not_allowed"
+
+
+def test_managed_keeps_the_other_verbs(ref_arm_description_env):
+    s = make_state(config=MANAGED)
+    fresh_gate(s, 0.0, latched=True)
+    assert ask(s, "operator", cmd="status")["ok"] is True
+    assert ask(s, "operator", cmd="capabilities")["ok"] is True
+    assert ask(s, "operator", cmd="motion", motion_id="nope")["result"] == "not_found"
+    assert ask(s, "operator", cmd="stop")["ok"] is True
+    assert ask(s, "operator", cmd="estop", reason="x")["ok"] is True
+    assert ask(s, "operator", cmd="release")["ok"] is True
+    assert [c[0] for c in s.driver.calls if c[0] in ("stop", "estop", "release")] == ["stop", "estop", "release"]
+
+
+def test_managed_capabilities_list_motion_verbs_with_no_ports(ref_arm_description_env):
+    s = make_state(config=ArmCommandConfig(managed=True, end_effector="gripper"))
+    commands = ask(s, "operator", cmd="capabilities")["capabilities"]["commands"]
+    for cmd in MOTION_VERBS:
+        assert commands[cmd]["ports"] == [] and commands[cmd]["params"], cmd
+    assert commands["stop"]["ports"] == ["app", "operator"] and commands["release"]["ports"] == ["operator"]
+
+
+def test_unmanaged_capabilities_are_unchanged(state):
+    commands = ask(state, "operator", cmd="capabilities")["capabilities"]["commands"]
+    assert commands["move_named"]["ports"] == ["app", "operator"]
+
+
+def test_managed_adds_no_field_to_capabilities(ref_arm_description_env):
+    managed = ask(make_state(config=MANAGED, instance_id="i"), "operator", cmd="capabilities")["capabilities"]
+    plain = ask(make_state(instance_id="i"), "operator", cmd="capabilities")["capabilities"]
+    assert set(managed) == set(plain) and managed["version"] == "1.0"
+
+
+def test_arrival_tolerance_default_and_override(ref_arm_description_env):
+    s = make_state()
+    assert s.arrival_tolerance == 0.02
+    assert s.capabilities["tolerances"]["arrival_tolerance"] == 0.02
+    t = make_state(config=ArmCommandConfig(arrival_tolerance=0.04))
+    assert t.arrival_tolerance == 0.04
+    assert t.capabilities["tolerances"]["arrival_tolerance"] == 0.04
+
+
+def test_arrival_tolerance_from_env():
+    assert ArmCommandConfig.from_env({}).arrival_tolerance == 0.02
+    assert ArmCommandConfig.from_env({"ARRIVAL_TOLERANCE": "0.04"}).arrival_tolerance == 0.04
+    assert ArmCommandConfig.from_env({"ARRIVAL_TOLERANCE": " "}).arrival_tolerance == 0.02
+
+
+@pytest.mark.parametrize("text", ["0", "-1", "nan", "inf", "x"])
+def test_arrival_tolerance_errors_name_the_variable(text):
+    with pytest.raises(ValueError, match="ARRIVAL_TOLERANCE"):
+        ArmCommandConfig.from_env({"ARRIVAL_TOLERANCE": text})

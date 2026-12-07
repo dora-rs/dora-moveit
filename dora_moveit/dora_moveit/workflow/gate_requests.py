@@ -60,11 +60,12 @@ class GateRequests:
         stop = adapter.get("stop")
         return stop if isinstance(stop, dict) else None
 
-    def stop(self, wait: bool = True, timeout: float = 3.0) -> bool:
+    def stop(self, wait: bool = True, timeout: float = 3.0, id: Optional[str] = None) -> bool:
         """Stop the arm: send ``stop_request`` and wait until the adapter confirms it is still.
 
         Returns True when the adapter reports this stop ``confirmed``; False when it reports ``failed`` or no
-        answer arrives within ``timeout`` s. With ``wait=False`` the request is sent and True is returned.
+        answer arrives within ``timeout`` s. With ``wait=False`` the request is sent and True is returned. ``id``
+        is the request id to send (the gate forwards it unchanged); without one a process-unique id is made.
 
         The stop also cancels every motion this group asked for before it: the request carries ``cancel_through``
         (the newest plan request id sent), and the executor never runs a trajectory with that id or an earlier one,
@@ -75,7 +76,7 @@ class GateRequests:
         the stop runs as usual.
         """
         self._drop_pending_motion("stop")
-        rid = request_id("stop")
+        rid = id if id is not None else request_id("stop")
         self._node.send_output("stop_request", encode_stop_request(rid, getattr(self, "_last_request_id", None)))
         if not wait:
             return True

@@ -339,10 +339,38 @@ by the motion timeout.
 - **Standalone mode** (`arm_api` 1.0): the two ports serve local tools only: the reference client and its command
   line, user interface tools, and a standalone thin node that speaks another protocol upward and connects to the
   app port. Nothing else connects to them.
-- **Managed mode** (later, opt-in, not part of `arm_api` 1.0): a robot gateway reaches the arm through a separate
-  loopback socket served by `arm_command`. The app port is off (`ARM_API_APP_PORT=off`), so nothing connects to it
-  directly; the operator port stays for local recovery (`release`, `estop`). Turning the app port off already works
-  in 1.0: `capabilities.ports.app` is then `null`.
+- **Managed mode** (opt-in, not part of `arm_api` 1.0): see "Managed mode (arm-exec/2)" below.
+
+## Managed mode (arm-exec/2)
+
+Managed mode makes an SDK gateway the only positive authority over the arm, through a token-authenticated loopback
+UDP protocol (arm-exec/2) that `arm_command` serves on its own port. It is on when `ARM_EXEC_CONFIG` names a strict
+JSON file, and `arm_api` itself stays 1.0: no reply gets a new field.
+
+The file has exactly these keys, and every one is required (there is no default for any of them; the two TTLs are
+the user's safety values):
+
+| Key | Type |
+|---|---|
+| `protocol` | `"arm-exec/2"` |
+| `port` | int, 1..65535 |
+| `token` | string, 1..8192 bytes |
+| `robot_id` | 1-128 characters of `[A-Za-z0-9_.:-]` |
+| `resources` | `["arm","gripper"]` or `["arm"]` |
+| `simulated` | bool |
+| `max_pending` | int, at least 1 |
+| `max_motions` | int, at least 32 |
+| `health_max_ttl_ns` | u64 as a decimal string, at least 1 |
+| `lease_max_ttl_ns` | u64 as a decimal string, at least 1 |
+
+`arm_command` refuses to start (the message names the key, never the token) when the file is malformed or has a
+missing, extra or bad key; when `ARM_API_APP_PORT` is not `off`; when `port` equals the operator port; or when
+`resources` differs from `capabilities.resources`.
+
+In managed mode the operator port answers `move_*` and `gripper*` with `not_allowed` (reason "managed by
+arm-exec/2"); `status`, `capabilities`, `motion`, `stop`, `estop` and `release` are unchanged, so the people at
+the robot keep local recovery. In `capabilities.commands` the motion verbs show `ports: []`. `ARRIVAL_TOLERANCE`
+(rad, default 0.02) is the executor's arrival tolerance and is reported as `capabilities.tolerances.arrival_tolerance`.
 
 ## Reference client
 

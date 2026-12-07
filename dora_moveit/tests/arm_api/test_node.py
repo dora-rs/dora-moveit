@@ -155,3 +155,66 @@ def test_port_in_use_stops_with_the_address_named(ref_arm_description_env):
         assert opened[0].fileno() == -1  # the operator socket was closed
     finally:
         held.close()
+
+
+# ------------------------------------------------------------------ managed mode start
+
+EXEC_TOKEN = "synthetic-token-not-a-secret-0123"
+
+
+def _exec_file(tmp_path, **changes):
+    data = {"protocol": "arm-exec/2", "port": 40003, "token": EXEC_TOKEN, "robot_id": "robot_1",
+            "resources": ["arm"], "simulated": True, "max_pending": 8, "max_motions": 32,
+            "health_max_ttl_ns": "7000000", "lease_max_ttl_ns": "9000000"}
+    data.update(changes)
+    p = tmp_path / "exec.json"
+    p.write_text(json.dumps(data))
+    return str(p)
+
+
+def _managed_env(tmp_path, **changes):
+    return {"ARM_API_OPERATOR_PORT": "40001", "ARM_API_APP_PORT": "off",
+            "ARM_EXEC_CONFIG": _exec_file(tmp_path, **changes)}
+
+
+def test_managed_start_loads_the_config_and_refuses_motion(ref_arm_description_env, tmp_path):
+    group, state, sockets = start(_managed_env(tmp_path), object(), lambda n: FakeDriver(), _open_ephemeral)
+    try:
+        assert state.config.managed and state.exec_config.robot_id == "robot_1"
+        assert sockets["app"] is None and EXEC_TOKEN not in repr(state.exec_config)
+    finally:
+        _closing(sockets)
+
+
+@pytest.mark.parametrize("env_change,key", [
+    ({"ARM_API_APP_PORT": "40002"}, "ARM_API_APP_PORT"),
+    ({"ARM_API_OPERATOR_PORT": "40003"}, "port"),
+    ({"DORA_MOVEIT_END_EFFECTOR": "gripper"}, "resources"),
+])
+def test_managed_start_refusals_name_the_key_before_connecting(ref_arm_description_env, tmp_path, env_change, key):
+    env = {**_managed_env(tmp_path), **env_change}
+
+    def never(_n):
+        raise AssertionError("MoveGroup must not be connected")
+
+    with pytest.raises(SystemExit) as e:
+        start(env, object(), never, _open_ephemeral)
+    assert key in str(e.value) and EXEC_TOKEN not in str(e.value)
+
+
+def test_managed_start_refuses_a_bad_file(ref_arm_description_env, tmp_path):
+    env = _managed_env(tmp_path, max_motions=3)
+    with pytest.raises(SystemExit, match="max_motions") as e:
+        start(env, object(), lambda n: FakeDriver(), _open_ephemeral)
+    assert EXEC_TOKEN not in str(e.value)
+    env["ARM_EXEC_CONFIG"] = str(tmp_path / "absent.json")
+    with pytest.raises(SystemExit, match="ARM_EXEC_CONFIG"):
+        start(env, object(), lambda n: FakeDriver(), _open_ephemeral)
+
+
+def test_unmanaged_start_has_no_exec_config(ref_arm_description_env):
+    group, state, sockets = start(ENV, object(), lambda n: FakeDriver(), _open_ephemeral)
+    try:
+        assert state.exec_config is None and state.config.managed is False
+    finally:
+        _closing(sockets)

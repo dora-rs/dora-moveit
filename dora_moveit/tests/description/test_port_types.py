@@ -98,3 +98,8 @@ def test_unknown_key_rejected(tmp_path):
 
 def test_fingerprint_matches_versions_table():
     assert load_versions()["port_types"].fingerprint == fingerprint(PORT_TYPE_FIELDS)
+
+
+def test_arm_command_consumes_arm_status():
+    by_name = {t.name: t for t in load_port_types()}
+    assert "nodes.arm_command" in by_name["arm_status/v1"].consumers
