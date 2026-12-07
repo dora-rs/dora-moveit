@@ -10,8 +10,8 @@ controller, rendering a dataflow and checking a package now; the manipulation AP
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
 | Package manifest | 1.2 | this document |
-| Port types | 2.2 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
-| Arm controller contract | 1.1 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
+| Port types | 2.3 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
+| Arm controller contract | 1.2 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
 | Arm command interface (arm_api) | 1.0 | [`ARM_API.md`](ARM_API.md) |
 
 The versions this dora-moveit has are in [`dora_moveit/dora_moveit/contracts/versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml); the rules for

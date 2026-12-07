@@ -1,7 +1,7 @@
 # dora_moveit.conformance.arm_l1: L1 checks of the arm controller contract
 
-Checks that an arm adapter node keeps the arm controller contract 1.1 (`docs/ARM_CONTROLLER_CONTRACT.md`), its
-optional gripper included, and checks the checks themselves against the reference stand-ins. The adapter runs in a
+Checks that an arm adapter node keeps the arm controller contract 1.2 (`docs/ARM_CONTROLLER_CONTRACT.md`), its
+optional gripper and source stamps included, and checks the checks themselves against the reference stand-ins. The adapter runs in a
 real dora dataflow next to a probe node; the probe plays a scenario, records what it sends and gets, and the adapter
 (or the fake hardware behind it) writes the arm's actual joint positions to a truth log. The checks judge the record
 and the truth log.

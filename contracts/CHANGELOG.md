@@ -2,7 +2,9 @@
 
 ## 2026-12-06 (contract 1.2, port_types 2.3)
 
-- **`arm_controller_contract` 1.2** (was 1.1). Minor: optional source stamps; a 1.0 or 1.1 adapter stays valid.
+- **`arm_controller_contract` 1.2** (was 1.1). Minor: optional source stamps. An adapter that reports 1.0 or 1.1
+  stays valid; an adapter built on `SetpointAdapterCore` reports 1.2 once its core pin includes this release and
+  must then stamp (`A9.source_stamps`).
   - New optional top-level fields on `arm_joint_state` and `arm_status`: `seq` (integer >= 1), `stamp_mono_ns`
     (integer >= 0), `source_instance` (string), `boot_id` (string) and optional `stamp_uncertainty_ns` (integer >= 0,
     absent = 0). On a stamped `arm_status`, `stop` (when not null) also carries `stamp_mono_ns` (integer >= 0).

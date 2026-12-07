@@ -137,7 +137,7 @@ nodes:
 ## Arm controller contract (`ROBOT_DESCRIPTION`)
 
 With `ROBOT_DESCRIPTION` set to an arm description file (`docs/ARM_DESCRIPTION.md`), the node is also a
-**setpoint-mode adapter** of the arm controller contract 1.1 (`docs/ARM_CONTROLLER_CONTRACT.md`): the arm is
+**setpoint-mode adapter** of the arm controller contract 1.2 (`docs/ARM_CONTROLLER_CONTRACT.md`): the arm is
 addressed by the description's chain and joint names, and the node keeps the contract's stop, estop and release
 rules (`dora_mujoco/arm_adapter.py`, on `dora_moveit.controller.adapter_core.SetpointAdapterCore`). Without
 `ROBOT_DESCRIPTION` nothing of this is active and the node behaves as before.
@@ -146,8 +146,8 @@ rules (`dora_mujoco/arm_adapter.py`, on `dora_moveit.controller.adapter_core.Set
 |---|---|---|
 | in | `tick` | the control cycle (`dora/timer/millis/10`); the physics advances on `tick` only |
 | in | `joint_setpoint`, `stop`, `estop`, `release` | contract messages (UTF-8 JSON in `uint8[]`); no gripper, so no `end_effector` |
-| out | `arm_joint_state` | every tick: positions and measured velocities (`qvel`) of the description's joints |
-| out | `arm_status` | on every change, else every 0.1 s |
+| out | `arm_joint_state` | every tick: positions and measured velocities (`qvel`) of the description's joints; source stamps (contract 1.2) with the time the positions were read from the MuJoCo data |
+| out | `arm_status` | on every change, else every 0.1 s; source stamps with the newest read time |
 | in | `control_input` | **ignored** in this mode (one warning) |
 | in/out | `wheel_control`, `joint_positions`, `joint_velocities`, `actuator_controls`, `sensor_data`, NAV_MODE outputs | as before; the outputs are sent on every tick |
 
