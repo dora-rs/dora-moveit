@@ -1024,7 +1024,7 @@
                 "type": "null"
               },
               {
-                "ref": "SourceTime"
+                "ref": "ValidUntil"
               }
             ]
           }
@@ -1046,8 +1046,7 @@
           "positions": {
             "map": {
               "type": "number"
-            },
-            "max": 64
+            }
           }
         },
         "optional": {
@@ -1057,7 +1056,7 @@
                 "type": "null"
               },
               {
-                "ref": "SourceTime"
+                "ref": "ValidUntil"
               }
             ]
           }
@@ -1108,7 +1107,7 @@
                 "type": "null"
               },
               {
-                "ref": "SourceTime"
+                "ref": "ValidUntil"
               }
             ]
           }
@@ -1147,7 +1146,7 @@
                 "type": "null"
               },
               {
-                "ref": "SourceTime"
+                "ref": "ValidUntil"
               }
             ]
           }
@@ -1187,7 +1186,7 @@
                 "type": "null"
               },
               {
-                "ref": "SourceTime"
+                "ref": "ValidUntil"
               }
             ]
           }
@@ -1946,6 +1945,19 @@
             "ref": "JointSample"
           }
         ]
+      }
+    }
+  },
+  "ValidUntil": {
+    "fields": {
+      "clock_domain": {
+        "type": "text"
+      },
+      "uncertainty_ns": {
+        "type": "u64"
+      },
+      "value_ns": {
+        "type": "u64"
       }
     }
   }

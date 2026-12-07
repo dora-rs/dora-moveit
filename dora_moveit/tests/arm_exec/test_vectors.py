@@ -34,7 +34,9 @@ R54_NAMES = {
     "binding-arm", "binding-arm-gripper", "binding-gripper-only",
     "dispatch-arm-named", "dispatch-arm-joints", "dispatch-arm-pose", "dispatch-arm-relative", "dispatch-gripper",
     "dispatch-arm-pose-orientation-null", "dispatch-gripper-effort-null", "dispatch-valid-until-null",
-    "dispatch-valid-until", "dispatch-plan-only-top-level", "dispatch-missing-budget", "dispatch-move-to",
+    "dispatch-valid-until", "dispatch-valid-until-foreign-domain",
+    "dispatch-valid-until-uncertainty-above-value", "dispatch-valid-until-missing-clock-domain",
+    "dispatch-plan-only-top-level", "dispatch-missing-budget", "dispatch-move-to",
     "dispatch-arm-pose-orientation-3",
 }
 BAD_SEQ = ["0", "00", "01", "-1", "1.0", "1 "]
@@ -45,7 +47,7 @@ INVALID = {
     "fence-ack-retire-with-revoke-receipt", "fence-ack-seq-mismatch", "rearm-deadlines-not-increasing",
     "request-extra-key", "request-token-too-long", "binding-gripper-only",
     "dispatch-plan-only-top-level", "dispatch-missing-budget", "dispatch-move-to",
-    "dispatch-arm-pose-orientation-3",
+    "dispatch-arm-pose-orientation-3", "dispatch-valid-until-missing-clock-domain",
 }
 ERROR_DETAILS = {
     "reply-evidence-seq-gap": ("BACKEND_UNCONFIRMED", "SEQ_GAP"),
@@ -210,14 +212,18 @@ def _tool(monkeypatch, tmp_path):
 def test_check_fails_when_the_schema_is_not_in_canonical_layout(monkeypatch, tmp_path):
     tool, schema = _tool(monkeypatch, tmp_path)
     schema.write_bytes(json.dumps(json.loads(schema.read_bytes()), indent=4, sort_keys=True).encode() + b"\n")
+    # re-pin the schema's SHA-256 to the re-indented bytes: only the layout check can fail now
+    sha = schema.with_name(schema.name + ".sha256")
+    sha.write_bytes(f"{hashlib.sha256(schema.read_bytes()).hexdigest()}  {schema.name}\n".encode())
     assert tool.main(["tool", "--check"]) == 1
+    assert tool.main(["tool"]) == 1  # a write run refuses to pin a schema that is not in canonical layout
 
 
 def test_check_compares_bytes_not_text(monkeypatch, tmp_path):
     tool, schema = _tool(monkeypatch, tmp_path)
-    schema.write_bytes(schema.read_bytes().replace(b"\n", b"\r\n"))
-    assert tool.main(["tool", "--check"]) == 1
-    sha = schema.with_name(schema.name + ".sha256")
-    before = sha.read_bytes()
-    assert tool.main(["tool"]) == 1  # a write run refuses to pin a schema that is not in canonical layout
-    assert sha.read_bytes() == before and b"\r" not in before
+    vectors = tool.VECTORS_PATH
+    vectors.write_bytes(vectors.read_bytes().replace(b"\n", b"\r\n"))
+    assert tool.main(["tool", "--check"]) == 1  # a text comparison would read both as equal
+    assert tool.main(["tool"]) == 0
+    assert b"\r" not in vectors.read_bytes()
+    assert tool.main(["tool", "--check"]) == 0

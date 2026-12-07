@@ -184,14 +184,28 @@ def build():
     add("dispatch-gripper-without-effort", "DispatchParams", dispatch(motion("gripper", position=0.5), "gripper"))
     add("dispatch-valid-until-null", "DispatchParams", dispatch(dict(m_named, valid_until=None)))
     add("dispatch-valid-until", "DispatchParams", dispatch(dict(m_named, valid_until=st(150, "0"))))
-    add("dispatch-valid-until-malformed", "DispatchParams",
-        dispatch(dict(m_named, valid_until=st(100, "101"))), False)
+    vu = {"value_ns": "150", "uncertainty_ns": "0", "clock_domain": "boot"}
+    add("valid-until", "ValidUntil", vu)
+    add("dispatch-valid-until-foreign-domain", "DispatchParams",
+        dispatch(dict(m_named, valid_until=dict(vu, clock_domain="host clock"))))
+    add("dispatch-valid-until-uncertainty-above-value", "DispatchParams",
+        dispatch(dict(m_named, valid_until=dict(vu, uncertainty_ns="151"))))
+    add("dispatch-valid-until-missing-clock-domain", "DispatchParams",
+        dispatch(dict(m_named, valid_until=mutated(vu, "clock_domain", DELETE))), False)
+    add("dispatch-valid-until-value-not-canonical", "DispatchParams",
+        dispatch(dict(m_named, valid_until=dict(vu, value_ns="01"))), False)
+    add("dispatch-valid-until-extra-key", "DispatchParams",
+        dispatch(dict(m_named, valid_until=dict(vu, extra=1))), False)
+    add("dispatch-arm-joints-65-joints", "DispatchParams",
+        dispatch(motion("arm_joints", positions={f"j{i}": 0.0 for i in range(65)})))
     add("dispatch-budget-as-number", "DispatchParams", dispatch(dict(m_named, budget_ns=200)), False)
     add("dispatch-plan-only-top-level", "DispatchParams", dict(dispatch(m_named), plan_only=False), False)
     add("dispatch-missing-budget", "DispatchParams", dispatch(mutated(m_named, "budget_ns", DELETE)), False)
     add("dispatch-missing-plan-only", "DispatchParams", dispatch(mutated(m_named, "plan_only", DELETE)), False)
     add("dispatch-move-to", "DispatchParams",
-        dispatch(motion("move_to", frame="map", x=1.0, y=0.0, mode="goal", limits={})), False)
+        dispatch({"kind": "move_to", "frame": "map", "x": 1.0, "y": 0.0, "mode": "static_target",
+                  "limits": {"linear_speed_m_s": 0.2, "angular_speed_rad_s": 0.5}, "budget_ns": "200"}),
+        False)
     add("dispatch-arm-pose-orientation-3", "DispatchParams",
         dispatch(dict(m_pose, orientation=[0.0, 0.0, 1.0])), False)
     add("dispatch-extra-motion-key", "DispatchParams", dispatch(dict(m_named, extra=1)), False)

@@ -146,8 +146,8 @@ valid_until_ns}}` (`DispatchParams`). There is no dispatch-level `plan_only`: th
 `motion.plan_only`.
 
 `motion` is the gateway SDK's `Motion` (robot-exec/2), verbatim, tagged by `kind`. It has five variants and never
-`move_to`. Every variant carries `plan_only` (bool) and `budget_ns` (u64), and may carry `valid_until` (a
-`SourceTime`, or null); no other keys:
+`move_to`. Every variant carries `plan_only` (bool) and `budget_ns` (u64), and may carry `valid_until` (the
+SDK's `SourceTime` `{value_ns, uncertainty_ns, clock_domain}`, or null); no other keys:
 
 | `kind` | Required fields | Optional fields (also nullable) |
 |---|---|---|
@@ -161,7 +161,8 @@ The schema bounds none of `position`, `effort` and `frame` further, so a value t
 `BAD_REQUEST`: a gripper `position` or `effort` outside [0, 1], and a `frame` that is not in `capabilities.frames`
 (`base`), are `REFUSED` `bad_params` at run time.
 
-**Hard deadline.** The backend keeps the lease deadman and also enforces
+**Hard deadline.** `valid_until` is the gateway's `SourceTime`, which has no `uncertainty_ns <= value_ns` rule; its
+`clock_domain` is compared with `binding.boot_id` at run time, and the deadline uses `value_ns` only. The backend keeps the lease deadman and also enforces
 `hard_deadline_ns = min(dispatch now_ns + budget_ns, valid_until.value_ns if valid_until is set, else no limit)`.
 At `now >= hard_deadline_ns` an ACTIVE motion gets a deadline stop (stop id `arm-exec:d<n>:<inst8>`) and ends
 `ABORTED` `deadline`; the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Nothing is latched (as for a lease
@@ -176,9 +177,10 @@ lapse). `renew` never moves the deadline, and a lease beyond it is accepted (the
    this runs before the latch, health, lease and deadline checks.
 3. `latched`: `REFUSED` `LATCHED`.
 4. No current health: `REFUSED` `HEALTH`.
-5. Lease: `sequence` `"1"` and now below `valid_until_ns` and at most now plus `lease_max_ttl_ns`, else `REFUSED`
-   `LEASE`.
-6. Clock domain: `valid_until.clock_domain` that differs from `binding.boot_id` is `REFUSED` `bad_params`.
+5. Lease: now below `valid_until_ns` and at most now plus `lease_max_ttl_ns`, else `REFUSED` `LEASE`. A lease
+   `sequence` other than `"1"` never gets here: the schema refuses it (`BAD_REQUEST`).
+6. Clock domain: `valid_until.clock_domain` that differs from `binding.boot_id` is `REFUSED` `bad_params` (the
+   schema takes any string there, so a foreign domain reaches this check).
 7. Deadline: `hard_deadline_ns <= now` (a `valid_until` in the past, or `budget_ns` `"0"`) is `REFUSED` `DEADLINE`.
 8. Resource and kind: a kind that does not fit `resource` is `REFUSED` `bad_params`; a gripper command without a
    declared gripper is `REFUSED` `no_end_effector`.
