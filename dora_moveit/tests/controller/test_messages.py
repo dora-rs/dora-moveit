@@ -21,6 +21,8 @@ from dora_moveit.controller.messages import (
     ExecState,
     JointState,
     Setpoint,
+    SourceStamp,
+    U64_MAX,
     TrajPoint,
     Trajectory,
     chain_spec,
@@ -240,7 +242,7 @@ def test_defaults_are_the_agreed_values():
         setpoint_expiry_s=0.1, stop_velocity=0.05, still_window_s=0.2, still_position_eps=0.002,
         stop_confirm_timeout_s=2.0, arrival_tolerance=0.02, arrival_settle_s=0.2, arrival_timeout_s=2.0,
         state_min_rate_hz=20.0, status_max_interval_s=0.2, upstream_lost_s=1.0, start_limit_tolerance=0.05, ee_timeout_s=5.0)
-    assert CONTRACT_VERSION == "1.1"
+    assert CONTRACT_VERSION == "1.2"
 
 
 def test_chain_spec_follows_description_order():
@@ -256,7 +258,7 @@ def test_chain_spec_follows_description_order():
 
 def test_versions_table_has_contract():
     v = load_versions()["arm_controller_contract"]
-    assert v.version == (1, 1)
+    assert v.version == (1, 2)
     assert v.fingerprint == fingerprint(ARM_CONTROLLER_FIELDS)
 
 
@@ -360,5 +362,121 @@ def test_end_effector_fields_are_in_the_field_table():
         assert f in ARM_CONTROLLER_FIELDS
 
 
-def test_contract_version_is_1_1():
-    assert CONTRACT_VERSION == "1.1" and DEFAULTS.ee_timeout_s == 5.0
+def test_contract_version_is_1_2():
+    assert CONTRACT_VERSION == "1.2" and DEFAULTS.ee_timeout_s == 5.0
+
+
+# ---------------------------------------------------------------- source stamps (contract 1.2)
+
+_CHAINS = {"main": ChainState(("j1", "j2"), (0.1, 0.2), (0.0, None))}
+_STAMP = SourceStamp(7, 123_456_789, "inst-1", "boot-1")
+_GROUP = {"seq": 7, "stamp_mono_ns": 123_456_789, "source_instance": "inst-1", "boot_id": "boot-1"}
+
+
+def _json(msg) -> dict:
+    return json.loads(bytes(encode(msg).to_pylist()))
+
+
+def _state_raw(**extra) -> bytes:
+    d = _json(JointState(1.5, _CHAINS))
+    d.update(extra)
+    return json.dumps(d).encode()
+
+
+def _status_raw(stop=None, **extra) -> bytes:
+    d = _json(ArmStatus(2.5, "1.2", "setpoint", None, True, None, None, None, None, None))
+    d["stop"] = stop
+    d.update(extra)
+    return json.dumps(d).encode()
+
+
+def test_stamped_state_round_trips():
+    d = _json(JointState(1.5, _CHAINS, _STAMP))
+    assert {k: d[k] for k in _GROUP} == _GROUP and "stamp_uncertainty_ns" not in d
+    assert decode_state(encode(JointState(1.5, _CHAINS, _STAMP))) == JointState(1.5, _CHAINS, _STAMP)
+    withu = SourceStamp(7, 123_456_789, "inst-1", "boot-1", 5)
+    assert _json(JointState(1.5, _CHAINS, withu))["stamp_uncertainty_ns"] == 5
+    assert decode_state(encode(JointState(1.5, _CHAINS, withu))).source == withu
+
+
+def test_stamped_status_round_trips():
+    st = ArmStatus(2.5, "1.2", "setpoint", None, True, None, Ack("s", "issued", 10), None, None, None,
+                   source=SourceStamp(3, 9, "i", "b", 4))
+    d = _json(st)
+    assert d["stop"] == {"id": "s", "state": "issued", "stamp_mono_ns": 10} and d["stamp_uncertainty_ns"] == 4
+    assert decode_status(encode(st)) == st
+
+
+def test_unstamped_messages_encode_as_in_1_1():
+    assert bytes(encode(JointState(1.5, _CHAINS)).to_pylist()) == (
+        b'{"stamp":1.5,"chains":{"main":{"names":["j1","j2"],"position":[0.1,0.2],"velocity":[0.0,null]}}}')
+    st = ArmStatus(2.5, "1.2", "setpoint", None, True, None, Ack("s", "issued"), None, None, None)
+    assert bytes(encode(st).to_pylist()) == (
+        b'{"stamp":2.5,"contract":"1.2","mode":"setpoint","timing":null,"enabled":true,"estop":null,'
+        b'"stop":{"id":"s","state":"issued"},"release":null,"execution":null,"fault":null}')
+
+
+_ALL_BUT = [{k: v for k, v in _GROUP.items() if k != gone} for gone in _GROUP]
+_ALONE = [{k: v} for k, v in _GROUP.items()]
+_PARTIAL = _ALL_BUT + _ALONE + [{"stamp_uncertainty_ns": 5}]
+
+
+@pytest.mark.parametrize("extra", _PARTIAL)
+@pytest.mark.parametrize("which", ["state", "status"])
+def test_source_group_is_all_or_nothing(which, extra):
+    raw = _state_raw(**extra) if which == "state" else _status_raw(**extra)
+    with pytest.raises(ContractError):
+        (decode_state if which == "state" else decode_status)(_u8(raw))
+
+
+@pytest.mark.parametrize("which", ["state", "status"])
+def test_full_group_without_uncertainty_decodes(which):
+    raw = _state_raw(**_GROUP) if which == "state" else _status_raw(**_GROUP)
+    msg = (decode_state if which == "state" else decode_status)(_u8(raw))
+    assert msg.source == SourceStamp(7, 123_456_789, "inst-1", "boot-1", 0)
+
+
+_BAD_VALUES = [
+    ("seq", 0), ("seq", -1), ("seq", True), ("seq", 1.0), ("seq", 2**64),
+    ("stamp_mono_ns", -1), ("stamp_mono_ns", 1.5), ("stamp_mono_ns", "5"), ("stamp_mono_ns", True),
+    ("stamp_mono_ns", 2**64), ("stamp_uncertainty_ns", -1), ("stamp_uncertainty_ns", 0.5),
+    ("source_instance", ""), ("source_instance", "a" * 129), ("source_instance", "a b"), ("source_instance", 5),
+    ("boot_id", ""), ("boot_id", "a" * 129), ("boot_id", "x/y"),
+]
+
+
+@pytest.mark.parametrize("key,value", _BAD_VALUES)
+@pytest.mark.parametrize("which", ["state", "status"])
+def test_source_values_are_checked(which, key, value):
+    group = dict(_GROUP, **{key: value})
+    raw = _state_raw(**group) if which == "state" else _status_raw(**group)
+    with pytest.raises(ContractError):
+        (decode_state if which == "state" else decode_status)(_u8(raw))
+
+
+def test_source_value_limits_are_accepted():
+    group = dict(_GROUP, seq=1, stamp_mono_ns=U64_MAX, source_instance="a" * 128, boot_id="A_z.0:-",
+                 stamp_uncertainty_ns=U64_MAX)
+    assert decode_state(_u8(_state_raw(**group))).source.seq == 1
+    assert decode_status(_u8(_status_raw(**group))).source.uncertainty_ns == U64_MAX
+
+
+def test_stop_stamp_rules():
+    with pytest.raises(ContractError):  # stamped status, stop without a stamp
+        decode_status(_u8(_status_raw({"id": "s", "state": "issued"}, **_GROUP)))
+    with pytest.raises(ContractError):  # unstamped status, stop with a stamp
+        decode_status(_u8(_status_raw({"id": "s", "state": "issued", "stamp_mono_ns": 10})))
+    with pytest.raises(ContractError):  # release never carries one
+        decode_status(_u8(_status_raw(None, release={"id": "r", "state": "done", "stamp_mono_ns": 10}, **_GROUP)))
+    with pytest.raises(ContractError):  # a bad stop stamp
+        decode_status(_u8(_status_raw({"id": "s", "state": "issued", "stamp_mono_ns": -1}, **_GROUP)))
+    st = decode_status(_u8(_status_raw({"id": "s", "state": "issued", "stamp_mono_ns": 10}, **_GROUP)))
+    assert st.stop == Ack("s", "issued", 10)
+    assert decode_status(_u8(_status_raw(None, **_GROUP))).stop is None
+
+
+def test_source_fields_are_in_the_field_table():
+    for port in ("arm_joint_state", "arm_status"):
+        for f in ("seq", "stamp_mono_ns", "source_instance", "boot_id", "stamp_uncertainty_ns"):
+            assert f"{port}.{f}" in ARM_CONTROLLER_FIELDS
+    assert "arm_status.stop.stamp_mono_ns" in ARM_CONTROLLER_FIELDS

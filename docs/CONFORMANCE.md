@@ -39,8 +39,9 @@ package code and are trusted like the adapter.
 ## L1: the adapter against the contract, fake arm (dora)
 
 `--level 1` runs A2's L1 (`arm_l1/run.py`, see `CONFORMANCE_L1.md`) against the arm's `kind: fake` adapter: its
-`module` (as `python -m`) or `path`, `args`, `env` and `mode`, in `<work>/L1`. `--set` is passed on with A2's
-meaning. Check ids are L1's `A1.*`–`A8.*`, plus `E1.*`–`E4.*` for an adapter that declares a gripper
+`module` (as `python -m`) or `path`, `args`, `env` and `mode`, in `<work>/L1`, with a lossless probe
+(`--lossless-probe`: the adapter is a fake, so it may wait for the probe; see "The probe's transport" in
+`CONFORMANCE_L1.md`). `--set` is passed on with A2's meaning. Check ids are L1's `A1.*`–`A9.*`, plus `E1.*`–`E4.*` for an adapter that declares a gripper
 (`end_effector: {kind: gripper}`; SKIP otherwise); the L1 report goes verbatim under `levels.L1`, and L1 counts as PASS
 when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: one `SKIP L1` with the reason.
 

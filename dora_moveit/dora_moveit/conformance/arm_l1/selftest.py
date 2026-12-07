@@ -25,7 +25,7 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 CONTROLLER = Path(__file__).resolve().parents[2] / "controller"
 
-from dora_moveit.conformance.arm_l1.checks import CHECKS  # noqa: E402
+from dora_moveit.conformance.arm_l1.checks import ALL, CHECKS  # noqa: E402
 from dora_moveit.conformance.arm_l1.run import UsageError, run_l1  # noqa: E402
 from dora_moveit.conformance import REF_ARM_PACKAGE  # noqa: E402
 
@@ -57,6 +57,11 @@ CASES: Sequence[Case] = (
     Case("ignore_limits", "setpoint", "ignore_limits", "A7.limits_refused"),
     Case("success_before_arrival", "trajectory", "success_before_arrival", "A3.traj_arrival"),
     Case("velocity_zero", "setpoint", "velocity_zero", "A2.velocity_honest"),
+    Case("stamp_seq_skip", "setpoint", "stamp_seq_skip", "A9.source_stamps"),
+    Case("stamp_backwards", "setpoint", "stamp_backwards", "A9.source_stamps"),
+    Case("stamp_wall_clock", "setpoint", "stamp_wall_clock", "A9.source_stamps"),
+    Case("stamp_unstamped_stop", "setpoint", "stamp_unstamped_stop", "A9.source_stamps"),
+    Case("stamp_stop_at_read", "setpoint", "stamp_stop_at_read", "A9.source_stamps"),
     Case("good_setpoint_gripper", "setpoint", "", None, True),
     Case("gripper_object", "setpoint", "", None, True, (("REF_GRIPPER_OBJECT", "0.4"),)),  # the close ends blocked
     Case("gripper_opens_on_estop", "setpoint", "gripper_opens_on_estop", "E2.estop_holds", True),
@@ -85,6 +90,8 @@ def _sanity(case: Case, report: dict, work: Path) -> List[str]:
     if case.must_fail is not None:
         check = next((c for c in CHECKS if c.id == case.must_fail), None)
         scn = check.scenario.get(case.mode) if check else None
+        if scn == ALL:  # a check over every scenario: the stop scenario shows all the faults of the stamps
+            scn = "stop"
         if scn is None:
             return problems + [f"{case.must_fail} has no scenario in {case.mode} mode"]
         run = report.get("scenarios", {}).get(scn, {})
@@ -143,7 +150,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         t_case = time.time()
         try:
             report = run_l1(str(STAND_INS[case.mode]), case.mode, REF_ARM, work / case.name, env=case_env(case),
-                            log=lambda s: None, end_effector="gripper" if case.end_effector else None)
+                            log=lambda s: None, end_effector="gripper" if case.end_effector else None,
+                            lossless_probe=True)  # the reference stand-ins, never hardware
         except UsageError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2

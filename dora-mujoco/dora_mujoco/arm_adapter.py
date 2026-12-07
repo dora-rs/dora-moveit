@@ -1,4 +1,4 @@
-"""dora-mujoco as a setpoint-mode adapter of the arm controller contract 1.1, without a gripper
+"""dora-mujoco as a setpoint-mode adapter of the arm controller contract 1.2, without a gripper
 (docs/ARM_CONTROLLER_CONTRACT.md).
 
 The arm's joints are found in the MuJoCo model by the arm description's names (``JointMap``); each needs a position
@@ -65,6 +65,7 @@ from dora_moveit.controller.messages import (
     decode_setpoint,
     encode,
 )
+from dora_moveit.controller.source_stamps import SourceStamper
 from dora_moveit.controller.truth import TruthLog
 from dora_moveit.description.arm import ArmDescription, load_arm_description
 
@@ -262,8 +263,13 @@ class MujocoArmAdapter:
     """
 
     def __init__(self, sim, joint_map: JointMap, core: SetpointAdapterCore,
-                 wall: Callable[[], float] = time.time, desc: Optional[ArmDescription] = None):
+                 wall: Callable[[], float] = time.time, desc: Optional[ArmDescription] = None,
+                 mono_ns: Callable[[], int] = time.monotonic_ns):
         self.sim, self.model, self.data = sim, sim.model, sim.data
+        # CLOCK_MONOTONIC ns; ``read_ns`` is when the newest measurement was read (the construction time, until a
+        # first ``state()``)
+        self.mono_ns = mono_ns
+        self.read_ns = mono_ns()
         self.map, self.core, self.wall = joint_map, core, wall
         self._dofs = np.concatenate([joint_map.qvel_index[c] for c in joint_map.spec])
         self._damping = self.model.dof_damping[self._dofs].copy()  # the arm joints' damping outside a brake
@@ -305,6 +311,7 @@ class MujocoArmAdapter:
         The core gets, for its stillness test, the larger of ``qvel`` and the mean speed since the previous
         measurement."""
         q, v = self.measure()
+        self.read_ns = self.mono_ns()  # right where the positions were copied out of the MuJoCo data
         t = float(self.data.time)
         v_still = v
         if self._prev is not None and t > self._prev[0]:
@@ -430,6 +437,8 @@ class ContractNode:
         self.control_input_warnings = 0  # warnings printed: one
         self.last_status: Optional[ArmStatus] = None
         self.last_status_t = -math.inf
+        # contract 1.2: one stamper per process; stamps are taken only for a message that is sent
+        self.stamper = SourceStamper(mono_ns=adapter.mono_ns)
 
     def handle(self, event: dict) -> bool:
         """One dora event; ``False`` when the node should end."""
@@ -477,13 +486,16 @@ class ContractNode:
     def on_tick(self, now: float) -> None:
         js = self.adapter.tick(now, self.step_fn)
         self.truth.write(self.wall(), {c: np.array(s.position) for c, s in js.chains.items()})
+        js = self.stamper.stamp_state(js, self.adapter.read_ns)
         self.node.send_output("arm_joint_state", encode(js))
 
     def send_status(self, now: float) -> None:
         s = self.adapter.status(now)
         changed = self.last_status is None or dataclasses.replace(s, stamp=0.0) != self.last_status
         if changed or now - self.last_status_t >= STATUS_PERIOD_S - 1e-9:
-            self.node.send_output("arm_status", encode(dataclasses.replace(s, stamp=self.wall())))
+            # the newest measurement's read time, so a status sent between ticks never runs ahead of it
+            stamped = self.stamper.stamp_status(dataclasses.replace(s, stamp=self.wall()), self.adapter.read_ns)
+            self.node.send_output("arm_status", encode(stamped))
             self.last_status, self.last_status_t = dataclasses.replace(s, stamp=0.0), now
 
     def close(self) -> None:
@@ -508,7 +520,9 @@ def contract_node_from_env(sim, env: Mapping[str, str], out: Callable,
     pose = env.get("SIM_INITIAL_POSE")
     if pose:
         set_initial_pose(sim.model, sim.data, joint_map, desc, pose)
-    adapter = MujocoArmAdapter(sim, joint_map, make_core(desc), wall=wall, desc=desc)
+    # CLOCK_MONOTONIC ns; with an injected clock (tests) the clock itself
+    mono_ns = time.monotonic_ns if clock is time.monotonic else (lambda: int(round(clock() * 1e9)))
+    adapter = MujocoArmAdapter(sim, joint_map, make_core(desc), wall=wall, desc=desc, mono_ns=mono_ns)
     truth = TruthLog(Path(env["ARM_TRUTH_LOG"]) if env.get("ARM_TRUTH_LOG") else None)
     print(f"[dora-mujoco] arm controller contract {CONTRACT_VERSION}, setpoint mode: {desc.name}, chains "
           + ", ".join(f"{c}={list(n)}" for c, n in joint_map.mujoco_names.items())

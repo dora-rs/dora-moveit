@@ -1,4 +1,4 @@
-"""dora-mujoco as a setpoint adapter of the arm controller contract 1.1 (no dora: the node's parts are driven here)."""
+"""dora-mujoco as a setpoint adapter of the arm controller contract 1.2 (no dora: the node's parts are driven here)."""
 
 from __future__ import annotations
 
@@ -558,7 +558,7 @@ def test_contract_node_ports(node):
     assert js.chains["main"].names == names
     np.testing.assert_allclose(js.chains["main"].position, ready, atol=1e-3)
     st = decode_status(_last(node.sent, "arm_status"))
-    assert st.contract == "1.1" and st.mode == "setpoint" and st.enabled and st.fault is None
+    assert st.contract == "1.2" and st.mode == "setpoint" and st.enabled and st.fault is None
 
     # the legacy control port is ignored, with one warning
     ctrl_before = node.sim.data.ctrl.copy()
@@ -674,3 +674,36 @@ def test_contract_node_huge_integer_is_refused_not_a_crash(node):
     big_expiry = Setpoint(2, 100.0, {"main": ChainTarget(REF_NAMES, tuple([0.0] * 4))})
     assert node.feed(_input("joint_setpoint", encode(big_expiry))) is True
     assert decode_status(_last(node.sent, "arm_status")).fault == "setpoint_refused:format"
+
+
+# ---------------------------------------------------------------- contract 1.2 source stamps
+
+def test_sim_state_is_stamped_at_read(node):
+    node.tick(1)
+    first = decode_state(_last(node.sent, "arm_joint_state")).source
+    assert first is not None and first.seq == 1
+    node.clock.t += 0.01
+    read_ns = int(round(node.clock() * 1e9))  # the clock reading of this tick's read
+    node.handle(_input("tick", pa.array([], type=pa.uint8())))
+    after_ns = int(round(node.clock() * 1e9))
+    s = decode_state(_last(node.sent, "arm_joint_state")).source
+    assert s.seq == 2
+    assert first.stamp_mono_ns < s.stamp_mono_ns == read_ns <= after_ns
+    assert s.source_instance == first.source_instance and s.boot_id == first.boot_id
+
+
+def test_sim_status_seq_rises_by_one(node):
+    node.tick(1)
+    node.feed(_input("stop", encode_request("s1")))  # changes the status: sent
+    n = sum(1 for p, _ in node.sent if p == "arm_status")
+    node.feed(_input("control_input", pa.array(np.zeros(4))))  # nothing changes, period not elapsed: not sent
+    assert sum(1 for p, _ in node.sent if p == "arm_status") == n
+    node.tick(30)
+    statuses = [decode_status(v) for p, v in node.sent if p == "arm_status"]
+    seqs = [s.source.seq for s in statuses]
+    assert seqs == list(range(1, len(seqs) + 1)) and len(seqs) >= 3
+    stop = [s.stop for s in statuses if s.stop is not None]
+    assert stop
+    assert all(st.stamp_mono_ns is not None for st in stop)
+    stamps = [s.source.stamp_mono_ns for s in statuses]
+    assert stamps == sorted(stamps)

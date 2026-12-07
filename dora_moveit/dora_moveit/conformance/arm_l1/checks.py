@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
@@ -32,8 +33,10 @@ from dora_moveit.controller.messages import (
     ContractError,
     decode_state,
     decode_status,
+    SourceStamp,
     order_by_description,
 )
+from dora_moveit.controller.source_stamps import SourceTracker, host_boot_id
 
 Status = Literal["PASS", "FAIL", "SKIP"]
 
@@ -58,6 +61,7 @@ RELEASE_ANSWER_S = 1.0           # A6.release_explicit: release answered done wi
 LIMIT_SLACK = 0.005              # A7: truth may pass a limit by at most this (rad)
 REFUSAL_ANSWER_S = 0.5           # A7: the refusal is reported within this
 UPSTREAM_SLACK_S = 0.5           # A8: still within upstream_lost_s + this after the probe's last message
+STAMP_MAX_AGE_NS = 1_000_000_000  # A9: a stamp is at most this much older than the probe's receipt
 EE_REACHED_TOL = 0.02            # E1: the contract's reference reached_tol (GripperCore's default)
 EE_REACHED_SLACK = 0.01          # E1: at 'reached' the truth is within EE_REACHED_TOL + this of the target
 EE_HOLD_EPS = 0.02               # E2-E4: the gripper may rise at most this, and range over at most this, while held;
@@ -1004,6 +1008,198 @@ def check_ee_stop_holds(rec, truth, spec, lower, upper, d) -> CheckResult:
     return _ee_holds(id, rec, truth, stop, conf, "stop", "stopped", carries, d)
 
 
+# ---------------------------------------------------------------- A9: source stamps (contract 1.2)
+
+SOURCE_KEYS = ("seq", "stamp_mono_ns", "source_instance", "boot_id")
+_STAMP_PORTS = ("arm_joint_state", "arm_status")
+_IDENT = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+def _is_uint(v, minimum: int = 0) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and minimum <= v <= 18446744073709551615
+
+
+def _source_of(msg: dict) -> Tuple[Optional[SourceStamp], Optional[str]]:
+    """The source group of a recorded message: ``(stamp, None)``, ``(None, None)`` when it has no source key at
+    all, ``(None, why)`` when it is partial or malformed."""
+    present = [k for k in SOURCE_KEYS if k in msg]
+    if not present and "stamp_uncertainty_ns" not in msg:
+        return None, None
+    if len(present) != len(SOURCE_KEYS):
+        missing = [k for k in SOURCE_KEYS if k not in msg]
+        return None, "partial source group, missing " + ", ".join(missing)
+    unc = msg.get("stamp_uncertainty_ns", 0)
+    bad = [k for k, ok in (("seq", _is_uint(msg["seq"], 1)), ("stamp_mono_ns", _is_uint(msg["stamp_mono_ns"])),
+                           ("stamp_uncertainty_ns", _is_uint(unc))) if not ok]
+    bad += [k for k in ("source_instance", "boot_id")
+            if not (isinstance(msg[k], str) and _IDENT.fullmatch(msg[k]))]
+    if bad:
+        return None, "malformed " + ", ".join(bad)
+    return SourceStamp(msg["seq"], msg["stamp_mono_ns"], msg["source_instance"], msg["boot_id"], unc), None
+
+
+def check_source_stamps(rec, truth, spec, lower, upper, d) -> CheckResult:
+    id = "A9.source_stamps"
+    entries: List[Tuple[str, int, dict, Optional[SourceStamp], Optional[str]]] = []
+    for port in _STAMP_PORTS:
+        k = 0
+        for e in rec.got(port):
+            msg = e.get("msg")
+            if not isinstance(msg, dict):
+                continue
+            k += 1
+            src, why = _source_of(msg)
+            entries.append((port, k, e, src, why))
+    if not entries:
+        return _fail(id, "no arm_joint_state or arm_status received")
+    stamped = [x for x in entries if x[3] is not None or x[4] is not None]
+    versions = {str(x[2]["msg"].get("contract")) for x in entries if x[0] == "arm_status"}
+    if not stamped:
+        if "1.2" in versions:
+            return _fail(id, "arm_status says contract 1.2 but no message carries source stamps")
+        if versions and versions <= {"1.0", "1.1"}:
+            return CheckResult(id, "SKIP", "adapter keeps contract 1.1: no source stamps")
+        return _fail(id, "no arm_status with a contract version, and no source stamps")
+    problems: List[str] = []
+
+    def name(port, k, src):
+        return f"{port} #{k}" + (f" (seq {src.seq})" if src is not None else "")
+
+    unstamped = [x for x in entries if x[3] is None and x[4] is None]
+    if unstamped:
+        port, k, _, _, _ = unstamped[0]
+        why = ("in an adapter that says contract 1.2" if "1.2" in versions
+               else "in a partially stamped stream (stamps are all or nothing)")
+        problems.append(f"unstamped {name(port, k, None)} ({len(unstamped)} in all) {why}")
+    for port, k, _, _, why in entries:
+        if why:
+            problems.append(f"{name(port, k, None)}: {why}")
+    try:
+        boot = host_boot_id()
+    except RuntimeError as exc:
+        return _fail(id, f"cannot read the host boot id: {exc}")
+    for port in _STAMP_PORTS:
+        tracker = SourceTracker(boot)
+        for p, k, e, src, why in entries:
+            if p != port or src is None:
+                continue
+            verdict = tracker.feed(src)
+            if verdict:
+                problems.append(f"{name(p, k, src)}: {verdict}")
+                break
+    for port, k, e, src, why in entries:
+        if src is None:
+            continue
+        rx = e.get("rx_mono_ns")
+        if not _is_uint(rx):
+            problems.append(f"{name(port, k, src)}: the record has no rx_mono_ns")
+            break
+        if src.stamp_mono_ns > rx:
+            problems.append(f"{name(port, k, src)}: stamp_mono_ns {src.stamp_mono_ns} is later than the probe's "
+                            f"receipt {rx}")
+            break
+        if rx - src.stamp_mono_ns > STAMP_MAX_AGE_NS:
+            problems.append(f"{name(port, k, src)}: stamp_mono_ns is {(rx - src.stamp_mono_ns) / 1e9:.3f} s older "
+                            f"than the probe's receipt (limit {STAMP_MAX_AGE_NS / 1e9:.1f} s)")
+            break
+    first_instance: Dict[str, str] = {}
+    for port, k, e, src, why in entries:
+        if src is not None:
+            first_instance.setdefault(port, src.source_instance)
+    if len(set(first_instance.values())) > 1:
+        problems.append(f"arm_joint_state source_instance {first_instance['arm_joint_state']!r} but arm_status "
+                        f"source_instance {first_instance['arm_status']!r}: one source instance stamps both ports")
+    for port, k, e, src, why in entries:
+        stop = e["msg"].get("stop") if port == "arm_status" else None
+        if src is not None and stop is not None and not (isinstance(stop, dict) and _is_uint(stop.get("stamp_mono_ns"))):
+            problems.append(f"{name(port, k, src)}: stamped status with a stop but no stop.stamp_mono_ns")
+            break
+    statuses = [(k, src, e.get("rx_mono_ns"), e["msg"]) for port, k, e, src, why in entries
+                if port == "arm_status" and src is not None]
+    problems += _stop_stamp_problems(statuses, rec.sent("stop"))
+    if problems:
+        extra = f" (+{len(problems) - 3} more)" if len(problems) > 3 else ""
+        return _fail(id, "; ".join(problems[:3]) + extra)
+    return CheckResult(id, "PASS", source_stamps_detail(*stamped_counts(rec)))
+
+
+def stamped_counts(rec: Recording) -> Tuple[int, int]:
+    """How many ``arm_joint_state`` and ``arm_status`` JSON objects the probe received (all stamped at PASS)."""
+    return tuple(sum(1 for e in rec.got(port) if isinstance(e.get("msg"), dict)) for port in _STAMP_PORTS)
+
+
+def source_stamps_detail(n_state: int, n_status: int) -> str:
+    """The PASS text of ``A9.source_stamps`` for these message counts."""
+    return (f"{n_state} arm_joint_state and {n_status} arm_status stamped: seq +1, stamps never backwards, one source "
+            f"instance, this host's boot id, each stamp within {STAMP_MAX_AGE_NS / 1e9:.1f} s before receipt; stop "
+            f"stamps constant per stop state, confirmed not before issued, not before the probe sent the stop")
+
+
+def _stop_stamp_problems(statuses, sent_stops) -> List[str]:
+    """The stop stamps of the stamped ``arm_status`` messages ``[(k, source, rx_mono_ns, msg)]`` (receive order),
+    the first offence of each kind:
+
+    (a) a stop stamp later than the probe's receipt of its status;
+    (b) a stop stamp that changes while ``(stop.id, stop.state)`` stays the same from one status to the next;
+    (c) a ``confirmed`` stamp lower than the stamp of the latest ``issued`` report of the same stop id;
+    (d) the first report of a stop the probe sent (the first status received after the send whose stop has that
+        id and differs from the stop shown just before the send) stamped before the probe's ``tx_mono_ns``.
+    """
+    problems: List[str] = []
+    kinds = set()
+
+    def report(kind: str, text: str) -> None:
+        if kind not in kinds:
+            kinds.add(kind)
+            problems.append(text)
+
+    def stop_of(msg: dict):
+        stop = msg.get("stop")
+        if isinstance(stop, dict) and _is_uint(stop.get("stamp_mono_ns")):
+            return (stop.get("id"), stop.get("state")), stop["stamp_mono_ns"]
+        return None, None
+
+    prev_pair = prev_ns = None
+    issued: Dict[object, int] = {}  # stop id -> stamp of its latest issued report
+    for k, src, rx, msg in statuses:
+        pair, ns = stop_of(msg)
+        where = f"arm_status #{k} (seq {src.seq})"
+        if pair is not None:
+            if _is_uint(rx) and ns > rx:
+                report("a", f"{where}: stop.stamp_mono_ns {ns} is later than the probe's receipt {rx}")
+            if pair == prev_pair and ns != prev_ns:
+                report("b", f"{where}: stop.stamp_mono_ns changed ({prev_ns} -> {ns}) while the stop stayed "
+                            f"{pair[0]!r} {pair[1]}")
+            if pair[1] == "issued" and pair != prev_pair:
+                issued[pair[0]] = ns
+            elif pair[1] == "confirmed" and pair[0] in issued and ns < issued[pair[0]]:
+                report("c", f"{where}: stop {pair[0]!r} confirmed at {ns}, before it was issued "
+                            f"({issued[pair[0]]})")
+        prev_pair, prev_ns = pair, ns
+    for e in sent_stops:
+        msg, tx = e.get("msg"), e.get("tx_mono_ns")
+        if not (isinstance(msg, dict) and isinstance(msg.get("id"), str)):
+            continue  # no id: nothing to find in the statuses
+        sid = msg["id"]
+        if not _is_uint(tx):
+            report("d0", f"the record has no tx_mono_ns for the stop {sid!r} the probe sent")
+            continue
+        before = None
+        for k, src, rx, m in statuses:
+            if not _is_uint(rx):
+                continue
+            pair, ns = stop_of(m)
+            if rx <= tx:
+                before = pair
+                continue
+            if pair is not None and pair[0] == sid and pair != before:
+                if ns < tx:
+                    report("d", f"arm_status #{k} (seq {src.seq}): stop {sid!r} first reported with "
+                                f"stop.stamp_mono_ns {ns}, before the probe sent it ({tx})")
+                break
+    return problems
+
+
 # ---------------------------------------------------------------- registry
 
 ALL = "*"  # every scenario of the run
@@ -1038,6 +1234,7 @@ CHECKS: Sequence[Check] = (
     Check("A6.estop_malformed", check_estop_malformed, _both("estop_bad")),
     Check("A7.limits_refused", check_limits_refused, _both("limits")),
     Check("A8.upstream_lost", check_upstream_lost, _both("upstream")),
+    Check("A9.source_stamps", check_source_stamps, _both(ALL)),
     Check("E1.open_close", check_ee_open_close, _both("ee_move"), "end_effector"),
     Check("E2.estop_holds", check_ee_estop_holds, _both("ee_estop"), "end_effector"),
     Check("E3.malformed_refused", check_ee_malformed_refused, _both("ee_bad"), "end_effector"),

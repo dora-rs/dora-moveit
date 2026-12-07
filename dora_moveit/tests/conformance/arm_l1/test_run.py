@@ -406,3 +406,92 @@ def test_main_end_effector_flag(tmp_path, monkeypatch):
     assert run.main(ARGS + ["--work", str(tmp_path), "--only", "E1", "--end-effector", "gripper"]) == 0
     assert ran == ["ee_move"]
     assert json.loads((tmp_path / "report.json").read_text())["end_effector"] == "gripper"
+
+
+# ---------------------------------------------------------------- contract 1.2: what A9 needs from the probe
+
+def test_probe_records_tx_mono_ns_on_every_stop_it_sends(tmp_path):
+    import time
+    sent = []
+
+    class Node:
+        def send_output(self, port, value):
+            sent.append((port, time.monotonic_ns()))
+
+    rec = probe.Recorder(tmp_path / "record.jsonl")
+    before = time.monotonic_ns()
+    probe.send(Node(), rec, "stop", {"id": "s1"})
+    probe.send(Node(), rec, "joint_setpoint", {"seq": 0})
+    probe.send(Node(), rec, "stop", b"\xff")  # not JSON: still a stop line with its send time
+    rec.close()
+    lines = [json.loads(x) for x in (tmp_path / "record.jsonl").read_text().splitlines()]
+    assert [(x["dir"], x["port"]) for x in lines] == [("sent", "stop"), ("sent", "joint_setpoint"), ("sent", "stop")]
+    assert [p for p, _ in sent] == ["stop", "joint_setpoint", "stop"]
+    assert lines[0]["msg"] == {"id": "s1"}
+    assert before <= lines[0]["tx_mono_ns"] <= sent[0][1]  # taken before the message goes out
+    assert "tx_mono_ns" not in lines[1]
+    assert lines[2]["raw"] == "ff" and lines[2]["tx_mono_ns"] <= sent[2][1]
+
+
+def test_probe_inputs_from_the_adapter_have_a_large_queue(tmp_path):
+    inputs = _flow(tmp_path / "a")["l1_probe"]["inputs"]
+    for port in ("arm_joint_state", "arm_status"):
+        assert inputs[port] == {"source": f"arm/{port}", "queue_size": run.PROBE_QUEUE_SIZE}
+    assert run.PROBE_QUEUE_SIZE >= 1000  # 10 s of 100 Hz states: a probe stall is no false seq gap
+    assert inputs["tick"] == run.TICK
+
+
+# ---------------------------------------------------------------- lossless probe (dora 1.1 transport)
+
+def test_the_probe_is_lossy_by_default(tmp_path):
+    # no queue_policy: a probe that stops draining can never hold the adapter's send_output (a real arm's loop)
+    inputs = _flow(tmp_path / "a")["l1_probe"]["inputs"]
+    assert all("queue_policy" not in inputs[p] for p in ("arm_joint_state", "arm_status"))
+
+
+def test_a_lossless_probe_declares_backpressure_on_the_adapters_streams(tmp_path):
+    flow = _flow(tmp_path / "a", lossless_probe=True)
+    inputs = flow["l1_probe"]["inputs"]
+    for port in ("arm_joint_state", "arm_status"):
+        assert inputs[port] == {"source": f"arm/{port}", "queue_size": run.PROBE_QUEUE_SIZE,
+                                "queue_policy": "backpressure"}
+    assert inputs["tick"] == run.TICK
+    assert all(isinstance(v, str) for v in flow["arm"]["inputs"].values())  # the adapter's inputs as before
+
+
+def test_run_l1_writes_every_scenario_with_the_probe_asked_for(tmp_path, monkeypatch):
+    _stub(monkeypatch)
+    seen = []
+    real = run.write_dataflow
+
+    def spy(*a, **kw):
+        seen.append(kw.get("lossless_probe"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(run, "write_dataflow", spy)
+    report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path / "a", log=lambda s: None, lossless_probe=True)
+    assert seen and all(x is True for x in seen) and report["lossless_probe"] is True
+    seen.clear()
+    report = run.run_l1("x.py", "setpoint", REF_ARM, tmp_path / "b", log=lambda s: None)
+    assert seen and all(x is False for x in seen) and report["lossless_probe"] is False
+
+
+def test_a_lossless_probe_is_refused_with_confirm_each(tmp_path, monkeypatch):
+    # --confirm-each is for a real arm, whose loop a stalled lossless probe could hold for up to 60 s
+    _stub(monkeypatch)
+    with pytest.raises(UsageError, match="--lossless-probe"):
+        run.run_l1("x.py", "setpoint", REF_ARM, tmp_path, log=lambda s: None, confirm_each=True,
+                   lossless_probe=True)
+
+
+def test_the_runner_cli_takes_lossless_probe(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake(*a, **kw):
+        seen.update(kw)
+        raise UsageError("stop here")
+
+    monkeypatch.setattr(run, "run_l1", fake)
+    base = ["--adapter", "x.py", "--mode", "setpoint", "--description", str(REF_ARM), "--work", str(tmp_path)]
+    assert run.main(base) == 2 and seen["lossless_probe"] is False
+    assert run.main(base + ["--lossless-probe"]) == 2 and seen["lossless_probe"] is True

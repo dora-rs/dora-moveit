@@ -129,8 +129,10 @@ def run_level1(packages: Sequence[Path], arm: str, workspace: Path, work: Path,
     print(f"  L1: {adapter.name} ({adapter.mode}): {command}", flush=True)
     d = dataclasses.replace(DEFAULTS, **overrides)
     try:
+        # lossless_probe: L1 runs only against the arm's kind: fake adapter, never hardware (arm_l1.run)
         report = run_l1(command, adapter.mode, pkg.provides_arms[arm], flow_dir, env=env, d=d,
-                        log=lambda s: print(f"  L1: {s.strip()}", flush=True), end_effector=adapter.end_effector)
+                        log=lambda s: print(f"  L1: {s.strip()}", flush=True), end_effector=adapter.end_effector,
+                        lossless_probe=True)
     except L1UsageError as exc:
         raise UsageError(f"L1: {exc}") from None
     report = {"package_adapter": adapter.name, **report}

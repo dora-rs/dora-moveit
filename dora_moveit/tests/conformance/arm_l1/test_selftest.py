@@ -72,3 +72,29 @@ def test_gripper_case_without_gripper_truth_is_not_evidence(tmp_path):
     assert selftest.judge_case(case, report("the gripper opened after the estop"), tmp_path)["ok"]
     row = selftest.judge_case(case, report("scenario ee_estop: no truth log (see dora.log)"), tmp_path)
     assert not row["ok"] and "not evidence" in row["got"]
+
+
+def test_stamp_cases_must_fail_a9_and_are_judged_on_the_stop_scenario(tmp_path):
+    by_name = {c.name: c for c in selftest.CASES}
+    for n in ("stamp_seq_skip", "stamp_backwards", "stamp_wall_clock", "stamp_unstamped_stop", "stamp_stop_at_read"):
+        assert by_name[n][1:] == ("setpoint", n, "A9.source_stamps", False, ())
+    case = by_name["stamp_seq_skip"]
+    report = {"checks": [{"id": "A9.source_stamps", "status": "FAIL", "detail": "x"},
+                         {"id": "A2.state_format", "status": "PASS", "detail": ""}],
+              "scenarios": {"stop": {"exit_code": 0}}}
+    (tmp_path / "stop").mkdir()
+    for f in ("record.jsonl", "truth.jsonl"):
+        (tmp_path / "stop" / f).write_text("{}\n")
+    assert selftest.judge_case(case, report, tmp_path)["ok"]
+
+
+def test_the_selftest_runs_its_stand_ins_with_a_lossless_probe(tmp_path, monkeypatch):
+    seen = []
+
+    def fake(*a, **kw):
+        seen.append(kw.get("lossless_probe"))
+        raise selftest.UsageError("stop here")
+
+    monkeypatch.setattr(selftest, "run_l1", fake)
+    assert selftest.main(["--work", str(tmp_path), "--case", "good_setpoint"]) == 2
+    assert seen == [True]

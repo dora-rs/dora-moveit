@@ -10,8 +10,8 @@ controller, rendering a dataflow and checking a package now; the manipulation AP
 |---|---|---|
 | Arm description | 1.0 | [`ARM_DESCRIPTION.md`](ARM_DESCRIPTION.md) |
 | Package manifest | 1.2 | this document |
-| Port types | 2.2 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
-| Arm controller contract | 1.1 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
+| Port types | 2.3 | [`dora_moveit/dora_moveit/contracts/port_types.yaml`](../dora_moveit/dora_moveit/contracts/port_types.yaml) |
+| Arm controller contract | 1.2 | [`ARM_CONTROLLER_CONTRACT.md`](ARM_CONTROLLER_CONTRACT.md) |
 | Arm command interface (arm_api) | 1.0 | [`ARM_API.md`](ARM_API.md) |
 
 The versions this dora-moveit has are in [`dora_moveit/dora_moveit/contracts/versions.yaml`](../dora_moveit/dora_moveit/contracts/versions.yaml); the rules for
@@ -539,7 +539,7 @@ dora-moveit-check check --package PKG --arm ref_arm --level 0|1|2 --workspace WS
 | Level | Needs | Proves |
 |---|---|---|
 | L0 | nothing running | the manifest, description, adapters, apps and every flow are valid; every flow renders (a package with no flow to render fails `static.render`); the arm's commands come only from `arm_gate` and the arm reads no other core node; the ports are registered; pinned variables are written, and every `read` adapter pins at least one |
-| L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (L1's checks `A1.*` to `A8.*`, and `E1.*` to `E4.*` when it declares a gripper) |
+| L1 | dora | the arm's `kind: fake` adapter keeps the arm controller contract (L1's checks `A1.*` to `A9.*`, and `E1.*` to `E4.*` when it declares a gripper) |
 | L2 | dora, `mujoco`, `dora_mujoco` | the arm's `kind: sim` adapter, with the core backbone and MoveGroup, boots still, reaches its named poses, stops, latches estop, releases and shuts down cleanly |
 
 All levels up to `--level` run, whatever the lower ones gave, so one run reports everything it can. The level

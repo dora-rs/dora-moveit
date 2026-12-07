@@ -37,7 +37,8 @@ import numpy as np
 import yaml
 
 from dora_moveit.conformance._dora_guard import guarded, pdeathsig_preexec  # noqa: E402
-from dora_moveit.conformance.arm_l1.checks import ALL, CHECKS, CheckResult, Recording, load_recording  # noqa: E402
+from dora_moveit.conformance.arm_l1.checks import (  # noqa: E402
+    ALL, CHECKS, CheckResult, Recording, load_recording, source_stamps_detail, stamped_counts)
 from dora_moveit.conformance.arm_l1.scenarios import (  # noqa: E402
     EE_SCENARIOS, MODE_SCENARIOS, SCENARIOS, Arm, planned_duration)
 from dora_moveit.controller.messages import DEFAULTS, ContractDefaults  # noqa: E402
@@ -47,6 +48,13 @@ from dora_moveit.description.arm import load_arm_description  # noqa: E402
 PROBE_MODULE = "dora_moveit.conformance.arm_l1.probe"
 STARTUP_MARGIN_S = 3.0
 TICK = "dora/timer/millis/10"
+PROBE_QUEUE_SIZE = 1000  # the probe's inputs from the adapter: a stall of the probe is never a lost message (A9)
+# A lossless probe (``lossless_probe``, opt-in) also declares this on those inputs. In dora 1.1 an output with a
+# backpressure consumer is pinned to the daemon path: the direct zenoh path drops samples under congestion
+# (CongestionControl::Drop), which A9 would read as the adapter's seq gap. The price: a consumer that stops draining
+# holds the producer's send_output (dora-daemon 1.1: up to 60 s), so it is only for an adapter that is not hardware
+# (fake, sim, stand-in); a real arm's loop must never wait on the probe.
+PROBE_QUEUE_POLICY = "backpressure"
 ADAPTER_INPUTS = {
     "setpoint": ("joint_setpoint", "stop", "estop", "release"),
     "trajectory": ("joint_trajectory", "stop", "estop", "release"),
@@ -99,14 +107,20 @@ def adapter_node(adapter: str) -> Dict[str, object]:
 
 
 def write_dataflow(scn_dir: Path, scenario: str, mode: str, adapter: Dict[str, object], description: Path,
-                   env: Dict[str, str], d: ContractDefaults = DEFAULTS, end_effector: Optional[str] = None) -> Path:
+                   env: Dict[str, str], d: ContractDefaults = DEFAULTS, end_effector: Optional[str] = None,
+                   lossless_probe: bool = False) -> Path:
     """The scenario's dataflow. The probe builds its script with ``d`` (env ``L1_DEFAULTS``); the adapter's input
-    ``end_effector`` is wired only when ``end_effector`` is given (the probe always has that output)."""
+    ``end_effector`` is wired only when ``end_effector`` is given (the probe always has that output);
+    ``lossless_probe``: the probe's inputs from the adapter declare ``PROBE_QUEUE_POLICY`` (see there)."""
+    stream = {"queue_size": PROBE_QUEUE_SIZE}
+    if lossless_probe:
+        stream["queue_policy"] = PROBE_QUEUE_POLICY
     probe = {
         "id": "l1_probe",
         "path": sys.executable,
         "args": f"-m {PROBE_MODULE}",
-        "inputs": {"tick": TICK, "arm_joint_state": "arm/arm_joint_state", "arm_status": "arm/arm_status"},
+        "inputs": dict({"tick": TICK}, **{p: dict({"source": f"arm/{p}"}, **stream)
+                                          for p in ("arm_joint_state", "arm_status")}),
         "outputs": list(PROBE_OUTPUTS),
         "env": {"L1_SCENARIO": scenario, "L1_MODE": mode, "L1_DESCRIPTION": str(description),
                 "L1_RECORD": str(scn_dir / "record.jsonl"),
@@ -261,14 +275,25 @@ def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenar
         if scn is None:
             results.append(c.func(Recording([], mode=mode), [], spec, lower, upper, d))
         elif scn == ALL:
-            fails = []
+            fails, per = [], []
             for s in scenarios:
                 r = c.func(records[s], truths[s], spec, lower, upper, d)
+                per.append(r)
                 if r.status == "FAIL":
                     fails.append(f"{s}: {r.detail}")
-            results.append(CheckResult(c.id, "FAIL", "; ".join(fails)) if fails else
-                           CheckResult(c.id, "PASS", f"every arm_joint_state of {len(scenarios)} scenarios in "
-                                                     f"format with the description's names"))
+            if fails:
+                results.append(CheckResult(c.id, "FAIL", "; ".join(fails)))
+            elif c.id == "A2.state_format":
+                results.append(CheckResult(c.id, "PASS", f"every arm_joint_state of {len(scenarios)} scenarios in "
+                                                         f"format with the description's names"))
+            elif all(r.status == "SKIP" for r in per):
+                results.append(CheckResult(c.id, "SKIP", per[0].detail))
+            elif c.id == "A9.source_stamps":  # the counts summed over the scenarios that PASSed
+                passed = [stamped_counts(records[s]) for s, r in zip(scenarios, per) if r.status == "PASS"]
+                results.append(CheckResult(c.id, "PASS", f"{len(passed)} scenarios, in all: " + source_stamps_detail(
+                    sum(n for n, _ in passed), sum(n for _, n in passed))))
+            else:
+                results.append(CheckResult(c.id, "PASS", f"{len(scenarios)} scenarios: {per[-1].detail}"))
         else:
             missing = [] if records[scn].events else ["no record"]
             if not scn_truths[scn]:
@@ -283,7 +308,7 @@ def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenar
 
 def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional[Dict[str, str]] = None,
            only: Optional[str] = None, log: Callable[[str], None] = print, d: ContractDefaults = DEFAULTS,
-           confirm_each: bool = False, end_effector: Optional[str] = None) -> dict:
+           confirm_each: bool = False, end_effector: Optional[str] = None, lossless_probe: bool = False) -> dict:
     """Run the scenarios, judge, write ``work/report.json``; returns the report.
 
     ``confirm_each``: before each scenario, name it and wait for Enter on the terminal (stdin); ``q`` stops the run
@@ -292,7 +317,14 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
     ``end_effector`` (``"gripper"``, the adapter declares one): the gripper scenarios the selected end effector
     checks need run after the mode's, and every scenario wires the adapter's input ``end_effector``. ``None``: those
     checks are SKIP.
+
+    ``lossless_probe``: the probe's inputs from the adapter declare ``queue_policy: backpressure`` (see
+    ``PROBE_QUEUE_POLICY``): no message is lost in transport, but a stalled probe holds the adapter's sends. Only for
+    an adapter that is not hardware; refused with ``confirm_each`` (a real arm). Recorded in the report.
     """
+    if lossless_probe and confirm_each:
+        raise UsageError("--lossless-probe lets a stalled probe hold the adapter's send_output (up to 60 s in dora "
+                         "1.1) and --confirm-each is for a real arm: refusing both together")
     if confirm_each and not (sys.stdin is not None and sys.stdin.isatty()):
         raise UsageError("--confirm-each waits for Enter before each scenario and needs a terminal on stdin; "
                          "refusing to run non-interactively")
@@ -339,7 +371,8 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
         scn_dir.mkdir(parents=True, exist_ok=True)
         for f in ("record.jsonl", "truth.jsonl"):  # the truth log appends: every run starts fresh
             (scn_dir / f).unlink(missing_ok=True)
-        write_dataflow(scn_dir, s, mode, node, description, dict(env or {}), d=d, end_effector=end_effector)
+        write_dataflow(scn_dir, s, mode, node, description, dict(env or {}), d=d, end_effector=end_effector,
+                       lossless_probe=lossless_probe)
         length = planned_duration(s, arm, mode, d)
         runs[s] = run_scenario(dora, scn_dir, s, length, denv)
         log(f"  ran {s} ({runs[s]['wall_s']:.1f} s, dora exit {runs[s]['exit_code']})")
@@ -354,7 +387,7 @@ def run_l1(adapter: str, mode: str, description: Path, work: Path, env: Optional
         level += " (overridden: " + ", ".join(f"{k}={v:g}" for k, v in overridden.items()) + ")"
     report = {"adapter": adapter, "mode": mode, "description": str(description), "env": env or {}, "only": only,
               "end_effector": end_effector, "level": level, "failed": failed, "defaults_overridden": overridden,
-              "partial": bool(only), "confirm_each": confirm_each, "scenarios": runs,
+              "partial": bool(only), "confirm_each": confirm_each, "lossless_probe": lossless_probe, "scenarios": runs,
               "checks": [{"id": r.id, "status": r.status, "detail": r.detail} for r in results]}
     (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
@@ -405,11 +438,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--confirm-each", action="store_true",
                    help="before each scenario, name it and wait for Enter on the terminal (q + Enter stops); "
                         "use it on a real arm")
+    p.add_argument("--lossless-probe", action="store_true",
+                   help="the probe's inputs from the adapter declare queue_policy: backpressure, so dora 1.1 loses "
+                        "no message on the way (no false A9 gap); a stalled probe then holds the adapter's sends: "
+                        "only for a fake, simulated or stand-in adapter, never a real arm")
     args = p.parse_args(argv)
     try:
         d = parse_overrides(args.overrides)
         report = run_l1(args.adapter, args.mode, Path(args.description), Path(args.work), _env_pairs(args.env),
-                        args.only, d=d, confirm_each=args.confirm_each, end_effector=args.end_effector)
+                        args.only, d=d, confirm_each=args.confirm_each, end_effector=args.end_effector,
+                        lossless_probe=args.lossless_probe)
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
