@@ -82,7 +82,7 @@ class SampleStore:
     def _record(self, port: str, queue: Deque[_Entry], msg, positions=None) -> None:
         source = msg.source
         verdict = self._trackers[port].feed(source)
-        if verdict == "new_instance":
+        if verdict in ("new_instance", "boot_mismatch"):
             self.restart_required = True
         if source is not None and source.boot_id == self.boot_id:
             self._last_t[port] = max(self._last_t[port], source.stamp_mono_ns)
@@ -118,6 +118,8 @@ class SampleStore:
     def stream_state(self) -> Optional[str]:
         """``None`` when the stream is usable, else ``UNSTAMPED``, ``BOOT_MISMATCH`` or ``NEW_INSTANCE``.
 
+        Ready needs a stamped message of this boot on both ports (else ``UNSTAMPED``); freshness is the caller's job.
+
         The latest message of each port decides (a later clean message clears an unstamped or foreign-boot one); the
         joint and status ports must also come from the same ``source_instance``.
         """
@@ -125,7 +127,9 @@ class SampleStore:
             if queue and queue[-1].detail in ("UNSTAMPED", "BOOT_MISMATCH", "NEW_INSTANCE"):
                 return queue[-1].detail
         joint, status = self._trackers["joint"].instance, self._trackers["status"].instance
-        if joint is not None and status is not None and joint != status:
+        if joint is None or status is None:
+            return "UNSTAMPED"  # a port with no stamped message of this boot yet is not ready
+        if joint != status:
             return "NEW_INSTANCE"
         return None
 

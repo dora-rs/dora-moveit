@@ -343,7 +343,6 @@ def test_gripper_sample_first_matching_status():
 
 def test_stream_state_ready_and_faults():
     s = new_store()
-    assert s.stream_state() is None
     s.on_joint_state(js(1, 100))
     s.on_status(st(1, 100))
     assert s.stream_state() is None
@@ -353,6 +352,31 @@ def test_stream_state_ready_and_faults():
     assert s.stream_state() is None
     s.on_joint_state(js(3, 120, boot="boot-b"))
     assert s.stream_state() == "BOOT_MISMATCH"
+
+
+def test_empty_port_is_unstamped_not_ready():
+    s = new_store()
+    assert s.stream_state() == "UNSTAMPED"
+    s.on_joint_state(js(1, 100))
+    assert s.stream_state() == "UNSTAMPED"  # only joint messages so far
+    s.on_status(st(1, 100))
+    assert s.stream_state() is None
+    s2 = new_store()
+    s2.on_status(st(0, 0, source=False))
+    s2.on_joint_state(js(1, 100))
+    assert s2.stream_state() == "UNSTAMPED"  # an unstamped status is not a stamped stream
+
+
+def test_boot_mismatch_latches_restart_required():
+    s = new_store()
+    feed_joints(s, 1, [100, 110])
+    assert s.restart_required is False
+    s.on_joint_state(js(3, 120, boot="boot-b"))
+    assert s.stream_state() == "BOOT_MISMATCH"
+    assert s.restart_required is True
+    s.on_joint_state(js(3, 130))  # clean message of the original instance
+    s.on_joint_state(js(4, 140))
+    assert s.restart_required is True
 
 
 def test_stream_state_cross_port_instance_mismatch():
