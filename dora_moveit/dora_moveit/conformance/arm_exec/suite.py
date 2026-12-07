@@ -795,13 +795,17 @@ class _Run:
         self.require_armed()
         motion, target = self._far_motion(plan_only=True)
         task, probe = self._id("task"), self._id("probe")
+        probe_sent = _now_ns()
         self.ok("dispatch", self.dispatch_params(motion, task, probe))
         self.renew(task, probe)
-        rec, _ = self.wait_final(probe)
+        rec, probe_seen = self.wait_final(probe)
         self.k.forget(probe)
         _require(rec["phase"] == "SUCCEEDED" and "plan" in rec, f"the plan-only probe: {_rec(rec)}")
         duration = float(rec["plan"]["duration_s"])
-        budget = max(MIN_BUDGET_NS, int(duration * NS * BUDGET_FRACTION))
+        # headroom: the probe's planning time on this host now (it ends at most POLL_S before it is seen), so the
+        # deadline cuts the move while it executes, not while it is still planning
+        planning = max(0, probe_seen - probe_sent)
+        budget = planning + max(MIN_BUDGET_NS, int(duration * NS * BUDGET_FRACTION))
         ttl = min(self.lease_ttl_ns, max(MIN_LEASE_NS, budget // 2))
         motion = dict(motion, plan_only=False, budget_ns=str(budget))
         mid = self._id("budget")
@@ -817,6 +821,9 @@ class _Run:
         _require((rec["phase"], rec["reason"]) == ("ABORTED", "deadline"),
                  f"{_rec(rec)} (budget {budget / NS:.2f} s, the plan {duration:.2f} s, lease {ttl / NS:.2f} s renewed "
                  f"{len(renewed)} times), expected ABORTED deadline")
+        _require(rec["executed"] is True,
+                 f"{_rec(rec)}: the deadline cut the motion before it executed (budget {budget / NS:.2f} s, of it "
+                 f"{planning / NS:.2f} s for planning as the probe took): a running move's stop is not shown")
         _require(seen >= sent + budget, f"ABORTED {(sent + budget - seen) / NS:.3f} s before the budget ran out")
         _require(seen <= replied + budget + LAPSE_SLACK_S * NS,
                  f"ABORTED {(seen - replied - budget) / NS:.3f} s after the budget ran out (limit {LAPSE_SLACK_S} s)")
@@ -825,8 +832,9 @@ class _Run:
                  f"the lease was not kept alive past the deadline: {len(renewed)} renewals, newest valid until "
                  f"{(newest - sent) / NS:.3f} s after the dispatch")
         watched = self._watch_stopped(mid, rec, target)
-        return (f"budget {budget / NS:.2f} s for a move planned at {duration:.2f} s, lease {ttl / NS:.2f} s renewed "
-                f"{len(renewed)} times: ABORTED deadline {(seen - sent) / NS:.2f} s after the dispatch; {watched}")
+        return (f"budget {budget / NS:.2f} s ({planning / NS:.2f} s planning headroom) for a move planned at "
+                f"{duration:.2f} s, lease {ttl / NS:.2f} s renewed {len(renewed)} times: ABORTED deadline, executed, "
+                f"{(seen - sent) / NS:.2f} s after the dispatch; {watched}")
 
     def s9b_deadline_past(self) -> str:
         self.idle()

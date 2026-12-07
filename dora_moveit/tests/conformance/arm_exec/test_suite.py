@@ -108,6 +108,70 @@ def test_render_arm_exec_flow(tmp_path):
     assert "arm_status" in app["inputs"]
 
 
+# ------------------------------------------------------------------ step 9a without dora
+
+class _Step9a:
+    """Step 9a's logic on stubs: a fake ``now_ns`` clock, a probe that plans for ``planning_ns`` and a budget motion
+    whose final record is ``ABORTED`` ``deadline`` with ``executed`` as given."""
+
+    def __init__(self, monkeypatch, executed, planning_ns=400_000_000, duration_s=3.0):
+        self.clock = 1_000 * suite.NS
+        self.dispatched = []
+        monkeypatch.setattr(suite, "_now_ns", lambda: self.clock)
+        run = object.__new__(suite._Run)
+        run.binding, run.epoch, run.lease_ttl_ns = BINDING, 2, LEASE_TTL_NS
+        run._numbers = iter(range(1, 100))
+        run.idle = run.require_armed = lambda: None
+        run._far_motion = lambda plan_only=False, **kw: (
+            {"kind": "arm_joints", "positions": {"j1": 1.0}, "plan_only": plan_only, "budget_ns": "30000000000"},
+            [1.0])
+        run.renew = lambda *args: None
+        run._watch_stopped = lambda motion_id, rec, target: "still"
+        run.k = self
+        run.ok = self.ok
+        run.wait_final = self.wait_final
+        self.run, self.executed, self.planning_ns, self.duration_s = run, executed, planning_ns, duration_s
+
+    def ok(self, op, params, what=""):
+        assert op == "dispatch"
+        SCHEMA.validate("DispatchParams", params)
+        self.dispatched.append((self.clock, params))
+        return {}
+
+    def wait_final(self, motion_id):
+        sent, params = self.dispatched[-1]
+        if params["motion"]["plan_only"]:
+            self.clock = sent + self.planning_ns
+            return {"phase": "SUCCEEDED", "plan": {"duration_s": self.duration_s}, "executed": False}, self.clock
+        self.clock = sent + int(params["motion"]["budget_ns"]) + 100_000_000
+        return {"motion_id": motion_id, "phase": "ABORTED", "reason": "deadline", "executed": self.executed}, \
+            self.clock
+
+    def forget(self, motion_id):
+        pass
+
+    def renewed(self, motion_id):
+        sent, params = self.dispatched[-1]
+        return [(2, sent + int(params["motion"]["budget_ns"]) + int(params["lease"]["valid_until_ns"]))]
+
+
+def test_step_9a_needs_the_move_executing_when_the_deadline_cuts_it(monkeypatch):
+    """A deadline that cut the motion while it was still planning proves nothing about stopping a running move."""
+    with pytest.raises(suite._Fail, match="executed"):
+        _Step9a(monkeypatch, executed=False).run.s9a_deadline_budget()
+    assert "ABORTED deadline" in _Step9a(monkeypatch, executed=True).run.s9a_deadline_budget()
+
+
+def test_step_9a_budget_has_the_probes_planning_time_as_headroom(monkeypatch):
+    """The budget is the probe's planning time plus a third of the planned duration, so on a slow planner the cut
+    still comes while the move executes."""
+    step = _Step9a(monkeypatch, executed=True, planning_ns=900_000_000, duration_s=3.0)
+    step.run.s9a_deadline_budget()
+    budget = int(step.dispatched[-1][1]["motion"]["budget_ns"])
+    assert budget >= 900_000_000 + 1_000_000_000
+    assert budget < 900_000_000 + 3_000_000_000  # still before the move would end
+
+
 def _copy_ref(tmp_path, edit):
     root = tmp_path / "pkg"
     shutil.copytree(REF_ARM_PACKAGE, root, ignore=shutil.ignore_patterns("__pycache__"))
