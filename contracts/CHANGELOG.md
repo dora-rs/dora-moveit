@@ -1,6 +1,6 @@
 # Interface changes
 
-## 2026-12-0x (arm_exec 2.0)
+## 2026-12-06 (arm_exec 2.0)
 
 - **`arm_exec` 2.0** (new): the wire contract of `arm-exec/2` (`docs/ARM_EXEC.md`), the token-authenticated loopback
   UDP protocol a robot gateway uses to drive `arm_command`. Its definition is the schema

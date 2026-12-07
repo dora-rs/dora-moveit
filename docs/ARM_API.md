@@ -358,14 +358,17 @@ the user's safety values):
 | `robot_id` | 1-128 characters of `[A-Za-z0-9_.:-]` |
 | `resources` | `["arm","gripper"]` or `["arm"]` |
 | `simulated` | bool |
-| `max_pending` | int, at least 1 |
+| `max_pending` | int, at least 3 |
 | `max_motions` | int, 32..4294967295 (a u32) |
 | `health_max_ttl_ns` | u64 as a decimal string, at least 1 |
 | `lease_max_ttl_ns` | u64 as a decimal string, at least 1 |
 
 `arm_command` refuses to start (the message names the key, never the token) when the file is malformed or has a
 missing, extra or bad key; when `ARM_API_APP_PORT` is not `off`; when `port` equals the operator port; or when
-`resources` differs from `capabilities.resources`.
+`resources` differs from `capabilities.resources`. The file holds the token: give it mode 0600, owned by the user
+that runs `arm_command`. The arm's adapter must run on the same host as `arm_command` (one boot, one monotonic
+clock): an adapter on another host stamps another `boot_id`, and the domain never arms (`docs/ARM_EXEC.md`, gateway
+note 4).
 
 In managed mode the operator port answers `move_*` and `gripper*` with `not_allowed` (reason "managed by
 arm-exec/2"); `status`, `capabilities`, `motion`, `stop`, `estop` and `release` are unchanged, so the people at

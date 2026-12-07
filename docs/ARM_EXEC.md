@@ -19,6 +19,12 @@ motion path. It is for the gateway only: it has no `release` and no `estop` op.
 - Identifiers (type `id`) are 1 to 128 characters of `[A-Za-z0-9_.:-]`.
 - `SourceTime` is `{value_ns, clock_domain, uncertainty_ns}`. `clock_domain` is the host's `boot_id`, and
   `uncertainty_ns` is at most `value_ns`.
+- **One clock.** Every time is nanoseconds of the `arm_command` host's `CLOCK_MONOTONIC`, the clock domain that
+  `binding.boot_id` names: `issued_at_ns` and `valid_until_ns` of a `HealthPulse`, the dispatch lease's and a
+  renewal's `valid_until_ns`, `motion.valid_until.value_ns`, the rearm deadlines `D_adapter`, `D_relay` and
+  `D_provider`, `ack_at_ns`, `armed_at_ns`, and every `SourceTime` `value_ns` the backend reports. The gateway is on
+  the same host (loopback) and reads the same clock; a wall-clock time is never a valid value. `budget_ns`,
+  `window_ns`, `max_gap_ns` and the two TTLs are durations in ns.
 - Floats have no exponent form in the vectors, so every implementation prints them the same.
 - Canonical form: `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`.
 
@@ -71,6 +77,7 @@ out of date. `versions.yaml` `arm_exec` carries the version `2.0` and a fingerpr
 | `lease_max_ttl_ns` | u64 string, at least 1 |
 
 No key has a default. In particular the two TTLs are safety values of the operator: no value exists in code.
+The file holds the token: give it mode 0600, owned by the user that runs `arm_command`.
 
 `arm_command` refuses to start, naming the key, when the file is malformed, when `ARM_API_APP_PORT` is not `off`,
 when `port` equals the operator port, or when `resources` differs from `capabilities.resources`. The socket is bound
@@ -96,8 +103,11 @@ stays 1.0.
 - **Unknown outcome:** when a driver call raises, no reply is sent. The outcome is unknown, and the gateway resolves
   it with `lookup`.
 
-`describe` and `state` take `{}` (`EmptyParams`); `lookup` takes `{motion_id}`; `health` takes a `HealthPulse`;
-`retire` a `RetireRequest`; `revoke` a `RevokeRequest`; `rearm` a `RearmParams`.
+`describe` and `state` take `{}` (`EmptyParams`); `lookup` takes `{motion_id}`; `health` takes a `HealthPulse`
+`{binding, simulated, sequence, issued_at_ns, valid_until_ns}` (nav-exec/2's, with `sequence` at least 1 and
+`issued_at_ns` below `valid_until_ns`); `cancel` takes `CancelParams` `{binding, control_epoch, task_id,
+motion_id}`; `retire` a `RetireRequest`; `revoke` a `RevokeRequest`; `rearm` a `RearmParams`. `dispatch`, `renew`
+and `evidence` are described below.
 
 ## Binding and scope
 
@@ -125,7 +135,7 @@ the first 8 characters of `backend_instance`. Every stop stops the arm and the g
 
 | Event | Rule |
 |---|---|
-| `revoke` (new `operation_id`) | `stop_revision` at least the last one, else `FENCE_SUPERSEDED`. `fence_seq` +1, fence stop, every ACTIVE motion `CANCELED` `revoked`, `latched`, `needs_revoke` false (this revoke is the fresh fence a rearm needs), leases dropped. Value: `FenceAck` (`ack_at_ns` = now, after the stop was sent) |
+| `revoke` (new `operation_id`) | `stop_revision` at least the last one, else `FENCE_SUPERSEDED`. `fence_seq` +1, fence stop, every ACTIVE motion `CANCELED` `revoked`, `latched`, `needs_revoke` false (this revoke is the fresh fence a rearm needs), leases dropped. Value: `FenceAck` (`ack_at_ns`: the clock read immediately before the stop is sent; a stop id is unique, so its confirmation cannot precede it) |
 | `retire` (new `operation_id`) | The motion must be known and of `task_id`, else `NOT_FOUND`. A motion finalized by a revoke, or any retire while latched: `FENCE_SUPERSEDED` naming that revoke. `fence_seq` +1. Only if the motion is ACTIVE is there a fence stop: it ends `CANCELED` `retired`, and the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Otherwise no stop and the record just becomes final. Not latched afterwards. Value: `FenceAck` with a retire receipt |
 | same `operation_id` again | Identical params: the original `FenceAck`, unchanged. Different params: `REFUSED` `OPERATION_CONFLICT` |
 | `cancel` | The motion must be ACTIVE (unknown: `NOT_FOUND`; final: `NOT_ACTIVE`). Cancel stop; every ACTIVE motion `CANCELED` `user`. No fence. Value: the record |
@@ -144,8 +154,8 @@ latest revoke and the latest rearm attempt never are. A new retire that would ne
 ## Dispatch, lookup and renew
 
 `dispatch` params: `{binding, control_epoch, task_id, motion_id, resource, motion, lease: {sequence: "1",
-valid_until_ns}}` (`DispatchParams`). There is no dispatch-level `plan_only`: the record's `plan_only` is
-`motion.plan_only`.
+valid_until_ns}}` (`DispatchParams`; `valid_until_ns` is at least 1). There is no dispatch-level `plan_only`: the
+record's `plan_only` is `motion.plan_only`.
 
 `motion` is the gateway SDK's `Motion` (robot-exec/2), verbatim, tagged by `kind`. It has five variants and never
 `move_to`. Every variant carries `plan_only` (bool) and `budget_ns` (u64), and may carry `valid_until` (the
@@ -187,9 +197,11 @@ lapse). `renew` never moves the deadline, and a lease beyond it is accepted (the
 8. Resource and kind: a kind that does not fit `resource` is `REFUSED` `bad_params`; a gripper command without a
    declared gripper is `REFUSED` `no_end_effector`.
 9. `motion_id` must also fit `arm_api`'s `[A-Za-z0-9_-]{1,64}`, else `REFUSED` `bad_params`.
-10. Stamps: when not `plan_only`, the joint stream (and, for a gripper motion, the status stream) has no current
-    stamped `source_instance` of this boot: `BACKEND_UNCONFIRMED` `UNSTAMPED` (or `NEW_INSTANCE`,
-    `BOOT_MISMATCH`). Nothing moves on an adapter that does not stamp.
+10. Stamps: when not `plan_only`, for an arm and a gripper motion alike, both streams (`arm_joint_state` and
+    `arm_status`) must be stamped by the same current `source_instance` of this boot, else `BACKEND_UNCONFIRMED`
+    `UNSTAMPED` (or `NEW_INSTANCE`, `BOOT_MISMATCH`); after `restart_required` it is `NEW_INSTANCE`. A stream whose
+    newest message is older than 2.0 s (the bound `describe.ready` uses) is `UNSTAMPED` too, so a dispatch is
+    accepted only while `ready` could be true. Nothing moves on an adapter that does not stamp.
 11. The `arm_api` path in its own order, with its results mapped: `gate_unknown` to `GATE_UNKNOWN`,
     `estop_active` to `ESTOP_ACTIVE`, `busy` to `BUSY` (also while a record of that resource is ACTIVE, see
     arrival below), `refused` *reason* to `REFUSED` *reason* (`unknown_name`, `limits`, `step_too_long`,
@@ -221,8 +233,10 @@ Every `SUCCEEDED` record carries its result: `plan` for the arm, `measured` when
 - `Plan` is `{duration_s, points (u32), max_joint_change_rad, final_joints}`; `final_joints` maps the commandable
   chain's joint names to radians.
 - `Measured` (arm) is `{source_id, seq, sampled_at, positions, tolerance_rad}`.
-- `GripperMeasured` is `{outcome, position, source_id, seq, sampled_at}`: `outcome` is `reached` or `blocked`,
-  `position` is 0 to 1.
+- `GripperMeasured` is `{outcome, position, source_id, seq, sampled_at}`: `outcome` is `reached` or `blocked`;
+  `position` is the measured opening (0 closed, 1 open) as the adapter reported it. A measurement is reported, not
+  judged, so the schema does not bound it (an adapter may report 1.0000001); the command's `position` is still
+  refused outside [0, 1].
 - `source_id` is the port name: `arm_joint_state` for the arm, `arm_status` for the gripper.
 
 **Arrival.** When `arm_api` ends an executed arm motion `SUCCEEDED`, the record stays ACTIVE until a joint sample
@@ -234,7 +248,8 @@ first stamped `arm_status` whose `end_effector.id` is the command's id and whose
 `measured`; none within 0.5 s ends `ABORTED` `arrival_unconfirmed`.
 
 **Finality.** After `cancel`, `retire` or `revoke` a record never changes; late plan or controller answers are
-dropped. At least `max_motions` records are kept.
+dropped. At least `max_motions` records are kept. A `dispatch` whose driver call raised gets no reply but is
+recorded `ABORTED` `failed` (see gateway note 6).
 
 Reasons. `ABORTED`: `plan_failed`, `ik_*`, `joint_jump`, `workspace`, `execution_failed`, `timeout`,
 `lease_expired`, `deadline`, `arrival_unconfirmed`, `failed`, `refused:<why>`. `CANCELED`: `user`, `estop`, `revoked`,
@@ -256,10 +271,14 @@ sequence with identical content answers `{}` again; anything else is `REFUSED` `
 The roles are built from the sample store:
 
 - **system:** the stop `arm_command` issued for that fence. A retire whose motion was not active has none:
-  `BACKEND_UNCONFIRMED` `NO_FENCE_STOP` (the gateway revokes when it needs a proof). The last stamped report of
-  the stop decides: `issued` is `STOP_PENDING`; `failed` is `BACKEND_UNCONFIRMED` `STOP_FAILED`; `confirmed` with
-  `stop.stamp_mono_ns` below the fence's `ack_at_ns` is `BACKEND_UNCONFIRMED` `STOP_BEFORE_FENCE`; an ACTIVE motion
-  in the domain is `BACKEND_UNCONFIRMED` `MOTION_ACTIVE`.
+  `BACKEND_UNCONFIRMED` `NO_FENCE_STOP` (the gateway revokes when it needs a proof). The last report of the stop
+  in a stamped `arm_status` that continues the stream decides (a repeated or backwards `seq` or stamp, a gap and
+  another instance never replace it): `issued` is `STOP_PENDING`; `failed` is `BACKEND_UNCONFIRMED` `STOP_FAILED`;
+  `confirmed` with `stop.stamp_mono_ns` below the fence's `ack_at_ns` is `BACKEND_UNCONFIRMED`
+  `STOP_BEFORE_FENCE`; an ACTIVE motion in the domain is `BACKEND_UNCONFIRMED` `MOTION_ACTIVE`. Reports older than
+  the kept history (30 s) are dropped, except the latest revoke's: its confirmation stays the proof for evidence
+  and `rearm` until a newer revoke (every event that could void it latches with `needs_revoke` or sets
+  `restart_required`).
 - **joint_motion:** the window uses joint samples of the system role's `source_instance`, stamped at or after the
   confirmation (and the ack), ending at the newest sample. `seq` must be contiguous with at least 2 samples, and the
   window must span at least `window_ns`; shorter is `STOP_PENDING` while the stream is clean. A gap, a new
@@ -275,8 +294,8 @@ Shapes:
 - `SystemRole`: `{source_id: "arm_status", source_instance, seq, sampled_at, stop_id, stop_state: "confirmed",
   stop_changed_at}`.
 - `JointRole`: `{source_id: "arm_joint_state", source_instance, first_seq, last_seq, samples, window_start,
-  window_end, max_gap_ns, joint_position_range_rad}`; checks `first_seq <= last_seq` and
-  `window_start.value_ns <= window_end.value_ns`.
+  window_end, max_gap_ns, joint_position_range_rad}`; `samples` is at least 2; checks `first_seq <= last_seq` and
+  `window_start.value_ns <= window_end.value_ns`. The joint window uses only samples inside the kept history.
 - `GripperRole`: `{source_id: "arm_status", source_instance, seq, sampled_at, state, fault}`; `fault` is text or
   null and the key is required.
 
@@ -329,16 +348,20 @@ final" collapses to the reply.
   `source_instance` changes after it was first seen, or its boot differs; it stays true for the life of the
   process, and positive ops then answer `BACKEND_UNCONFIRMED` `NEW_INSTANCE`.
 - `state` value (`StateValue`): `{binding, control_epoch, latched, joints: {names, positions, sample}, tool_pose,
-  gripper, gate, motions}`. `motions` are the ACTIVE records; `gate` is the `arm_api` status `gate` object (JSON).
+  gripper, gate, motions}`. `joints.names` are the description's joint names: text, not limited to the `id`
+  pattern (the joint-name keys of `positions`, `final_joints` and `joint_position_range_rad` are free text too).
+  `motions` are the ACTIVE records; `gate` is the `arm_api` status `gate` object (JSON).
   Each stamped part carries `sample`, `{source_id, source_instance, seq, sampled_at}` or null:
   - `joints.sample` is a `JointSample` (`source_id` is `arm_joint_state`).
   - `tool_pose` is `{position, orientation, frame, age_s, sample}` as in the `arm_api` status: `position` (3
     numbers, m) and `orientation` (4 numbers, `[x, y, z, w]`) are null before the first joint sample, `frame` is
     `base`, and `sample` is the joint sample it was computed from (`JointSample`).
-  - `gripper` is null, or `{kind, position, target, id, state, fault, age_s, sample}` as in the `arm_api` status:
-    `kind` is `gripper`, `position` 0..1, `target` 0..1 or null, `id` text or null, `state` one of `idle`,
-    `moving`, `reached`, `blocked`, `failed`, `fault` text or null, and `sample` is the `arm_status` it came from
-    (`StatusSample`, `source_id` `arm_status`).
+  - `gripper` is null, or `{kind, position, target, id, state, fault, age_s, sample}`. The values are `arm_api`'s
+    view, as in the `arm_api` status: the safety gate's echo of the adapter's report. `kind` is `gripper`;
+    `position` and `target` (or null) are numbers as reported, nominally 0 to 1 and not bounded by the schema; `id`
+    is text or null; `state` is one of `idle`, `moving`, `reached`, `blocked`, `failed`; `fault` is text or null.
+    `sample` is the newest stamped `arm_status` (`StatusSample`, `source_id` `arm_status`), or null; it is not
+    necessarily the message those values came from.
   - `age_s` is `arm_api`'s: seconds since the app last received that part by its own receive clock (a duration,
     never a wall-clock time), or null. `sample` is added to it, not a replacement.
 
@@ -370,14 +393,19 @@ What a gateway (or the SDK) must know beyond the schemas:
    acknowledged, but it is voided (`needs_revoke` stays set). Revoke again after the operator's `release`.
 3. Scope is checked before replays: a `retire` retried after a `rearm` (a new `control_epoch`) answers
    `BACKEND_IDENTITY`, not its first `FenceAck`.
-4. After `restart_required`, `dispatch` (not plan only), `renew`, `evidence` and `rearm` answer
+4. The adapter must run on the `arm_command` host (the same boot): its stamps are read on that host's
+   `CLOCK_MONOTONIC`. An adapter on another host stamps another `boot_id`: that is `BOOT_MISMATCH`,
+   `restart_required` turns true and stays true, and the domain never arms. After `restart_required` (a new adapter
+   instance, or another boot), `dispatch` (not plan only), `renew`, `evidence` and `rearm` answer
    `BACKEND_UNCONFIRMED` `NEW_INSTANCE`, and no arrival is confirmed any more: an executed motion that was
    confirming ends `ABORTED` `arrival_unconfirmed`. Restart `arm_command`.
 5. A motion's `frame` (`arm_pose`, `arm_relative`) is checked with resource and kind (step 8).
 6. A `dispatch` whose driver call failed gets no reply (its outcome is unknown) and a stop `arm-exec:c<n>:<inst8>`;
-   the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. No record is made (`lookup` answers `NOT_FOUND`), so
-   a retry of that `dispatch` is a new one and runs every check again. If that stop raises too (as a `cancel` stop
-   that raises), the domain latches and needs a revoke: the retry answers `REFUSED` `LATCHED` until revoke,
-   evidence and rearm.
+   the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. The motion is recorded `ABORTED` `failed` with its
+   params (`executed` true unless it was plan only: the call may have sent it). `lookup` answers that record, and a
+   retry of the same `dispatch` is the replay of step 2: it returns the record and never applies the motion again
+   (an `arm_relative` step above all). Dispatch a new `motion_id` to try again. If that stop raises too (as a
+   `cancel` stop that raises), the domain latches and needs a revoke: a new dispatch answers `REFUSED` `LATCHED`
+   until revoke, evidence and rearm.
 7. An ACTIVE record's `reason` is `planning`, `executing` or `confirming` (an executed motion that `arm_api` ended,
    waiting for its arrival proof).
