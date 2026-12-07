@@ -413,6 +413,20 @@ def test_retire_whose_stop_raises_latches_and_needs_a_revoke():
     assert a.latched and a.needs_revoke and a.fence(2) is None
 
 
+def test_stop_failed_latches_and_needs_a_revoke_before_a_rearm():
+    """The server's cancel or failed-dispatch stop raised: as a retire whose stop raises, the domain latches and needs
+    a revoke, so only revoke, evidence and rearm arm it again."""
+    a, ack1 = armed()
+    a.stop_failed()
+    assert a.latched and a.needs_revoke and a.control_epoch == 2
+    check_error(a.rearm(rearm_params(attempt("a-2", 2, 3, 1), ack1), NOW, GATE_OK, system_ok(ack1)),
+                "REFUSED", "REVOKE_REQUIRED")
+    ack2 = do_revoke(a, op="rv-2", rev=2)
+    assert a.latched and not a.needs_revoke
+    check_rearmed(a.rearm(rearm_params(attempt("a-3", 2, 3, 2), ack2), NOW, GATE_OK, system_ok(ack2)))
+    assert not a.latched and a.control_epoch == 3
+
+
 # =============================================================================
 # same operation_id again
 # =============================================================================

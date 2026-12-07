@@ -18,8 +18,9 @@ Readings the Design leaves open are chosen toward refusing, stopping or staying 
 * Step 7 needs both stamped streams ready (``SampleStore.stream_state``) for every motion that is not plan only.
 * After ``restart_required`` the positive ops answer ``BACKEND_UNCONFIRMED`` ``NEW_INSTANCE``: ``dispatch`` (not plan
   only, step 7), ``renew``, ``evidence`` and ``rearm``; and no arrival is confirmed any more.
-* A dispatch whose driver call raised gets no reply (the outcome is unknown) and a stop ``arm-exec:c<n>:<inst8>``
-  (best effort): a motion that may have started never runs without a record, a lease and a deadline.
+* A dispatch whose driver call raised gets no reply (the outcome is unknown) and a stop ``arm-exec:c<n>:<inst8>``:
+  a motion that may have started never runs without a record, a lease and a deadline. When that stop, or a cancel
+  stop, raises, the domain latches and needs a revoke (``Authority.stop_failed``, as a retire whose stop raises).
 * The gate level given to the authority's tick is the last fresh one (a stale gate is no new observation).
 * An evidence gripper role must come from the system role's ``source_instance`` (else ``NEW_INSTANCE``).
 """
@@ -296,10 +297,17 @@ class ArmExecServer:
         return rec
 
     def _stop_after_failed_dispatch(self) -> None:
+        """The driver call raised, perhaps after the motion reached the adapter (``send_gripper``, an arm_relative's
+        ``execute``): stop the domain. When that stop raises too, the domain latches and needs a revoke
+        (``Authority.stop_failed``): a motion may run with no record, lease or deadline, so nothing dispatches again
+        before revoke, evidence and rearm prove the domain stopped. The motions stay ACTIVE."""
         try:
             self._send_stop(self.authority.next_stop_id("c"))
-        except Exception as exc:  # noqa: BLE001 - the dispatch's own error is the one raised
-            _log("stop after a failed dispatch", exc)
+        except BaseException as exc:
+            self.authority.stop_failed()
+            if not isinstance(exc, Exception):
+                raise
+            _log("stop after a failed dispatch", exc)  # the dispatch's own error is the one raised
             return
         self._finalize_active("CANCELED", "domain_stop")
 
@@ -336,7 +344,11 @@ class ArmExecServer:
             return _error("NOT_FOUND")
         if not er.active:
             return _error("NOT_ACTIVE")
-        self._send_stop(self.authority.next_stop_id("c"))
+        try:
+            self._send_stop(self.authority.next_stop_id("c"))
+        except BaseException:  # the arm may still move: nothing is CANCELED, and the domain needs a revoke
+            self.authority.stop_failed()
+            raise  # no reply: the outcome is unknown
         self._finalize_active("CANCELED", "user")
         return self._wire(er)
 

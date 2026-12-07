@@ -1009,7 +1009,48 @@ def test_dispatch_whose_driver_call_raises_gets_no_reply_and_a_stop(rig, capsys)
     rig.err("lookup", {"motion_id": "m-1"}, "NOT_FOUND")  # unknown outcome
     assert stops(rig)[-1] == f"arm-exec:c1:{INST8}"  # best effort: whatever was sent is stopped
     assert (rig.lookup("g-1")["phase"], rig.lookup("g-1")["reason"]) == ("CANCELED", "domain_stop")
+    assert not rig.server.authority.latched  # the stop was sent: nothing runs without a record
     assert TOKEN not in capsys.readouterr().out
+
+
+RELATIVE = {"kind": "arm_relative", "dx": 0.0, "dy": 0.0, "dz": 0.01, "frame": "base", "plan_only": False,
+            "budget_ns": str(BUDGET)}
+
+
+@pytest.mark.parametrize("failing", ["send_gripper", "execute"])
+def test_dispatch_whose_driver_call_and_stop_both_raise_latches_the_domain(rig, failing):
+    """``send_gripper`` and an arm_relative's ``execute`` may reach the adapter before they raise; when the stop after
+    them raises too, a motion may run with no record, lease or deadline. The domain latches and needs a revoke, so a
+    retry is ``LATCHED`` (never a second motion) until revoke, evidence and rearm prove the domain stopped."""
+    rig.arm()
+    rig.driver.relative = CartesianPath([HOME, MID], 1.0, "", 0.0)
+    params = rig.dispatch_params(grip(0.0) if failing == "send_gripper" else dict(RELATIVE), motion_id="x-1")
+    rig.driver.raise_on.update({failing, "stop"})
+    assert rig.send("dispatch", params) is None  # unknown outcome: no reply (Design, "Unknown outcome")
+    assert rig.server.authority.latched and rig.server.authority.needs_revoke
+    rig.driver.raise_on.clear()
+    assert rig.ok("describe", {})["latched"] is True
+    rig.err("lookup", {"motion_id": "x-1"}, "NOT_FOUND")
+    rig.err("dispatch", params, "REFUSED", "LATCHED")
+    assert len(called(rig.driver, failing)) == 1
+
+
+def test_cancel_whose_stop_raises_gets_no_reply_latches_and_keeps_the_motions_active(rig):
+    """The cancel stop may not have reached the arm: nothing is reported ``CANCELED``, and the domain latches and needs
+    a revoke (as a retire whose stop raises); the revoke's fence stop then ends the motions."""
+    rig.arm()
+    rig.ok("dispatch", rig.dispatch_params(named(), motion_id="m-1"))
+    rig.ok("dispatch", rig.dispatch_params(grip(0.0), motion_id="g-1", task_id="task-2"))
+    rig.driver.raise_on.add("stop")
+    assert rig.send("cancel", rig.cancel_params("m-1")) is None  # unknown outcome: no reply
+    assert rig.server.authority.latched and rig.server.authority.needs_revoke
+    rig.driver.raise_on.clear()
+    assert (rig.lookup("m-1")["phase"], rig.lookup("g-1")["phase"]) == ("ACTIVE", "ACTIVE")
+    rig.err("dispatch", rig.dispatch_params(named("home"), motion_id="m-2"), "REFUSED", "LATCHED")
+    rig.revoke("rv-2", epoch=rig.epoch)
+    assert (rig.lookup("m-1")["phase"], rig.lookup("m-1")["reason"]) == ("CANCELED", "revoked")
+    assert (rig.lookup("g-1")["phase"], rig.lookup("g-1")["reason"]) == ("CANCELED", "revoked")
+    assert not rig.server.authority.needs_revoke  # this revoke is the fresh fence a rearm needs
 
 
 # =============================================================================

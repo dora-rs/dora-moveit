@@ -129,6 +129,7 @@ the first 8 characters of `backend_instance`. Every stop stops the arm and the g
 | `retire` (new `operation_id`) | The motion must be known and of `task_id`, else `NOT_FOUND`. A motion finalized by a revoke, or any retire while latched: `FENCE_SUPERSEDED` naming that revoke. `fence_seq` +1. Only if the motion is ACTIVE is there a fence stop: it ends `CANCELED` `retired`, and the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Otherwise no stop and the record just becomes final. Not latched afterwards. Value: `FenceAck` with a retire receipt |
 | same `operation_id` again | Identical params: the original `FenceAck`, unchanged. Different params: `REFUSED` `OPERATION_CONFLICT` |
 | `cancel` | The motion must be ACTIVE (unknown: `NOT_FOUND`; final: `NOT_ACTIVE`). Cancel stop; every ACTIVE motion `CANCELED` `user`. No fence. Value: the record |
+| a stop that raises and is not sent again (a retire's fence stop, the cancel stop, the stop after a `dispatch` whose driver call raised) | No reply (the outcome is unknown); the motions stay ACTIVE; `latched`, `needs_revoke`. Lease, deadline and health stops are not in this row: they are sent again on the next tick |
 | `health` | Binding and `simulated` match. `sequence` above the last (equal with identical content: `{}` again; lower: `REFUSED` `HEALTH`). `issued_at_ns` at most now, now below `valid_until_ns`, and `valid_until_ns` minus now at most `health_max_ttl_ns`, else `REFUSED` `HEALTH`. Sets `health_until`. It never clears a latch. Value `{}` |
 | health lapses (tick, armed, now at least `health_until`) | Health stop; ACTIVE motions `CANCELED` `health_expired`; `latched`, `needs_revoke` |
 | lease lapses (tick, now at least a motion's `lease_until`) | Lease stop; that motion `ABORTED` `lease_expired`; the sibling's ACTIVE motion `CANCELED` `domain_stop`. Not latched |
@@ -375,6 +376,8 @@ What a gateway (or the SDK) must know beyond the schemas:
 5. A motion's `frame` (`arm_pose`, `arm_relative`) is checked with resource and kind (step 8).
 6. A `dispatch` whose driver call failed gets no reply (its outcome is unknown) and a stop `arm-exec:c<n>:<inst8>`;
    the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. No record is made (`lookup` answers `NOT_FOUND`), so
-   a retry of that `dispatch` is a new one and runs every check again.
+   a retry of that `dispatch` is a new one and runs every check again. If that stop raises too (as a `cancel` stop
+   that raises), the domain latches and needs a revoke: the retry answers `REFUSED` `LATCHED` until revoke,
+   evidence and rearm.
 7. An ACTIVE record's `reason` is `planning`, `executing` or `confirming` (an executed motion that `arm_api` ended,
    waiting for its arrival proof).

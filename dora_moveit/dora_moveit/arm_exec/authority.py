@@ -16,7 +16,8 @@ Readings the Design leaves open are chosen toward refusing or stopping:
   answer after the replay check (orders 3-11, refusals included) is the attempt's final result (one hop: final at
   once), so a refused attempt never arms later; a new ``attempt_id`` is needed.
 * A revoke latches and needs a revoke until its stop was sent; a retire whose stop raises latches and needs a
-  revoke. The exception propagates (no reply: the outcome is unknown).
+  revoke. The exception propagates (no reply: the outcome is unknown). The server's own stops that nothing sends
+  again (cancel, and the stop after a dispatch whose driver call raised) do the same through ``stop_failed``.
 * The gate is level-triggered: every tick (and every rearm) that sees it latched sets ``needs_revoke``. A revoke
   taken while the operator estop is held (the last gate level a tick or a rearm observed was latched) is voided: it
   still stops, finalizes and acknowledges, but leaves ``needs_revoke`` set; the gateway revokes again after the
@@ -268,13 +269,19 @@ class Authority:
             try:
                 stop(stop_id)
             except BaseException:
-                self.latched = True
-                self.needs_revoke = True
+                self.stop_failed()
                 raise
         receipt = {"robot_id": self.binding["robot_id"], "backend_instance": self.binding["backend_instance"],
                    "control_epoch": req["control_epoch"], "resource": motion.resource, "task_id": req["task_id"],
                    "motion_id": req["motion_id"], "retired": True}
         return self._record_fence(seq, FenceInfo(self._ack(req, receipt, seq, now_ns), stop_id, "retire"))
+
+    def stop_failed(self) -> None:
+        """A stop that raised and that nothing sends again (a retire's fence stop, the server's cancel stop, the stop
+        after a dispatch whose driver call raised): the domain may still move, so it latches and needs a revoke. Only
+        revoke, evidence and rearm (which prove the domain stopped) arm it again."""
+        self.latched = True
+        self.needs_revoke = True
 
     # ------------------------------------------------------------ health and leases
 
