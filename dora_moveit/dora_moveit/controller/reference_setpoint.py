@@ -22,6 +22,10 @@ it carries ``end_effector``, whose measured position alone is no change). The tr
 position under ``end_effector``. A lost upstream (``joint_setpoint``, ``joint_trajectory``, ``estop``) is a stop for
 the gripper too.
 
+Every output is stamped (contract 1.2, ``SourceStamper``): ``arm_joint_state`` with the time of the step that
+produced the positions, ``arm_status`` with the newest such read time, only when it is sent. Faults of the stamps
+(``stamp_*`` below): a skipped seq, a stamp that goes backwards, a wall-clock stamp, a stop without its stamp.
+
 Faults of the gripper (any ``REF_FAULT`` list below also applies): ``gripper_opens_on_estop`` (on estop the gripper
 goes to 1.0), ``gripper_accepts_out_of_range`` (a position above 1 is taken as 1.0 instead of refused),
 ``gripper_ignores_estop`` (a faster gripper, time constant ``GRIPPER_FAST_TAU_S``, that keeps going to its target on
@@ -61,6 +65,7 @@ from dora_moveit.controller.messages import (
     encode,
 )
 from dora_moveit.controller.sim_arm import SimArm
+from dora_moveit.controller.source_stamps import SourceStamper
 from dora_moveit.controller.truth import TruthLog
 from dora_moveit.description.arm import load_arm_description
 
@@ -75,6 +80,10 @@ COMMON_FAULTS = (
     "gripper_opens_on_estop",       # on estop the fake gripper goes to 1.0
     "gripper_accepts_out_of_range",  # a gripper position above 1 is taken as 1.0 instead of refused
     "gripper_ignores_estop",        # the fake gripper (time constant 0.1 s) keeps closing on estop
+    "stamp_seq_skip",        # skips one arm_joint_state seq (a lost message, never renumbered)
+    "stamp_backwards",       # one arm_joint_state stamp is 1 ms below the previous one
+    "stamp_wall_clock",      # stamps with time.time_ns() instead of the monotonic clock
+    "stamp_unstamped_stop",  # a stamped arm_status whose stop lacks stop.stamp_mono_ns (sent as raw JSON)
 )
 SETPOINT_FAULTS = COMMON_FAULTS + (
     "ignore_expiry",         # keeps following the last setpoint after it expired
@@ -88,6 +97,7 @@ GRIPPER_INITIAL = 0.5
 GRIPPER_TAU_S = 0.2
 GRIPPER_FAST_TAU_S = 0.1  # fault gripper_ignores_estop: done closing before the hold is judged
 AUTO_RELEASE_ID = "auto_release"
+STAMP_FAULT_TICK = 20  # the stamp faults act on the 20th arm_joint_state
 
 
 def _well_formed_estop(value) -> bool:
@@ -170,6 +180,13 @@ class StandIn:
         self.forced_stop_id: Optional[str] = None
         self.hold_key: Optional[tuple] = None  # the core's current hold, to notice a new one
         self.rest: Optional[Dict[str, np.ndarray]] = None  # where the arm came to rest in it
+        # CLOCK_MONOTONIC ns; with a fake clock (tests) the clock itself
+        self.mono_ns: Callable[[], int] = (time.monotonic_ns if clock is time.monotonic
+                                           else lambda: int(round(clock() * 1e9)))
+        self.stamper = SourceStamper(mono_ns=self.mono_ns)
+        self.read_ns = self.mono_ns()  # when the newest measurement was read (the initial pose, until a tick)
+        self.n_states = 0
+        self.prev_state_read_ns = 0
         self.last_status: Optional[ArmStatus] = None
         self.last_status_t = -math.inf
 
@@ -277,15 +294,29 @@ class StandIn:
         v_true = {}
         for c, arm in self.arms.items():
             self.q[c], v_true[c] = arm.step(None if targets is None else targets[c], dt)
+        self.read_ns = time.time_ns() if self.fault == "stamp_wall_clock" else self.mono_ns()
         self.step_gripper(dt, now)
         self.truth.write(self.wall(), self.q, self.gripper_pos if self.gripper is not None else None)
         chains = {}
         for c, names in self.spec.items():
             v = np.zeros_like(v_true[c]) if self.fault == "velocity_zero" else v_true[c]
             chains[c] = ChainState(names, tuple(float(x) for x in self.q[c]), tuple(float(x) for x in v))
-        self.node.send_output("arm_joint_state", encode(JointState(self.wall(), chains)))
+        self.send_state(JointState(self.wall(), chains))
         self.core.on_state(self.q, v_true, now)  # the stand-in judges "still" by the true velocity
         self.after_state(now)
+
+    def send_state(self, state: JointState) -> None:
+        """Stamp (only here, as it is sent) and send ``arm_joint_state``."""
+        self.n_states += 1
+        if self.fault == "stamp_seq_skip" and self.n_states == STAMP_FAULT_TICK:
+            self.stamper.stamp_state(state, self.read_ns)  # takes a seq that is never sent
+        stamped = self.stamper.stamp_state(state, self.read_ns)
+        if self.fault == "stamp_backwards" and self.n_states == STAMP_FAULT_TICK:
+            # the stamper refuses a lower stamp: edit the stamped message (seq stays +1)
+            stamped = dataclasses.replace(stamped, source=dataclasses.replace(
+                stamped.source, stamp_mono_ns=max(self.prev_state_read_ns - 1_000_000, 0)))
+        self.prev_state_read_ns = self.read_ns
+        self.node.send_output("arm_joint_state", encode(stamped))
 
     def step_gripper(self, dt: float, now: float) -> None:
         if self.gripper is None:
@@ -348,7 +379,14 @@ class StandIn:
             key = dataclasses.replace(key, end_effector=dataclasses.replace(key.end_effector, position=0.0))
         changed = self.last_status is None or key != self.last_status
         if changed or now - self.last_status_t >= STATUS_PERIOD_S - 1e-9:
-            self.node.send_output("arm_status", encode(dataclasses.replace(s, stamp=self.wall())))
+            stamped = self.stamper.stamp_status(dataclasses.replace(s, stamp=self.wall()), self.read_ns)
+            if self.fault == "stamp_unstamped_stop" and stamped.stop is not None:
+                body = json.loads(bytes(encode(stamped).to_pylist()))
+                del body["stop"]["stamp_mono_ns"]  # the codec refuses this status: raw JSON
+                self.node.send_output("arm_status", pa.array(list(json.dumps(body, separators=(",", ":")).encode(
+                    "utf-8")), type=pa.uint8()))
+            else:
+                self.node.send_output("arm_status", encode(stamped))
             self.last_status, self.last_status_t = key, now
 
     def close(self) -> None:

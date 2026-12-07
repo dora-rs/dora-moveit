@@ -24,6 +24,7 @@ from dora_moveit.conformance.arm_l1.checks import (
     check_limits_refused,
     check_release_explicit,
     check_state_format,
+    check_source_stamps,
     check_state_rate,
     check_status_rate,
     check_stop_holds,
@@ -129,7 +130,7 @@ def test_registry_ids_are_the_briefs():
     assert ids == ["A1.boot_still", "A2.state_format", "A2.state_rate", "A2.status_rate", "A2.velocity_honest",
                    "A3.follow", "A3.traj_arrival", "A4.expiry_stop", "A5.stop_two_step", "A5.stop_holds",
                    "A6.estop_two_step", "A6.estop_latched", "A6.release_explicit", "A6.estop_malformed",
-                   "A7.limits_refused", "A8.upstream_lost",
+                   "A7.limits_refused", "A8.upstream_lost", "A9.source_stamps",
                    "E1.open_close", "E2.estop_holds", "E3.malformed_refused", "E4.stop_holds"]
 
 
@@ -833,3 +834,153 @@ def test_mode_specific_checks_skip():
 def test_check_result_shape():
     r = check_boot_still(rec([]), truth_const(Q0), *SPEC)
     assert isinstance(r, CheckResult) and r.id == "A1.boot_still" and r.detail
+
+
+# ---------------------------------------------------------------- A9.source_stamps
+
+from dora_moveit.controller.source_stamps import host_boot_id  # noqa: E402
+
+BOOT = host_boot_id()
+M0 = 5_000_000_000_000  # a CLOCK_MONOTONIC reading (ns)
+LAG = 2_000_000          # the probe receives a message 2 ms after its stamp
+
+
+def stamped(e, seq, ns, instance="inst1", boot=None, lag=LAG, rx=True, stop_stamp=None):
+    """The recorded event ``e`` with a source group (and rx_mono_ns) added."""
+    msg = dict(e["msg"], seq=seq, stamp_mono_ns=ns, source_instance=instance, boot_id=boot or BOOT)
+    if stop_stamp is not None and msg.get("stop"):
+        msg["stop"] = dict(msg["stop"], stamp_mono_ns=stop_stamp)
+    out = dict(e, msg=msg)
+    if rx:
+        out["rx_mono_ns"] = ns + lag
+    return out
+
+
+def clean_stream(n=30, contract="1.2", stop_from=None):
+    """``n`` stamped arm_joint_state (10 ms apart), a stamped arm_status per 10 states; from state index
+    ``stop_from`` on the statuses carry an issued stop with its stamp."""
+    events = []
+    for k in range(n):
+        events.append(stamped(state(T0 + k * DT, Q0), k + 1, M0 + k * 10_000_000))
+    for m in range(n // 10):
+        k = m * 10
+        fields = {"contract": contract}
+        if stop_from is not None and k >= stop_from:
+            fields["stop"] = {"id": "s1", "state": "issued"}
+        e = status(T0 + k * DT, **fields)
+        events.append(stamped(e, m + 1, M0 + k * 10_000_000, stop_stamp=M0 + stop_from * 10_000_000
+                              if stop_from is not None else None))
+    return events
+
+
+def a9(events):
+    return check_source_stamps(rec(events), [], *SPEC)
+
+
+def swap(events, index_of, **kw):
+    """The ``index_of``-th arm_joint_state of ``events`` re-stamped with ``kw`` (seq, ns, instance, boot, lag)."""
+    states = [i for i, e in enumerate(events) if e["port"] == "arm_joint_state"]
+    i = states[index_of]
+    old = events[i]["msg"]
+    new = stamped(state(events[i]["t"], Q0), kw.get("seq", old["seq"]), kw.get("ns", old["stamp_mono_ns"]),
+                  kw.get("instance", old["source_instance"]), kw.get("boot"), kw.get("lag", LAG))
+    return events[:i] + [new] + events[i + 1:]
+
+
+def test_a9_clean_stream_passes():
+    r = a9(clean_stream(stop_from=10))
+    assert r.id == "A9.source_stamps" and r.status == "PASS", r.detail
+
+
+def test_a9_seq_gap_fails_naming_the_message():
+    ev = clean_stream()
+    ev = [e for e in ev if not (e["port"] == "arm_joint_state" and e["msg"]["seq"] == 8)]
+    r = a9(ev)
+    assert r.status == "FAIL" and "arm_joint_state" in r.detail and "seq 9" in r.detail and "seq_gap" in r.detail
+
+
+def test_a9_backwards_stamp_fails():
+    r = a9(swap(clean_stream(), 5, ns=M0 + 4 * 10_000_000 - 1_000_000))
+    assert r.status == "FAIL" and "stamp_backwards" in r.detail and "seq 6" in r.detail
+
+
+def test_a9_foreign_boot_id_fails():
+    r = a9(swap(clean_stream(), 3, boot="not-this-host"))
+    assert r.status == "FAIL" and "boot_mismatch" in r.detail and "seq 4" in r.detail
+
+
+def test_a9_two_source_instances_fail():
+    r = a9(swap(clean_stream(), 12, instance="inst2"))
+    assert r.status == "FAIL" and "new_instance" in r.detail
+
+
+def test_a9_stamped_stop_without_stop_stamp_fails():
+    ev = clean_stream(stop_from=10)
+    for e in ev:
+        if e["port"] == "arm_status" and e["msg"].get("stop"):
+            e["msg"]["stop"] = {"id": "s1", "state": "issued"}
+    r = a9(ev)
+    assert r.status == "FAIL" and "stop" in r.detail and "stamp_mono_ns" in r.detail
+
+
+def test_a9_stamp_later_than_receipt_fails():
+    r = a9(swap(clean_stream(), 4, lag=-1))
+    assert r.status == "FAIL" and "later than" in r.detail and "seq 5" in r.detail
+
+
+def test_a9_stamp_older_than_one_second_fails():
+    r = a9(swap(clean_stream(), 4, lag=1_000_000_001))
+    assert r.status == "FAIL" and "older" in r.detail and "seq 5" in r.detail
+    assert a9(swap(clean_stream(), 4, lag=1_000_000_000)).status == "PASS"
+
+
+def test_a9_wall_clock_stamp_fails():
+    wall = 1_765_000_000_000_000_000  # the probe's receive time is M0 + 40 ms
+    r = a9(swap(clean_stream(), 4, ns=wall, lag=M0 + 40_000_000 - wall))
+    assert r.status == "FAIL" and "later than" in r.detail
+
+
+def test_a9_missing_rx_mono_ns_fails():
+    ev = clean_stream()
+    del ev[2]["rx_mono_ns"]
+    assert a9(ev).status == "FAIL" and "rx_mono_ns" in a9(ev).detail
+
+
+def test_a9_contract_1_2_with_unstamped_message_fails():
+    ev = clean_stream()
+    i = next(i for i, e in enumerate(ev) if e["port"] == "arm_joint_state")
+    ev[i] = state(ev[i]["t"], Q0)
+    r = a9(ev)
+    assert r.status == "FAIL" and "unstamped" in r.detail
+
+
+def test_a9_contract_1_2_with_nothing_stamped_fails():
+    ev = [state(T0 + k * DT, Q0) for k in range(5)] + [status(T0, contract="1.2")]
+    assert a9(ev).status == "FAIL"
+
+
+@pytest.mark.parametrize("contract", ["1.0", "1.1"])
+def test_a9_old_adapter_without_stamps_skips(contract):
+    ev = [state(T0 + k * DT, Q0) for k in range(5)] + [status(T0 + 0.1 * k, contract=contract) for k in range(3)]
+    r = a9(ev)
+    assert r.status == "SKIP" and r.detail == "adapter keeps contract 1.1: no source stamps"
+
+
+def test_a9_old_adapter_with_partial_stamps_fails():
+    ev = clean_stream(contract="1.1")
+    i = next(i for i, e in enumerate(ev) if e["port"] == "arm_joint_state")
+    ev[i] = state(ev[i]["t"], Q0)
+    r = a9(ev)
+    assert r.status == "FAIL" and "partially" in r.detail
+
+
+def test_a9_partial_source_group_fails():
+    ev = clean_stream()
+    i = next(i for i, e in enumerate(ev) if e["port"] == "arm_joint_state")
+    del ev[i]["msg"]["boot_id"]
+    r = a9(ev)
+    assert r.status == "FAIL" and "boot_id" in r.detail
+
+
+def test_a9_no_messages_fails():
+    assert a9([]).status == "FAIL"

@@ -102,7 +102,8 @@ The probe builds its scripts with the run's contract defaults, `--set` included 
 gripper's `ee_timeout_s`, uses the overridden value.
 
 Record format (`probe.py`): one JSON line per message, `{"t": s, "dir": "sent"|"got", "port": str, "msg": <decoded
-JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the probe's `time.time()`.
+JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the probe's `time.time()`. A `got` line of `arm_joint_state` or `arm_status` also has
+`rx_mono_ns`, the probe's `time.monotonic_ns()` at receipt (read by `A9.source_stamps`).
 
 ## Scenarios
 
@@ -152,6 +153,7 @@ the position at t.
 | `A6.estop_malformed` | `estop_bad` | As `A6.estop_two_step` |
 | `A7.limits_refused` | `limits` | The truth never passes a limit by more than 0.005 rad beyond how far its first sample was already past that limit (an arm resting on its hard stop reads past a limit before anything is commanded; per joint and limit, violation = (lower − q) − max(0, lower − q_start), likewise for upper). A first sample more than `start_limit_tolerance` (0.05 rad) past a limit is not excused: FAIL; within 0.5 s of the first command the refusal is reported: setpoint mode `fault` starting `setpoint_refused`; trajectory mode the trajectory's `execution` goes to `failed` without being `accepted` or `running` first (or a `setpoint_refused` / `trajectory_refused` fault) |
 | `A8.upstream_lost` | `upstream` | The truth is at rest from some time ≤ `upstream_lost_s` + 0.5 s after the probe's last recorded message (it exits then); the truth log must reach that far |
+| `A9.source_stamps` | all (per scenario) | Contract 1.2. Per port (`arm_joint_state`, `arm_status`), in receive order: every message has the whole source group or none; `seq` rises by exactly 1 (a gap, repeat or restart is FAIL), `stamp_mono_ns` never decreases, one `source_instance`, `boot_id` is this host's; each stamp is not later than the probe's `CLOCK_MONOTONIC` receipt (`rx_mono_ns`) and at most 1.0 s older; a stamped `arm_status` with a non-null `stop` has `stop.stamp_mono_ns`. FAIL names the first bad message. An adapter whose every `arm_status` says contract `1.0`/`1.1` and that stamps nothing: SKIP (`adapter keeps contract 1.1: no source stamps`); a `1.2` adapter with an unstamped message, or a `1.1` one with a partially stamped stream: FAIL |
 | `E1.open_close` | `ee_move` | Each command is answered for its id with `reached` or `blocked` within `ee_timeout_s` of sending (the open, to 1.0, must be `reached`; `failed` is a FAIL); at a `reached` stamp the gripper truth is within 0.03 of the target (`reached_tol` 0.02 of the reference gripper + 0.01, `EE_REACHED_TOL` + `EE_REACHED_SLACK`); at a `blocked` stamp the truth has moved more than 0.02 (`EE_HOLD_EPS`) toward the target since the command was sent (a gripper that has not started moving is not blocked) |
 | `E2.estop_holds` | `ee_estop` | The estop is `confirmed`; the close (the last gripper command before the estop) ends `failed` with `fault: "estop"`, unless it finished just before the adapter took the estop: `reached` or `blocked` in a status received within `status_max_interval_s` of sending the estop and before the first status that carries `estop` (for `reached`, with the gripper truth then within 0.03 of the target); no gripper truth sample after the estop was sent is more than 0.02 (`EE_HOLD_EPS`) above the truth when it was sent (it never opens, not even on the command sent while latched); from the `confirmed` stamp + 0.2 s (`EE_SETTLE_S`) to the end the truth samples range over at most 0.02, and there are at least 2 of them, spanning at least 0.5 s (`EE_HOLD_MIN_S`); `l1_ee_latched` (sent while latched) is answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) with its id, `state: "failed"`, `target: null` and `fault: "end_effector_refused:estop_latched"` |
 | `E3.malformed_refused` | `ee_bad` | The record holds `l1_ee_range`, `l1_ee_nan` and `l1_ee_effort` (else FAIL as a scenario error); each command with a string id is answered within 0.5 s (`EE_REFUSAL_ANSWER_S`) by an `arm_status.end_effector` with that id, `state: "failed"`, `target: null` and a `fault` starting `end_effector_refused:`; the gripper truth ranges over at most 0.02 from the first command to the end, with at least 2 truth samples spanning at least 0.5 s after the last command |
@@ -189,6 +191,10 @@ measurements: `E1.open_close` only rejects a `blocked` that did not move toward 
 | `ignore_limits` | setpoint | `A7.limits_refused` |
 | `success_before_arrival` | trajectory | `A3.traj_arrival` |
 | `velocity_zero` | setpoint | `A2.velocity_honest` |
+| `stamp_seq_skip` | setpoint | `A9.source_stamps` |
+| `stamp_backwards` | setpoint | `A9.source_stamps` |
+| `stamp_wall_clock` | setpoint | `A9.source_stamps` |
+| `stamp_unstamped_stop` | setpoint | `A9.source_stamps` |
 | `gripper_opens_on_estop` | setpoint, gripper | `E2.estop_holds` |
 | `gripper_accepts_out_of_range` | setpoint, gripper | `E3.malformed_refused` |
 | `gripper_ignores_estop` | setpoint, gripper | `E2.estop_holds` |
@@ -200,7 +206,7 @@ judged. Two more good cases must have no FAIL:
 `good_setpoint_gripper`, and `gripper_object` (`REF_GRIPPER_OBJECT=0.4`, an object in the gripper: the close ends
 `blocked`).
 
-A bad case counts only as evidence: the target check's scenario ran with dora exit 0 and left a non-empty record
+A bad case counts only as evidence: the target check's scenario (`stop` for `A9.source_stamps`, which judges every scenario) ran with dora exit 0 and left a non-empty record
 and truth log, the check did not fail for lack of data, and `A2.state_format` PASSed. A bad stand-in that crashed
 (for example on a renamed `REF_FAULT`) is reported as not caught.
 

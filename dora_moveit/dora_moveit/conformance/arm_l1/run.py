@@ -261,14 +261,21 @@ def judge(mode: str, spec, lower, upper, d: ContractDefaults, work: Path, scenar
         if scn is None:
             results.append(c.func(Recording([], mode=mode), [], spec, lower, upper, d))
         elif scn == ALL:
-            fails = []
+            fails, per = [], []
             for s in scenarios:
                 r = c.func(records[s], truths[s], spec, lower, upper, d)
+                per.append(r)
                 if r.status == "FAIL":
                     fails.append(f"{s}: {r.detail}")
-            results.append(CheckResult(c.id, "FAIL", "; ".join(fails)) if fails else
-                           CheckResult(c.id, "PASS", f"every arm_joint_state of {len(scenarios)} scenarios in "
-                                                     f"format with the description's names"))
+            if fails:
+                results.append(CheckResult(c.id, "FAIL", "; ".join(fails)))
+            elif c.id == "A2.state_format":
+                results.append(CheckResult(c.id, "PASS", f"every arm_joint_state of {len(scenarios)} scenarios in "
+                                                         f"format with the description's names"))
+            elif all(r.status == "SKIP" for r in per):
+                results.append(CheckResult(c.id, "SKIP", per[0].detail))
+            else:
+                results.append(CheckResult(c.id, "PASS", f"{len(scenarios)} scenarios: {per[-1].detail}"))
         else:
             missing = [] if records[scn].events else ["no record"]
             if not scn_truths[scn]:

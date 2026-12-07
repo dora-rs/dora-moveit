@@ -13,7 +13,8 @@ Outputs: ``joint_setpoint``, ``joint_trajectory``, ``stop``, ``estop``, ``releas
 adapter; ``end_effector`` is wired only when it declares a gripper).
 
 Record line: ``{"t": s, "dir": "sent"|"got", "port": str, "msg": <decoded JSON or null>, "raw": <hex, only when
-the bytes are not JSON>}``; ``t`` is this process's ``time.time()``. The script starts at the first
+the bytes are not JSON>}``; ``t`` is this process's ``time.time()``; a ``got`` line of ``arm_joint_state`` or ``arm_status`` also has
+``rx_mono_ns``, this process's ``time.monotonic_ns()`` at receipt (``A9.source_stamps``). The script starts at the first
 ``arm_joint_state`` the probe receives; its setpoints are built from that measured position. At the script's End
 the probe exits, which closes the adapter's inputs.
 """
@@ -40,7 +41,8 @@ class Recorder:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.f = path.open("w", encoding="utf-8")
 
-    def write(self, t: float, direction: str, port: str, raw: bytes) -> Optional[object]:
+    def write(self, t: float, direction: str, port: str, raw: bytes, rx_mono_ns: Optional[int] = None
+              ) -> Optional[object]:
         try:
             msg = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -48,6 +50,8 @@ class Recorder:
         e = {"t": t, "dir": direction, "port": port, "msg": msg}
         if msg is None:
             e["raw"] = raw.hex()
+        if rx_mono_ns is not None:
+            e["rx_mono_ns"] = rx_mono_ns
         self.f.write(json.dumps(e, separators=(",", ":")) + "\n")
         self.f.flush()
         return msg
@@ -90,9 +94,10 @@ def main() -> None:
             if event["type"] != "INPUT":
                 continue
             now = time.time()
+            rx_mono_ns = time.monotonic_ns()
             port = event["id"]
             if port in ("arm_joint_state", "arm_status"):
-                msg = rec.write(now, "got", port, _bytes(event["value"]))
+                msg = rec.write(now, "got", port, _bytes(event["value"]), rx_mono_ns)
                 if port == "arm_joint_state" and isinstance(msg, dict):
                     try:
                         q = arm.from_state(msg)

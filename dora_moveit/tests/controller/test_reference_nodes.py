@@ -16,6 +16,7 @@ from dora_moveit.controller import reference_setpoint, reference_trajectory
 from dora_moveit.controller.messages import (
     DEFAULTS,
     ChainTarget,
+    ContractError,
     EndEffectorCommand,
     Setpoint,
     TrajPoint,
@@ -78,7 +79,7 @@ class Run:
         if pose:
             env["REF_INITIAL_POSE"] = pose
         env.update(extra_env or {})
-        self.states, self.statuses = [], []
+        self.states, self.statuses, self.raw_statuses = [], [], []
         module.run(self._events(duration, at), self._out, env, self.clock, wall=self.clock)
         self.truth = [(t - self.t0, c["main"]) for t, c in read_truth(self.truth_path)]
 
@@ -96,7 +97,11 @@ class Run:
         if port == "arm_joint_state":
             self.states.append((rel, decode_state(value)))
         elif port == "arm_status":
-            self.statuses.append((rel, decode_status(value)))
+            self.raw_statuses.append((rel, json.loads(bytes(value.to_pylist()))))
+            try:
+                self.statuses.append((rel, decode_status(value)))
+            except ContractError:  # fault stamp_unstamped_stop: the codec refuses what the stand-in sends
+                pass
         else:
             raise AssertionError(f"unexpected output {port}")
 
@@ -660,3 +665,73 @@ def test_arm_refusal_leaves_gripper_holding(tmp_path):
     assert r.first_status(lambda s: s.fault == "setpoint_refused:limits")[0] is not None
     assert all(p == 0.5 for _, p in _ee_truth(r))
     assert r.statuses[-1][1].end_effector.state == "idle"
+
+
+# ---------------------------------------------------------------- contract 1.2 source stamps
+
+@pytest.mark.parametrize("module", [reference_setpoint, reference_trajectory])
+def test_stand_in_stamps_both_ports(module, tmp_path):
+    r = Run(module, tmp_path, 1.0, at=_stop_scenario(module))
+    assert len(r.states) > 50 and len(r.statuses) > 5
+    sources = [s.source for _, s in r.states]
+    assert all(x is not None for x in sources)
+    assert [x.seq for x in sources] == list(range(1, len(sources) + 1))
+    assert len({(x.source_instance, x.boot_id) for x in sources}) == 1
+    assert all(b.stamp_mono_ns >= a.stamp_mono_ns for a, b in zip(sources, sources[1:]))
+    st = [s.source for _, s in r.statuses]
+    assert all(x is not None for x in st)
+    assert [x.seq for x in st] == list(range(1, len(st) + 1))
+    assert st[0].source_instance == sources[0].source_instance and st[0].boot_id == sources[0].boot_id
+    stops = [s.stop for _, s in r.statuses if s.stop is not None]
+    assert stops and all(x.stamp_mono_ns is not None for x in stops)
+
+
+def test_status_between_cycles_keeps_read_stamp(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 0.6, at=once(0.3, _ev("stop", encode_request("s1"))))
+    t_issued, s = r.first_status(lambda s: s.stop and s.stop.state == "issued")
+    assert abs(t_issued - 0.3) < 1e-6
+    before = [x for t, x in r.states if t < 0.3 - 1e-9][-1]  # the last tick before the stop event
+    assert s.source.stamp_mono_ns == before.source.stamp_mono_ns
+    after = next(x for t, x in r.states if t >= 0.3 - 1e-9)
+    assert after.source.stamp_mono_ns > s.source.stamp_mono_ns
+    prev = [x for t, x in r.statuses if t < 0.3 - 1e-9][-1]
+    assert s.source.seq == prev.source.seq + 1
+
+
+def test_unsent_status_takes_no_seq(tmp_path):
+    r = Run(reference_setpoint, tmp_path, 1.0)
+    assert len(r.statuses) < len(r.states) / 2  # most ticks send no status
+    assert [s.source.seq for _, s in r.statuses] == list(range(1, len(r.statuses) + 1))
+
+
+@pytest.mark.parametrize("module", [reference_setpoint, reference_trajectory])
+def test_bad_variant_stamp_seq_skip(module, tmp_path):
+    seqs = [s.source.seq for _, s in Run(module, tmp_path, 1.0, fault="stamp_seq_skip").states]
+    gaps = [(a, b) for a, b in zip(seqs, seqs[1:]) if b != a + 1]
+    assert len(gaps) == 1 and gaps[0][1] == gaps[0][0] + 2
+
+
+@pytest.mark.parametrize("module", [reference_setpoint, reference_trajectory])
+def test_bad_variant_stamp_backwards(module, tmp_path):
+    st = [s.source for _, s in Run(module, tmp_path, 1.0, fault="stamp_backwards").states]
+    back = [(a, b) for a, b in zip(st, st[1:]) if b.stamp_mono_ns < a.stamp_mono_ns]
+    assert len(back) == 1 and back[0][0].stamp_mono_ns - back[0][1].stamp_mono_ns == 1_000_000
+    assert [x.seq for x in st] == list(range(1, len(st) + 1))
+
+
+@pytest.mark.parametrize("module", [reference_setpoint, reference_trajectory])
+def test_bad_variant_stamp_wall_clock(module, tmp_path):
+    import time
+    st = [s.source for _, s in Run(module, tmp_path, 0.3, fault="stamp_wall_clock").states]
+    assert all(abs(x.stamp_mono_ns - time.time_ns()) < 10_000_000_000 for x in st)
+    good = [s.source for _, s in Run(module, tmp_path, 0.3).states]
+    assert all(abs(x.stamp_mono_ns - time.time_ns()) > 10_000_000_000 for x in good)
+
+
+@pytest.mark.parametrize("module", [reference_setpoint, reference_trajectory])
+def test_bad_variant_stamp_unstamped_stop(module, tmp_path):
+    r = Run(module, tmp_path, 1.0, at=_stop_scenario(module), fault="stamp_unstamped_stop")
+    with_stop = [m for _, m in r.raw_statuses if m.get("stop") is not None]
+    assert with_stop and all("stamp_mono_ns" not in m["stop"] and "seq" in m for m in with_stop)
+    assert all("stamp_mono_ns" in m for _, m in r.raw_statuses)
+    assert len(r.statuses) < len(r.raw_statuses)  # the codec refuses the stop-carrying ones
