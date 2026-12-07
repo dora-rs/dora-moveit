@@ -142,6 +142,11 @@ class ArmExecServer:
                      "lookup": self._lookup, "renew": self._renew, "cancel": self._cancel, "retire": self._retire,
                      "revoke": self._revoke, "evidence": self._evidence, "rearm": self._rearm, "state": self._state}
 
+    @property
+    def clock_ns(self) -> Callable[[], int]:
+        """The ``now_ns`` clock: the node reads every ``now_ns`` it passes in from it (one monotonic source)."""
+        return self._clock_ns
+
     # ------------------------------------------------------------ request
 
     def handle(self, raw: bytes, now: float, now_ns: int) -> Optional[bytes]:

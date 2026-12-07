@@ -166,6 +166,7 @@ class ArmCommandState:
             arrival_tolerance=config.arrival_tolerance)
         self.arrival_tolerance = config.arrival_tolerance
         self.exec_config = None  # the arm-exec/2 ArmExecConfig in managed mode (set by the node)
+        self.exec_server = None  # the arm-exec/2 ArmExecServer in managed mode (built by the node, before any request)
         self.stamps: Dict[str, float] = {}  # input id -> receive time (the caller's monotonic clock)
         self.wall = wall
         self.fk = fk if fk is not None else _default_fk()

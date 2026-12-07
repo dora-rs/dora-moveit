@@ -158,6 +158,120 @@ line, `no motion check ran: ...`, before `arm_api: FAIL`: the interface was not 
 FAIL; 2: usage error (bad arguments, packages that do not load, an arm not in them, equal ports) or dora not found;
 130: interrupted (the running dataflow is stopped, no report is written).
 
+## `arm-exec`: arm-exec/2 on a running arm (dora)
+
+`dora-moveit-check arm-exec` drives `arm_command` in managed mode over arm-exec/2 ([`ARM_EXEC.md`](ARM_EXEC.md)),
+as a robot gateway would, on the arm's fake adapter. Like `arm-api`, it is separate from the levels and changes no
+package's level.
+
+```
+dora-moveit-check arm-exec --package DIR [--package DIR ...] --arm ARM --workspace DIR \
+    --health-ttl-ns N --lease-ttl-ns N [--port N] [--operator-port N]
+```
+
+`--health-ttl-ns` and `--lease-ttl-ns` are the config's `health_max_ttl_ns` and `lease_max_ttl_ns`. They are
+required and have no default, because they are an operator's safety values. The values in this document and in the
+tests (1 s and 2 s) are synthetic test values for the reference arm, not a recommendation. The suite refuses a value
+below 200 ms (exit 2): it has to pulse and renew several times per TTL over a 50 ms tick. This is a limit of the
+suite, not a default.
+
+One dataflow runs: the fake adapter (the first `kind: fake` adapter that declares a gripper, else the first
+`kind: fake` adapter) with the core backbone and `arm_command`. `builtin:arm_command` is added to the packages when
+it is not among them. The flow is rendered with `ARM_API_APP_PORT=off`, `ARM_API_OPERATOR_PORT` and
+`ARM_EXEC_CONFIG`. The config file is `<workspace>/conformance/<arm>/arm_exec/arm_exec_config.json`, written with
+mode 0600 and removed after the run. It holds:
+
+- a random token per run, which is never printed or written to the report;
+- `robot_id` `conformance.<arm>`;
+- the adapter's `resources`;
+- `simulated` true;
+- `max_pending` 16 and `max_motions` 32;
+- the two TTLs.
+
+Unless `--port` / `--operator-port` give them, both ports are free loopback ports the suite picks. A dataflow on the
+default ports 9988 / 9989 is never touched.
+
+**Start-up.** The flow is up when `describe` answers `ready` within 120 s; otherwise every step FAILs
+`not run: <why>`. The suite then sends `stop`, `estop` and `release` once each on the operator port, untimed, and
+waits up to 30 s for the gate to show each one. This warm-up is needed because the first message on each output
+after start can take about a second longer. The domain is latched from the start, so the warm-up changes nothing for
+arm-exec/2. A warm-up that fails makes every step FAIL `not run: warm-up: <why>`.
+
+**Keep-alives.** A background keeper sends what a gateway sends, from its own socket:
+
+- a health pulse every 0.2 × the health TTL, valid for one TTL;
+- a lease renewal every 0.25 × the lease TTL for each active motion.
+
+The steps turn it on and off. A pulse or renewal that is refused, or that gets no reply within 3 s, fails the step
+during which it happened. A renewal refused `NOT_ACTIVE` or `NOT_FOUND` just ends that motion's renewals.
+
+**Reply checks.** Each reply must arrive within 1 s. Each one is checked against the packaged schema:
+
+- it parses as strict JSON;
+- it is an `ArmReply`;
+- it carries the request's `id`, unless it is the generic `BAD_REQUEST` reply;
+- when `ok`, its value is the op's kind: `Describe`, `MotionRecord`, `FenceAck` with its
+  `FenceAckRevoke`/`FenceAckRetire` variant, `StopEnvelope`, `RearmResult` or `StateValue`.
+
+A reply that fails these checks fails its step.
+
+**How the steps run.** They run in the order below, each on the arm as the step before left it. A step that
+dispatches first waits, for at most 30 s, until no motion is `ACTIVE`. Then it checks that the domain is armed at the
+epoch the suite holds; if not, it FAILs `not run: ...`. Motion ids are readable (`ax-<what>-<n>`).
+
+**Definitions.**
+
+- **Still:** every joint's range is at most `still_position_eps` + 0.002 rad.
+- **At the target:** within `arrival_tolerance` + 0.002 rad.
+- **Joint positions:** read from `state` every 0.05 s.
+- **The far move** of steps 8, 9, 9a and 12 is L2.stop's far point: each joint moves toward the 25 % or 75 % point
+  of its range, whichever is farther, at most 1.0 rad. This makes the move long enough to be cut.
+- **Unchanged and still:** for 1.5 s after the motion ends, `lookup` returns the same record, the arm is still over
+  the last 0.5 s, and the arm is not at the target.
+
+| step | id | proves (time limits) |
+|---|---|---|
+| 1 | `arm_exec.describe` | `describe` has `protocol` `arm-exec/2`, `simulated` true, `ready` true, `restart_required` false, `control_epoch` `"1"` and `latched` true (a new instance starts latched). It lists the capabilities `arm.motion/2`, `arm.lease/2`, `arm.fence/2` and `arm.stop_evidence/2`, plus `gripper.motion/2` with a gripper. Its binding's `resources` equal arm_api's, `backend_instance` is arm_api's `instance_id`, and `boot_id` is this host's. A request with a wrong token gets the generic `BAD_REQUEST` reply. `state` has a joint sample stamped in this boot's clock domain |
+| 2 | `arm_exec.revoke_evidence` | `revoke` returns a `FenceAck` that carries the request and the next `fence_seq`; the same revoke sent again gets the same `FenceAck`. `evidence` after the fence is `STOP_PENDING` and turns positive within 10 s. The positive envelope has: the `FenceAck` as its fence; `system.stop_id` `arm-exec:f<fence_seq>:<the first 8 characters of backend_instance>`; a joint window of at least the 200 ms asked for; every joint still in the window; and a gripper role exactly when `resources` has the gripper |
+| 3 | `arm_exec.rearm_health` | a health pulse valid 0.5 s beyond `--health-ttl-ns` is `REFUSED` `HEALTH`. With pulses on, `rearm` with step 2's fence returns `control_epoch` `"2"`, and the same rearm sent again gets the recorded result. For max(2 × the health TTL, 1 s) after that, `describe` says not latched at epoch 2, and at least 2 pulses were accepted |
+| 4 | `arm_exec.plan_only` | the target is the named pose farthest from the current joints, which is not the start pose (`ready` on the reference arm, which starts at `home`). A plan-only `arm_named` to it ends within 30 s as `SUCCEEDED`, with `executed` false, `plan_only` true, a `plan` and no `measured`. `plan.final_joints` are within 1e-3 rad of the pose, and the arm is still from the dispatch until 0.5 s after the end |
+| 5 | `arm_exec.move_measured` | `arm_named` to that pose ends `SUCCEEDED` with `executed` true (within 30 s), and the joints end at the pose. Its `measured` comes from `arm_joint_state`, sampled in this boot at or after the dispatch, with `tolerance_rad` equal to arm_api's `arrival_tolerance` and `positions` within `tolerance_rad` of `plan.final_joints` |
+| 6 | `arm_exec.gripper` | a plan-only `gripper` close ends `SUCCEEDED` at once, with `executed` false and no `measured`. A close ends `SUCCEEDED` with `executed` true (within 30 s); its `measured` comes from `arm_status`, is `reached` or `blocked`, and was sampled at or after the dispatch |
+| 7 | `arm_exec.retire` | `retire` of step 5's motion returns a `FenceAck` with the next `fence_seq` and a receipt for `arm`, and a replay gets the same `FenceAck`. The domain is not latched. `evidence` after the retire is `BACKEND_UNCONFIRMED` `NO_FENCE_STOP`, since an ended motion is not stopped |
+| 8 | `arm_exec.cancel` | `cancel` 0.3 s after the far move is seen `executing` returns `CANCELED` `user`, `executed` true. The record is then unchanged and the arm still; the domain is not latched |
+| 9 | `arm_exec.lease_lapse` | a dispatch whose lease is valid 0.5 s beyond `--lease-ttl-ns` is `REFUSED` `LEASE`, and `lookup` finds nothing for it. A far move with a lease of min(the lease TTL, 0.4 s) that is never renewed ends `ABORTED` `lease_expired`, at or after the lease's `valid_until` and within 1 s of it. The record is then unchanged and the arm still; the domain is not latched |
+| 9a | `arm_exec.deadline_budget` | a plan-only probe of the far move gives its planned duration. The move then gets a `budget_ns` of 1/3 of that duration (at least 0.1 s) and a lease of half the budget (at least 0.15 s, at most the TTL), renewed every third of the lease. It ends `ABORTED` `deadline`, at or after dispatch + budget and within 1 s of it. The lease was renewed past the deadline, so the deadline ended it and not the lease. The record is then unchanged and the arm still |
+| 9b | `arm_exec.deadline_past` | a dispatch whose `motion.valid_until` is 1 ms in the past is `REFUSED` `DEADLINE`, and `lookup` finds nothing for it |
+| 10 | `arm_exec.health_lapse` | the pulses stop. `describe` is latched at or after the last accepted pulse's `valid_until` and within 1 s of it. A dispatch is `REFUSED` `LATCHED`, and `rearm` with the earlier revoke's fence is `REFUSED` `REVOKE_REQUIRED`. Then revoke, positive evidence and rearm arm the domain at the next epoch |
+| 11 | `arm_exec.operator_motion` | on the operator port, `move_named` (and `gripper_close` with a gripper) are `not_allowed` with the reason `managed by arm-exec/2`. `capabilities` lists every motion verb with `ports` `[]`, and no motion is `ACTIVE` |
+| 12 | `arm_exec.operator_estop` | `estop` on the operator port 0.3 s into an executing far move: within 1 s the record is `CANCELED` `estop` and `describe` is latched. While the estop holds, a dispatch is `REFUSED` `LATCHED` (the latch is checked first) and `rearm` is `ESTOP_ACTIVE`. After `release`, the gate is unlatched within 3 s, and `rearm` with the earlier fence is `REFUSED` `REVOKE_REQUIRED`. Then revoke, evidence and rearm arm the domain again |
+
+**SKIP.** Without a fake adapter every step is SKIP, with the reason, and no dataflow starts. Step 6 is SKIP when the
+fake adapter declares no gripper.
+
+**Output and report.** The flow is written to `<workspace>/flows/arm_exec_<arm>/`. The report is
+`<workspace>/conformance/<arm>/arm_exec/report.json`, with these fields:
+
+```
+arm, adapter, flow, render_id, ports{arm_exec, operator}, config, runs[{flow, adapter, exit_code, stopped,
+tracebacks, dora_log}], checks[{id, status, detail}]
+```
+
+`config` is the config without its token. The dora log is next to the report, as `<flow>.dora.log`. The dataflow is
+stopped as Ctrl-C would stop it: one SIGINT, then SIGTERM after 20 s and SIGKILL 5 s later.
+
+The command prints one line `<PASS|FAIL|SKIP> <id> <detail>` per step, then `arm_exec: PASS` or `arm_exec: FAIL`.
+PASS means no step FAILs and at least one ran. When every step is SKIP, it prints `no step ran: ...` before
+`arm_exec: FAIL`.
+
+Exit codes:
+
+- 0: PASS.
+- 1: FAIL.
+- 2: usage error, or dora not found. Usage errors are: bad arguments, a TTL that is missing, not a whole number of
+  ns or below 200 ms, packages that do not load, an arm not in them, or equal ports.
+- 130: interrupted. The running dataflow is stopped and no report is written.
+
 ## Test fixtures
 
 `dora_moveit/dora_moveit/conformance/ref_arm_package/` is a made-up arm packaged as a real one is; every check passes on it.
