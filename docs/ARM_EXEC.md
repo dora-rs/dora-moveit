@@ -284,6 +284,12 @@ The roles are built from the sample store:
   window must span at least `window_ns`; shorter is `STOP_PENDING` while the stream is clean. A gap, a new
   instance, another boot or unstamped samples inside the window are `BACKEND_UNCONFIRMED` (`SEQ_GAP`,
   `NEW_INSTANCE`, `BOOT_MISMATCH`, `UNSTAMPED`): never a partial positive.
+  - **A message dropped in transport is a gap too.** dora 1.1 can drop one on its direct zenoh path under
+    congestion. Then revoke again for a new confirmation and a new window.
+  - **No backpressure.** `arm_command`'s inputs `arm_joint_state` and `arm_status` have `queue_size: 100` and
+    deliberately no `queue_policy: backpressure`. With it, an `arm_command` that stopped draining would hold the
+    adapter's `send_output`, up to 60 s in dora-daemon 1.1. A node above the adapter must never stall the arm's
+    control loop.
 - **gripper** (only when `resources` has it): the newest stamped `arm_status` at or after the confirmation.
   `end_effector.state` `idle`, `reached` or `blocked`, or `failed` with fault `stopped` or `estop`, is positive;
   `moving` is `STOP_PENDING`; another fault is `BACKEND_UNCONFIRMED` `GRIPPER_FAULT`; no `end_effector` is

@@ -848,3 +848,16 @@ def test_builtin_arm_command_flow_wires_arm_status_and_arrival_tolerance(ref_pkg
     assert nodes["app"]["inputs"]["arm_status"] == {"source": "arm/arm_status", "queue_size": 100}
     assert nodes["app"]["inputs"]["arm_joint_state"] == {"source": "arm/arm_joint_state", "queue_size": 100}
     assert nodes["app"]["env"]["ARRIVAL_TOLERANCE"] == nodes["trajectory_executor"]["env"]["ARRIVAL_TOLERANCE"]
+
+
+def test_arm_command_never_holds_the_adapter_with_backpressure(ref_pkg, tmp_path):
+    # in dora 1.1 a queue_policy: backpressure input holds its producer's send_output while its queue is full (up
+    # to 60 s): an app above the adapter must never stall the arm's control loop (ARM_STREAM_QUEUE_SIZE)
+    from dora_moveit.arm_api import ARM_COMMAND_PACKAGE
+
+    for adapter in ("ref_fake", "ref_sim"):
+        r = render_flow([ref_pkg, load_package(ARM_COMMAND_PACKAGE)], FlowRequest(adapter=adapter, app="arm_command"),
+                        tmp_path / adapter)
+        for node in r.dataflow["nodes"]:
+            for spec in (node.get("inputs") or {}).values():
+                assert not (isinstance(spec, dict) and "queue_policy" in spec), (adapter, node["id"], spec)

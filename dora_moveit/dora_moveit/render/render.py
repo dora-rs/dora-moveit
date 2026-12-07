@@ -92,6 +92,11 @@ ADAPTER_OUTPUTS = ["arm_joint_state", "arm_status"]
 # sequence gap: the app's inputs from these sources are written in the long form with this queue size.
 ARM_STREAM_QUEUE_SOURCES = ("arm/arm_joint_state", "arm/arm_status")
 ARM_STREAM_QUEUE_SIZE = 100
+# Never queue_policy: backpressure here. In dora 1.1 that pins the adapter's output to the daemon path, where a
+# consumer whose queue is full holds the adapter's send_output (dora-daemon: up to 60 s): an app above the adapter
+# (arm_command included) must never stall the arm's control loop. The cost: dora's direct zenoh path can drop a
+# message under congestion, which the stamps show as a gap; arm_command's evidence then answers BACKEND_UNCONFIRMED
+# SEQ_GAP (never a positive), and the gateway revokes again for a fresh window (docs/ARM_EXEC.md).
 # What MoveGroup sends to the gate when the adapter declares an end effector (manifest 1.2).
 MOVE_GROUP_GRIPPER_OUTPUT = "end_effector_request"
 
