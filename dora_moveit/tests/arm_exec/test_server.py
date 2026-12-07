@@ -343,6 +343,43 @@ def test_evidence_request_checks_not_found_superseded_and_window(rig):
     rig.err("evidence", rig.evidence_params(2, window=30_000_000_000), "STOP_PENDING")  # in range: the roles decide
 
 
+def test_evidence_and_rearm_32_s_after_the_confirmation_are_positive(rig):
+    """Ruling B22 (I1): the latest revoke's confirmed stop outlives the 30 s history. The adapter keeps re-sending the
+    confirmed stop with its first stamp; the joint window is the samples inside the history."""
+    rig.streams()
+    fence = rig.revoke()
+    stop = Ack(f"arm-exec:f1:{INST8}", "confirmed", rig.now_ns + 10_000_000)
+    rig.advance(0.01)
+    rig.status(stop=stop)
+    for _ in range(64):  # 32 s of joint samples and statuses re-sending the stop, every 0.5 s
+        rig.advance(0.5)
+        rig.joints()
+        rig.status(stop=stop)
+        rig.step()
+    assert rig.now_ns - stop.stamp_mono_ns >= 32_000_000_000
+    rig.health()
+    envelope = rig.ok("evidence", rig.evidence_params(1))
+    assert envelope["roles"]["system"]["stop_changed_at"]["value_ns"] == str(stop.stamp_mono_ns)
+    assert int(envelope["roles"]["joint_motion"]["window_start"]["value_ns"]) >= rig.now_ns - 30_000_000_000
+    result = rig.ok("rearm", rig.rearm_params(fence))
+    assert result["control_epoch"] == "2" and rig.ok("describe", {})["latched"] is False
+
+
+def test_a_newer_revoke_releases_the_older_stop_report(rig):
+    """Only the latest revoke's stop is pinned: an older fence's report goes with the history."""
+    rig.streams()
+    rig.revoke("rv-1")
+    rig.advance(0.01)
+    rig.status(stop=Ack(f"arm-exec:f1:{INST8}", "confirmed", rig.now_ns))
+    assert f"arm-exec:f1:{INST8}" in rig.server.samples._stops
+    rig.revoke("rv-2", rev=2)
+    for _ in range(62):
+        rig.advance(0.5)
+        rig.joints()
+        rig.status()
+    assert f"arm-exec:f1:{INST8}" not in rig.server.samples._stops
+
+
 def test_evidence_after_a_retire_of_a_final_motion_has_no_fence_stop(rig):
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(grip(0.5, plan_only=True)))  # SUCCEEDED at once

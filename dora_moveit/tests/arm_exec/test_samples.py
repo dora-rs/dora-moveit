@@ -430,3 +430,30 @@ def test_history_eviction():
     s2.on_status(st(1, 100, Ack("stop-1", "confirmed", 100)))
     s2.on_status(st(2, 200))
     assert s2.system_role("stop-1", 0, False).kind == "pending"  # the old report was evicted
+
+
+def test_pinned_stop_report_outlives_the_history_until_a_newer_pin():
+    """Ruling B22 (I1): the latest revoke's stop report is never evicted; the adapter keeps re-sending the
+    confirmed stop with its old ``stamp_mono_ns``, and without the pin each copy was deleted in the same call."""
+    s = new_store(history_ns=50)
+    s.pin_stop("stop-1")
+    s.on_status(st(1, 100, Ack("stop-0", "confirmed", 100)))
+    s.on_status(st(2, 101, Ack("stop-1", "confirmed", 100)))
+    for seq, ns in ((3, 200), (4, 300), (5, 400)):
+        s.on_status(st(seq, ns, Ack("stop-1", "confirmed", 100)))
+    assert s.system_role("stop-1", 100, False).kind == "ok"
+    assert s.system_role("stop-0", 100, False).kind == "pending"  # an unpinned old report still goes
+    s.pin_stop("stop-2")  # a newer revoke: the old pin is released at the next status
+    s.on_status(st(6, 500, Ack("stop-2", "issued", 500)))
+    assert s.system_role("stop-1", 100, False).kind == "pending"
+    assert s.system_role("stop-2", 500, False).kind == "pending"
+
+
+@pytest.mark.parametrize("seq,ns,why", [(2, 106, "repeat"), (3, 104, "backwards"), (5, 120, "gap")])
+def test_a_status_that_does_not_continue_the_stream_never_overwrites_a_stop_report(seq, ns, why):
+    """Only a continuing status (tracker verdict None) records a stop report; the next continuing one decides."""
+    s = confirmed_store(changed=100)  # seq 1 issued, seq 2 confirmed (stamp 105)
+    s.on_status(st(seq, ns, Ack("stop-1", "failed", ns)))
+    assert s.system_role("stop-1", 100, False).kind == "ok", why
+    s.on_status(st(seq + 1, max(ns, 105) + 10, Ack("stop-1", "failed", max(ns, 105) + 10)))
+    assert s.system_role("stop-1", 100, False).detail == "STOP_FAILED"

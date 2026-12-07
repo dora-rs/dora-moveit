@@ -364,7 +364,14 @@ class ArmExecServer:
         return max(now_ns, self._clock_ns())
 
     def _revoke(self, params: dict, now: float, now_ns: int) -> dict:
-        return self.authority.revoke(params, self._ack_now(now_ns), self._send_stop, self._finalize_revoked)
+        return self.authority.revoke(params, self._ack_now(now_ns), self._send_revoke_stop, self._finalize_revoked)
+
+    def _send_revoke_stop(self, stop_id: str) -> None:
+        """A revoke's fence stop; once it was sent its report is pinned (Ruling B22), so the confirmation a rearm
+        cites never expires with the history, and the pin of the older revoke is released. A stop that raises pins
+        nothing: that revoke leaves ``needs_revoke`` set."""
+        self._send_stop(stop_id)
+        self.samples.pin_stop(stop_id)
 
     def _finalize_revoked(self, reason: str) -> None:
         self._finalize_active("CANCELED", reason, revoked_by=self.authority.fence_seq)

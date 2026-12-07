@@ -75,11 +75,20 @@ class SampleStore:
         self._joints: Deque[_Entry] = deque()
         self._statuses: Deque[_Entry] = deque()
         self._stops: Dict[str, _StopReport] = {}
+        self._pinned: Optional[str] = None  # the latest revoke's stop id: its report is never evicted (B22)
         self._last_t = {"joint": 0, "status": 0}
 
     # ------------------------------------------------------------ recording
 
-    def _record(self, port: str, queue: Deque[_Entry], msg, positions=None) -> None:
+    def pin_stop(self, stop_id: Optional[str]) -> None:
+        """Keep the report of ``stop_id`` (the latest revoke's stop) past the history until a newer pin (Ruling B22):
+        a confirmed stop is reported once with its ``stamp_mono_ns`` and re-sent unchanged, so without the pin its
+        proof would expire with the history. While latched, every event that could void that proof already sets
+        ``needs_revoke`` or ``restart_required``; the joint window still needs samples inside the history."""
+        self._pinned = stop_id
+
+    def _record(self, port: str, queue: Deque[_Entry], msg, positions=None) -> Optional[str]:
+        """Keep the message; return the tracker's verdict (None: the message continues the stream)."""
         source = msg.source
         verdict = self._trackers[port].feed(source)
         if verdict in ("new_instance", "boot_mismatch"):
@@ -91,6 +100,7 @@ class SampleStore:
         self._check_instances()
         while queue and queue[0].t < self._last_t[port] - self.history_ns:
             queue.popleft()
+        return verdict
 
     def _check_instances(self) -> None:
         joint, status = self._trackers["joint"].instance, self._trackers["status"].instance
@@ -105,12 +115,14 @@ class SampleStore:
         self._record("joint", self._joints, js, positions)
 
     def on_status(self, st: ArmStatus) -> None:
-        self._record("status", self._statuses, st)
-        source = st.source
-        if st.stop is not None and source is not None and source.boot_id == self.boot_id:
+        """Keep the status; its stop report replaces the last one of that stop id only when the status continues the
+        stream (a repeat, a backwards stamp, a gap or another instance never overwrites it)."""
+        verdict = self._record("status", self._statuses, st)
+        if verdict is None and st.stop is not None:  # None: stamped, this boot, the current instance, next seq
             self._stops[st.stop.id] = _StopReport(st.stop.state, st.stop.stamp_mono_ns, st)
         horizon = self._last_t["status"] - self.history_ns
-        for key in [k for k, r in self._stops.items() if r.changed_ns is not None and r.changed_ns < horizon]:
+        for key in [k for k, r in self._stops.items()
+                    if r.changed_ns is not None and r.changed_ns < horizon and k != self._pinned]:
             del self._stops[key]
 
     # ------------------------------------------------------------ stream
