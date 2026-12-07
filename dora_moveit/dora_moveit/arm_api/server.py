@@ -337,20 +337,34 @@ def _arm_motion(state: ArmCommandState, req: dict, motion_id: str, now: float) -
     return make_reply(req, "ok", motion_id=motion_id)
 
 
-def _gripper_motion(state: ArmCommandState, req: dict, motion_id: str, now: float) -> dict:
-    cmd = req["cmd"]
-    if state.config.end_effector is None:
-        return _refused(req, "no_end_effector")
-    position = {"gripper_open": 1.0, "gripper_close": 0.0}.get(cmd)
+def _gripper_target(req: dict):
+    position = {"gripper_open": 1.0, "gripper_close": 0.0}.get(req["cmd"])
     if position is None:
         position = float(req["position"])
-    effort = req.get("effort")
+    return position, req.get("effort")
+
+
+def gripper_refusal(state: ArmCommandState, req: dict) -> Optional[str]:
+    """arm_api's parameter checks of a gripper verb: ``no_end_effector`` (none declared), ``bad_params`` (a
+    ``position`` or ``effort`` outside [0, 1]), or None when they pass."""
+    if state.config.end_effector is None:
+        return "no_end_effector"
+    position, effort = _gripper_target(req)
     if not 0.0 <= position <= 1.0 or (effort is not None and not 0.0 <= effort <= 1.0):
-        return _refused(req, "bad_params")
+        return "bad_params"
+    return None
+
+
+def _gripper_motion(state: ArmCommandState, req: dict, motion_id: str, now: float) -> dict:
+    reason = gripper_refusal(state, req)
+    if reason is not None:
+        return _refused(req, reason)
+    position, effort = _gripper_target(req)
     rid = state.driver.send_gripper(position, None if effort is None else float(effort))
     if rid is None:
         return _refused(req, state.driver.last_error or "refused")
-    state.book.add(MotionRecord(motion_id, cmd, "gripper", now, phase="executing", executed=True, handle=rid))
+    state.book.add(MotionRecord(motion_id, req["cmd"], "gripper", now, phase="executing", executed=True,
+                                handle=rid))
     return make_reply(req, "ok", motion_id=motion_id)
 
 
@@ -388,27 +402,46 @@ def _dispatch(req: dict, port_kind: str, state: ArmCommandState, now: float) -> 
         _settle_all(state, "CANCELED", "user")
         return make_reply(req, "ok")
 
-    gate = _fresh_gate(state, now)
-    if gate is None:
-        return make_reply(req, "gate_unknown", f"no gate_status in the last {STALE_S} s")
     if cmd == "release":
+        gate = _fresh_gate(state, now)
+        if gate is None:
+            return make_reply(req, "gate_unknown", f"no gate_status in the last {STALE_S} s")
         if gate.get("mode") == "external":
             return _refused(req, "external_gate")
         driver.release(wait=False)
         return make_reply(req, "ok")
+    return start_motion(state, req, now)  # every command left is a motion or gripper verb
 
-    if gate.get("latched") is True:  # every command left is a motion or gripper verb
+
+def motion_gate(state: ArmCommandState, req: dict, now: float) -> Optional[dict]:
+    """The gate checks of a motion or gripper verb, in arm_api's order: ``gate_unknown`` (no gate_status in the last
+    2.0 s), ``estop_active`` (the gate is latched), ``busy`` (a motion of that resource is active); None when they
+    pass."""
+    gate = _fresh_gate(state, now)
+    if gate is None:
+        return make_reply(req, "gate_unknown", f"no gate_status in the last {STALE_S} s")
+    if gate.get("latched") is True:
         return make_reply(req, "estop_active", str(gate.get("latch_reason") or "the gate is latched"))
-    resource = "arm" if cmd in MOTION_CMDS else "gripper"
+    resource = "arm" if req["cmd"] in MOTION_CMDS else "gripper"
     active = state.book.active(resource)
     if active is not None:
         return make_reply(req, "busy", f"{resource} motion {active.motion_id} is active")
+    return None
+
+
+def start_motion(state: ArmCommandState, req: dict, now: float) -> dict:
+    """Start one motion or gripper verb: the one path of the operator and app ports and of arm-exec/2. The gate
+    checks (``motion_gate``), the motion id (``duplicate_motion_id`` when the history has it), then the motion. A
+    record is added only once every driver call succeeded; a driver error propagates (the caller answers nothing)."""
+    refusal = motion_gate(state, req, now)
+    if refusal is not None:
+        return refusal
     motion_id = req.get("motion_id") or req.get("id")
     if motion_id is None:
         motion_id = state.book.new_default_id(int(round(state.wall() * 1000)))
     elif state.book.get(motion_id) is not None:
         return _refused(req, "duplicate_motion_id")
-    if cmd in GRIPPER_CMDS:
+    if req["cmd"] in GRIPPER_CMDS:
         return _gripper_motion(state, req, motion_id, now)
     return _arm_motion(state, req, motion_id, now)
 

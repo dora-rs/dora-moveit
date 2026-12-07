@@ -30,6 +30,7 @@ class FakeDriver:
         self.send_gripper_error = None  # set: send_gripper() refuses with this last_error
         self.raise_on = set()
         self.last_error = ""
+        self.stops = []  # the ``id`` of every stop() that was sent, in order (None: no id given; a raise is not sent)
         self._grips = 0
 
     def _call(self, name, *args, **kwargs):
@@ -62,6 +63,7 @@ class FakeDriver:
 
     def stop(self, *args, **kwargs):
         self._call("stop", *args, **kwargs)
+        self.stops.append(kwargs.get("id"))
         return True
 
     def estop(self, *args, **kwargs):

@@ -358,3 +358,23 @@ final" collapses to the reply.
 `BACKEND_UNCONFIRMED` details: `UNSTAMPED`, `SEQ_GAP`, `NEW_INSTANCE`, `BOOT_MISMATCH`, `STAMP_BACKWARDS`,
 `NO_FENCE_STOP`, `STOP_FAILED`, `STOP_BEFORE_FENCE`, `MOTION_ACTIVE`, `GRIPPER_FAULT`, `NO_GRIPPER_STATE`, `JOINTS_MISSING`
 (a joint-window sample lacks a joint of the commandable chain, so the window proves nothing about it).
+
+## Gateway notes
+
+What a gateway (or the SDK) must know beyond the schemas:
+
+1. A refused `rearm` attempt's result is final and is replayed for the same `attempt_id`: retry with a new
+   `attempt_id`.
+2. The gate latch is level-checked: a `revoke` taken while the operator's estop is held still stops and is
+   acknowledged, but it is voided (`needs_revoke` stays set). Revoke again after the operator's `release`.
+3. Scope is checked before replays: a `retire` retried after a `rearm` (a new `control_epoch`) answers
+   `BACKEND_IDENTITY`, not its first `FenceAck`.
+4. After `restart_required`, `dispatch` (not plan only), `renew`, `evidence` and `rearm` answer
+   `BACKEND_UNCONFIRMED` `NEW_INSTANCE`, and no arrival is confirmed any more: an executed motion that was
+   confirming ends `ABORTED` `arrival_unconfirmed`. Restart `arm_command`.
+5. A motion's `frame` (`arm_pose`, `arm_relative`) is checked with resource and kind (step 8).
+6. A `dispatch` whose driver call failed gets no reply (its outcome is unknown) and a stop `arm-exec:c<n>:<inst8>`;
+   the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. No record is made (`lookup` answers `NOT_FOUND`), so
+   a retry of that `dispatch` is a new one and runs every check again.
+7. An ACTIVE record's `reason` is `planning`, `executing` or `confirming` (an executed motion that `arm_api` ended,
+   waiting for its arrival proof).
