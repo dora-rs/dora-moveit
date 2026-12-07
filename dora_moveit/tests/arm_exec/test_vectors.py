@@ -32,7 +32,10 @@ R54_NAMES = {
     "health-pulse",
     "request", "request-extra-key", "request-token-too-long", "reply-generic-error",
     "binding-arm", "binding-arm-gripper", "binding-gripper-only",
-    # T2b adds the dispatch-<kind> vectors (one per Motion variant).
+    "dispatch-arm-named", "dispatch-arm-joints", "dispatch-arm-pose", "dispatch-arm-relative", "dispatch-gripper",
+    "dispatch-arm-pose-orientation-null", "dispatch-gripper-effort-null", "dispatch-valid-until-null",
+    "dispatch-valid-until", "dispatch-plan-only-top-level", "dispatch-missing-budget", "dispatch-move-to",
+    "dispatch-arm-pose-orientation-3",
 }
 BAD_SEQ = ["0", "00", "01", "-1", "1.0", "1 "]
 INVALID = {
@@ -41,6 +44,8 @@ INVALID = {
     "lookup-measured-names-differ", "lookup-executed-without-measured", "evidence-stop-before-fence",
     "fence-ack-retire-with-revoke-receipt", "fence-ack-seq-mismatch", "rearm-deadlines-not-increasing",
     "request-extra-key", "request-token-too-long", "binding-gripper-only",
+    "dispatch-plan-only-top-level", "dispatch-missing-budget", "dispatch-move-to",
+    "dispatch-arm-pose-orientation-3",
 }
 ERROR_DETAILS = {
     "reply-evidence-seq-gap": ("BACKEND_UNCONFIRMED", "SEQ_GAP"),
@@ -97,8 +102,20 @@ def test_evidence_error_replies(name, expect):
     assert (error["code"], error.get("detail")) == expect
 
 
-def test_schema_has_no_dispatch_kinds_yet():
-    assert "Motion" not in SCHEMA.defs and "DispatchParams" not in SCHEMA.defs
+def test_dispatch_kinds_and_request_alternative():
+    assert {"Motion", "DispatchParams"} <= set(SCHEMA.defs)
+    ops = [alt["fields"]["op"]["enum"][0] for alt in SCHEMA.defs["ArmRequest"]["one_of"]]
+    assert sorted(ops) == sorted(["describe", "health", "dispatch", "lookup", "renew", "cancel", "retire",
+                                  "revoke", "evidence", "rearm", "state"])
+    kinds = [alt["fields"]["kind"]["enum"][0] for alt in SCHEMA.defs["Motion"]["one_of"]]
+    assert kinds == ["arm_named", "arm_joints", "arm_pose", "arm_relative", "gripper"]
+    assert "plan_only" not in SCHEMA.defs["DispatchParams"]["fields"]
+
+
+def test_dispatch_vectors_cover_every_motion_kind():
+    covered = {json.loads(v["raw"])["motion"]["kind"] for v in VECTORS
+               if v["kind"] == "DispatchParams" and v["valid"]}
+    assert covered == {"arm_named", "arm_joints", "arm_pose", "arm_relative", "gripper"}
 
 
 def test_schema_kinds_of_the_brief():
@@ -171,3 +188,36 @@ def test_versions_entry():
     assert entry.version == (2, 0) and entry.owner == "dora-moveit" and entry.doc == "docs/ARM_EXEC.md"
     assert entry.fingerprint == fingerprint(SCHEMA.field_paths())
     assert (REPO / entry.doc).is_file()
+
+
+def _tool(monkeypatch, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("arm_exec_vectors_tool", TOOL)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    schema = tmp_path / "arm_exec_v2.schema.json"
+    vectors = tmp_path / "test_vectors" / "arm_exec_v2.json"
+    vectors.parent.mkdir()
+    schema.write_bytes(SCHEMA_PATH.read_bytes())
+    monkeypatch.setattr(tool, "SCHEMA_PATH", schema)
+    monkeypatch.setattr(tool, "VECTORS_PATH", vectors)
+    assert tool.main(["tool"]) == 0
+    assert tool.main(["tool", "--check"]) == 0
+    return tool, schema
+
+
+def test_check_fails_when_the_schema_is_not_in_canonical_layout(monkeypatch, tmp_path):
+    tool, schema = _tool(monkeypatch, tmp_path)
+    schema.write_bytes(json.dumps(json.loads(schema.read_bytes()), indent=4, sort_keys=True).encode() + b"\n")
+    assert tool.main(["tool", "--check"]) == 1
+
+
+def test_check_compares_bytes_not_text(monkeypatch, tmp_path):
+    tool, schema = _tool(monkeypatch, tmp_path)
+    schema.write_bytes(schema.read_bytes().replace(b"\n", b"\r\n"))
+    assert tool.main(["tool", "--check"]) == 1
+    sha = schema.with_name(schema.name + ".sha256")
+    before = sha.read_bytes()
+    assert tool.main(["tool"]) == 1  # a write run refuses to pin a schema that is not in canonical layout
+    assert sha.read_bytes() == before and b"\r" not in before

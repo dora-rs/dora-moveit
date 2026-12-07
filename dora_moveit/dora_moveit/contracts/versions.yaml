@@ -39,4 +39,4 @@ interfaces:
     version: "2.0"                 # (schema and test vectors, copied byte for byte by the gateway: SHA-256 pinned)
     owner: dora-moveit
     doc: docs/ARM_EXEC.md
-    fingerprint: "ee133dfc9913f7b8"
+    fingerprint: "d5f123161842aa6b"

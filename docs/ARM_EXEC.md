@@ -141,29 +141,57 @@ revoke and the latest rearm attempt never are. A new retire that would need one 
 
 ## Dispatch, lookup and renew
 
-The `dispatch` params and the `motion` shape are pending (fixed in the next change).
+`dispatch` params: `{binding, control_epoch, task_id, motion_id, resource, motion, lease: {sequence: "1",
+valid_until_ns}}` (`DispatchParams`). There is no dispatch-level `plan_only`: the record's `plan_only` is
+`motion.plan_only`.
+
+`motion` is the gateway SDK's `Motion` (robot-exec/2), verbatim, tagged by `kind`. It has five variants and never
+`move_to`. Every variant carries `plan_only` (bool) and `budget_ns` (u64), and may carry `valid_until` (a
+`SourceTime`, or null); no other keys:
+
+| `kind` | Required fields | Optional fields (also nullable) |
+|---|---|---|
+| `arm_named` | `name` | `valid_until` |
+| `arm_joints` | `positions` (map joint to rad) | `valid_until` |
+| `arm_pose` | `position` (3 numbers), `frame` | `orientation` (4 numbers, `[x, y, z, w]`, or null), `valid_until` |
+| `arm_relative` | `dx`, `dy`, `dz`, `frame` | `valid_until` |
+| `gripper` | `position` | `effort` (number or null), `valid_until` |
+
+The schema bounds none of `position`, `effort` and `frame` further, so a value the schema accepts is never
+`BAD_REQUEST`: a gripper `position` or `effort` outside [0, 1], and a `frame` that is not in `capabilities.frames`
+(`base`), are `REFUSED` `bad_params` at run time.
+
+**Hard deadline.** The backend keeps the lease deadman and also enforces
+`hard_deadline_ns = min(dispatch now_ns + budget_ns, valid_until.value_ns if valid_until is set, else no limit)`.
+At `now >= hard_deadline_ns` an ACTIVE motion gets a deadline stop (stop id `arm-exec:d<n>:<inst8>`) and ends
+`ABORTED` `deadline`; the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Nothing is latched (as for a lease
+lapse). `renew` never moves the deadline, and a lease beyond it is accepted (the earlier one fires).
+
 
 `dispatch` checks run in this order:
 
 1. Scope (`BACKEND_IDENTITY`).
-2. `latched`: `REFUSED` `LATCHED`.
-3. No current health: `REFUSED` `HEALTH`.
-4. Lease: `sequence` `"1"` and now below `valid_until_ns` and at most now plus `lease_max_ttl_ns`, else `REFUSED`
+2. The `motion_id` replay: a known `motion_id` with identical params returns the existing record (idempotent, also
+   after the motion ended); with different params it is `REFUSED` `DUPLICATE_MOTION_ID`. A retry is a lookup, so
+   this runs before the latch, health, lease and deadline checks.
+3. `latched`: `REFUSED` `LATCHED`.
+4. No current health: `REFUSED` `HEALTH`.
+5. Lease: `sequence` `"1"` and now below `valid_until_ns` and at most now plus `lease_max_ttl_ns`, else `REFUSED`
    `LEASE`.
-5. Resource and kind: a kind that does not fit `resource` is `REFUSED` `bad_params`; a gripper command without a
+6. Clock domain: `valid_until.clock_domain` that differs from `binding.boot_id` is `REFUSED` `bad_params`.
+7. Deadline: `hard_deadline_ns <= now` (a `valid_until` in the past, or `budget_ns` `"0"`) is `REFUSED` `DEADLINE`.
+8. Resource and kind: a kind that does not fit `resource` is `REFUSED` `bad_params`; a gripper command without a
    declared gripper is `REFUSED` `no_end_effector`.
-6. `motion_id`: it must also fit `arm_api`'s `[A-Za-z0-9_-]{1,64}`, else `REFUSED` `bad_params`. A known
-   `motion_id` with identical params returns the existing record (idempotent, also after the motion ended); with
-   different params it is `REFUSED` `DUPLICATE_MOTION_ID`.
-7. Stamps: when not `plan_only`, the joint stream (and, for a gripper motion, the status stream) has no current
-   stamped `source_instance` of this boot: `BACKEND_UNCONFIRMED` `UNSTAMPED` (or `NEW_INSTANCE`, `BOOT_MISMATCH`).
-   Nothing moves on an adapter that does not stamp.
-8. The `arm_api` path in its own order, with its results mapped: `gate_unknown` to `GATE_UNKNOWN`, `estop_active`
-   to `ESTOP_ACTIVE`, `busy` to `BUSY` (also while a record of that resource is ACTIVE, see arrival below),
-   `refused` *reason* to `REFUSED` *reason* (`unknown_name`, `limits`, `step_too_long`, `bad_params`,
-   `no_end_effector`, `multi_chain`).
+9. `motion_id` must also fit `arm_api`'s `[A-Za-z0-9_-]{1,64}`, else `REFUSED` `bad_params`.
+10. Stamps: when not `plan_only`, the joint stream (and, for a gripper motion, the status stream) has no current
+    stamped `source_instance` of this boot: `BACKEND_UNCONFIRMED` `UNSTAMPED` (or `NEW_INSTANCE`,
+    `BOOT_MISMATCH`). Nothing moves on an adapter that does not stamp.
+11. The `arm_api` path in its own order, with its results mapped: `gate_unknown` to `GATE_UNKNOWN`,
+    `estop_active` to `ESTOP_ACTIVE`, `busy` to `BUSY` (also while a record of that resource is ACTIVE, see
+    arrival below), `refused` *reason* to `REFUSED` *reason* (`unknown_name`, `limits`, `step_too_long`,
+    `bad_params`, `no_end_effector`, `multi_chain`).
 
-A `plan_only` gripper command runs steps 1 to 6, the gate checks of step 8 (`GATE_UNKNOWN`, `ESTOP_ACTIVE`, `BUSY`)
+A `plan_only` gripper command (requirements R2.4 and R2.5) runs steps 1 to 9, the gate checks of step 11 (`GATE_UNKNOWN`, `ESTOP_ACTIVE`, `BUSY`)
 and `arm_api`'s parameter checks (a `position` or `effort` outside [0, 1] is `bad_params`). It sends nothing to the
 driver and is recorded `SUCCEEDED` at once with `executed: false` and no `measured`. The value of `dispatch` is the
 record.
@@ -205,7 +233,7 @@ first stamped `arm_status` whose `end_effector.id` is the command's id and whose
 dropped. At least `max_motions` records are kept.
 
 Reasons. `ABORTED`: `plan_failed`, `ik_*`, `joint_jump`, `workspace`, `execution_failed`, `timeout`,
-`lease_expired`, `arrival_unconfirmed`, `failed`, `refused:<why>`. `CANCELED`: `user`, `estop`, `revoked`,
+`lease_expired`, `deadline`, `arrival_unconfirmed`, `failed`, `refused:<why>`. `CANCELED`: `user`, `estop`, `revoked`,
 `retired`, `domain_stop`, `health_expired`.
 
 ### Renew

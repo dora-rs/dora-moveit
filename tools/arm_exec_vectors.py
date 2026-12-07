@@ -127,6 +127,20 @@ def mutated(value, path, new):
 DELETE = object()
 
 
+def lease(valid_until="150"):
+    return {"sequence": "1", "valid_until_ns": valid_until}
+
+
+def dispatch(motion, resource="arm"):
+    return {"binding": binding(("arm", "gripper") if resource == "gripper" else ("arm",)), "control_epoch": "1",
+            "task_id": "task-1", "motion_id": "m1", "resource": resource, "motion": motion, "lease": lease()}
+
+
+def motion(kind, **fields):
+    return {"kind": kind, "plan_only": False, "budget_ns": "200", **fields}
+
+
+
 def build():
     """Return the vector list as (name, kind, value-or-raw-text, valid) tuples."""
     v = []
@@ -151,6 +165,42 @@ def build():
         add(f"health-pulse-bad-seq-{bad!r}", "HealthPulse", mutated(HEALTH, "sequence", bad), False)
     add("health-pulse-u64-max", "HealthPulse", mutated(HEALTH, "sequence", "18446744073709551615"))
     add("health-pulse-deadline-ended", "HealthPulse", mutated(HEALTH, "valid_until_ns", "100"), False)
+
+    m_named = motion("arm_named", name="home")
+    m_pose = motion("arm_pose", position=[0.1, 0.0, 0.5], orientation=[0.0, 0.0, 0.0, 1.0], frame="base")
+    add("dispatch-arm-named", "DispatchParams", dispatch(m_named))
+    add("dispatch-arm-joints", "DispatchParams",
+        dispatch(motion("arm_joints", positions={"j1": 0.5, "j2": -0.25}, valid_until=st(150, "0"))))
+    add("dispatch-arm-pose", "DispatchParams", dispatch(m_pose))
+    add("dispatch-arm-pose-orientation-null", "DispatchParams",
+        dispatch(dict(m_pose, orientation=None, plan_only=True)))
+    add("dispatch-arm-pose-without-orientation", "DispatchParams",
+        dispatch(mutated(m_pose, "orientation", DELETE)))
+    add("dispatch-arm-relative", "DispatchParams",
+        dispatch(motion("arm_relative", dx=0.01, dy=0.0, dz=-0.01, frame="base")))
+    add("dispatch-gripper", "DispatchParams", dispatch(motion("gripper", position=0.5, effort=0.25), "gripper"))
+    add("dispatch-gripper-effort-null", "DispatchParams",
+        dispatch(motion("gripper", position=0.5, effort=None, plan_only=True), "gripper"))
+    add("dispatch-gripper-without-effort", "DispatchParams", dispatch(motion("gripper", position=0.5), "gripper"))
+    add("dispatch-valid-until-null", "DispatchParams", dispatch(dict(m_named, valid_until=None)))
+    add("dispatch-valid-until", "DispatchParams", dispatch(dict(m_named, valid_until=st(150, "0"))))
+    add("dispatch-valid-until-malformed", "DispatchParams",
+        dispatch(dict(m_named, valid_until=st(100, "101"))), False)
+    add("dispatch-budget-as-number", "DispatchParams", dispatch(dict(m_named, budget_ns=200)), False)
+    add("dispatch-plan-only-top-level", "DispatchParams", dict(dispatch(m_named), plan_only=False), False)
+    add("dispatch-missing-budget", "DispatchParams", dispatch(mutated(m_named, "budget_ns", DELETE)), False)
+    add("dispatch-missing-plan-only", "DispatchParams", dispatch(mutated(m_named, "plan_only", DELETE)), False)
+    add("dispatch-move-to", "DispatchParams",
+        dispatch(motion("move_to", frame="map", x=1.0, y=0.0, mode="goal", limits={})), False)
+    add("dispatch-arm-pose-orientation-3", "DispatchParams",
+        dispatch(dict(m_pose, orientation=[0.0, 0.0, 1.0])), False)
+    add("dispatch-extra-motion-key", "DispatchParams", dispatch(dict(m_named, extra=1)), False)
+    add("dispatch-lease-sequence-2", "DispatchParams", mutated(dispatch(m_named), "lease.sequence", "2"), False)
+    add("dispatch-resource-unknown", "DispatchParams", mutated(dispatch(m_named), "resource", "base"), False)
+    add("motion-arm-named", "Motion", m_named)
+    add("request-dispatch", "ArmRequest", req("dispatch", dispatch(m_named)))
+    add("request-dispatch-without-lease", "ArmRequest",
+        req("dispatch", mutated(dispatch(m_named), "lease", DELETE)), False)
 
     add("lookup-params", "LookupParams", {"motion_id": "m1"})
     add("renew-params", "RenewParams", {"binding": binding(), "control_epoch": "1", "task_id": "task-1",
@@ -354,15 +404,22 @@ def render():
         if valid:
             entry["canonical"] = canonical(parsed)
         out.append(entry)
-    vectors = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
+    vectors = (json.dumps(out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     texts = {SCHEMA_PATH.with_name(SCHEMA_PATH.name + ".sha256"): _sha_line(SCHEMA_PATH.read_bytes(), SCHEMA_PATH.name),
              VECTORS_PATH: vectors,
-             VECTORS_PATH.with_name(VECTORS_PATH.name + ".sha256"): _sha_line(vectors.encode("utf-8"), VECTORS_PATH.name)}
+             VECTORS_PATH.with_name(VECTORS_PATH.name + ".sha256"): _sha_line(vectors, VECTORS_PATH.name)}
     return texts
 
 
+def schema_layout_ok():
+    """The schema file is exactly ``json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False) + "\\n"``."""
+    raw = SCHEMA_PATH.read_bytes()
+    obj = json.loads(raw.decode("utf-8"))
+    return raw == (json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def _sha_line(data, name):
-    return f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+    return f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("ascii")
 
 
 def main(argv):
@@ -370,15 +427,20 @@ def main(argv):
     if argv[1:] and not check:
         print(__doc__)
         return 2
+    layout = schema_layout_ok()
+    if not layout:
+        print(f"out of date: {SCHEMA_PATH.name} is not in the canonical layout (sorted keys, indent 2)")
     texts = render()
-    stale = [p for p, t in texts.items() if not p.exists() or p.read_text(encoding="utf-8") != t]
+    stale = [p for p, t in texts.items() if not p.exists() or p.read_bytes() != t]
     if check:
         for p in stale:
             print(f"out of date: {p.name}")
-        return 1 if stale else 0
+        return 1 if stale or not layout else 0
+    if not layout:
+        return 1
     for p, t in texts.items():
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(t, encoding="utf-8")
+        p.write_bytes(t)
     return 0
 
 

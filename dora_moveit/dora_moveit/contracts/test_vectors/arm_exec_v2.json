@@ -162,6 +162,163 @@
     "valid": false
   },
   {
+    "name": "dispatch-arm-named",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-arm-joints",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_joints\",\"plan_only\":false,\"positions\":{\"j1\":0.5,\"j2\":-0.25},\"valid_until\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"0\",\"value_ns\":\"150\"}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_joints\",\"plan_only\":false,\"positions\":{\"j1\":0.5,\"j2\":-0.25},\"valid_until\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"0\",\"value_ns\":\"150\"}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-arm-pose",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"orientation\":[0.0,0.0,0.0,1.0],\"plan_only\":false,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"orientation\":[0.0,0.0,0.0,1.0],\"plan_only\":false,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-arm-pose-orientation-null",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"orientation\":null,\"plan_only\":true,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"orientation\":null,\"plan_only\":true,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-arm-pose-without-orientation",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"plan_only\":false,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"plan_only\":false,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-arm-relative",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"dx\":0.01,\"dy\":0.0,\"dz\":-0.01,\"frame\":\"base\",\"kind\":\"arm_relative\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"dx\":0.01,\"dy\":0.0,\"dz\":-0.01,\"frame\":\"base\",\"kind\":\"arm_relative\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-gripper",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"effort\":0.25,\"kind\":\"gripper\",\"plan_only\":false,\"position\":0.5},\"motion_id\":\"m1\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"effort\":0.25,\"kind\":\"gripper\",\"plan_only\":false,\"position\":0.5},\"motion_id\":\"m1\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-gripper-effort-null",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"effort\":null,\"kind\":\"gripper\",\"plan_only\":true,\"position\":0.5},\"motion_id\":\"m1\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"effort\":null,\"kind\":\"gripper\",\"plan_only\":true,\"position\":0.5},\"motion_id\":\"m1\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-gripper-without-effort",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"gripper\",\"plan_only\":false,\"position\":0.5},\"motion_id\":\"m1\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\",\"gripper\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"gripper\",\"plan_only\":false,\"position\":0.5},\"motion_id\":\"m1\",\"resource\":\"gripper\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-valid-until-null",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false,\"valid_until\":null},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false,\"valid_until\":null},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-valid-until",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false,\"valid_until\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"0\",\"value_ns\":\"150\"}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": true,
+    "canonical": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false,\"valid_until\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"0\",\"value_ns\":\"150\"}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}"
+  },
+  {
+    "name": "dispatch-valid-until-malformed",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false,\"valid_until\":{\"clock_domain\":\"boot\",\"uncertainty_ns\":\"101\",\"value_ns\":\"100\"}},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-budget-as-number",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":200,\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-plan-only-top-level",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"plan_only\":false,\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-missing-budget",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-missing-plan-only",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\"},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-move-to",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"map\",\"kind\":\"move_to\",\"limits\":{},\"mode\":\"goal\",\"plan_only\":false,\"x\":1.0,\"y\":0.0},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-arm-pose-orientation-3",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"frame\":\"base\",\"kind\":\"arm_pose\",\"orientation\":[0.0,0.0,1.0],\"plan_only\":false,\"position\":[0.1,0.0,0.5]},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-extra-motion-key",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"extra\":1,\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-lease-sequence-2",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"2\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "dispatch-resource-unknown",
+    "kind": "DispatchParams",
+    "raw": "{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"base\",\"task_id\":\"task-1\"}",
+    "valid": false
+  },
+  {
+    "name": "motion-arm-named",
+    "kind": "Motion",
+    "raw": "{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false}",
+    "valid": true,
+    "canonical": "{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false}"
+  },
+  {
+    "name": "request-dispatch",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-dispatch\",\"op\":\"dispatch\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": true,
+    "canonical": "{\"id\":\"req-dispatch\",\"op\":\"dispatch\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"lease\":{\"sequence\":\"1\",\"valid_until_ns\":\"150\"},\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}"
+  },
+  {
+    "name": "request-dispatch-without-lease",
+    "kind": "ArmRequest",
+    "raw": "{\"id\":\"req-dispatch\",\"op\":\"dispatch\",\"params\":{\"binding\":{\"backend_instance\":\"backend\",\"boot_id\":\"boot\",\"resources\":[\"arm\"],\"robot_id\":\"robot\"},\"control_epoch\":\"1\",\"motion\":{\"budget_ns\":\"200\",\"kind\":\"arm_named\",\"name\":\"home\",\"plan_only\":false},\"motion_id\":\"m1\",\"resource\":\"arm\",\"task_id\":\"task-1\"},\"token\":\"secret\",\"v\":\"arm-exec/2\"}",
+    "valid": false
+  },
+  {
     "name": "lookup-params",
     "kind": "LookupParams",
     "raw": "{\"motion_id\":\"m1\"}",

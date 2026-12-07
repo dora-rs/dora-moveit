@@ -13,6 +13,9 @@
   - The gateway copies the schema and the vectors byte-identical and pins their SHA-256; a copy that differs is a
     different contract.
   - Every u64 is a canonical decimal string; `plan.points` and `max_motions` are JSON integers.
+  - `dispatch.motion` is the SDK's `Motion` verbatim (`arm_named`, `arm_joints`, `arm_pose`, `arm_relative`,
+    `gripper`, each with `plan_only`, `budget_ns` and `valid_until`), and `budget_ns` and `valid_until` are enforced as
+    a hard deadline.
   - Every added `REFUSED` and `BACKEND_UNCONFIRMED` detail is an enum in the schema.
 - `arm_status/v1` consumers in `port_types.yaml` now include `nodes.arm_command`. A consumer list is not versioned
   (`port_types` stays 2.3).

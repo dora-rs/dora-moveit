@@ -170,6 +170,31 @@
           },
           "op": {
             "enum": [
+              "dispatch"
+            ]
+          },
+          "params": {
+            "ref": "DispatchParams"
+          },
+          "token": {
+            "max": 8192,
+            "min": 1,
+            "type": "text"
+          },
+          "v": {
+            "enum": [
+              "arm-exec/2"
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "id": {
+            "type": "id"
+          },
+          "op": {
+            "enum": [
               "health"
             ]
           },
@@ -499,6 +524,44 @@
       },
       "simulated": {
         "type": "bool"
+      }
+    }
+  },
+  "DispatchParams": {
+    "fields": {
+      "binding": {
+        "ref": "Binding"
+      },
+      "control_epoch": {
+        "min": 1,
+        "type": "u64"
+      },
+      "lease": {
+        "fields": {
+          "sequence": {
+            "enum": [
+              "1"
+            ]
+          },
+          "valid_until_ns": {
+            "type": "u64"
+          }
+        }
+      },
+      "motion": {
+        "ref": "Motion"
+      },
+      "motion_id": {
+        "type": "id"
+      },
+      "resource": {
+        "enum": [
+          "arm",
+          "gripper"
+        ]
+      },
+      "task_id": {
+        "type": "id"
       }
     }
   },
@@ -934,6 +997,203 @@
         "type": "number"
       }
     }
+  },
+  "Motion": {
+    "one_of": [
+      {
+        "fields": {
+          "budget_ns": {
+            "type": "u64"
+          },
+          "kind": {
+            "enum": [
+              "arm_named"
+            ]
+          },
+          "name": {
+            "type": "text"
+          },
+          "plan_only": {
+            "type": "bool"
+          }
+        },
+        "optional": {
+          "valid_until": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "ref": "SourceTime"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "budget_ns": {
+            "type": "u64"
+          },
+          "kind": {
+            "enum": [
+              "arm_joints"
+            ]
+          },
+          "plan_only": {
+            "type": "bool"
+          },
+          "positions": {
+            "map": {
+              "type": "number"
+            },
+            "max": 64
+          }
+        },
+        "optional": {
+          "valid_until": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "ref": "SourceTime"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "budget_ns": {
+            "type": "u64"
+          },
+          "frame": {
+            "type": "text"
+          },
+          "kind": {
+            "enum": [
+              "arm_pose"
+            ]
+          },
+          "plan_only": {
+            "type": "bool"
+          },
+          "position": {
+            "list": {
+              "type": "number"
+            },
+            "max": 3,
+            "min": 3
+          }
+        },
+        "optional": {
+          "orientation": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "list": {
+                  "type": "number"
+                },
+                "max": 4,
+                "min": 4
+              }
+            ]
+          },
+          "valid_until": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "ref": "SourceTime"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "budget_ns": {
+            "type": "u64"
+          },
+          "dx": {
+            "type": "number"
+          },
+          "dy": {
+            "type": "number"
+          },
+          "dz": {
+            "type": "number"
+          },
+          "frame": {
+            "type": "text"
+          },
+          "kind": {
+            "enum": [
+              "arm_relative"
+            ]
+          },
+          "plan_only": {
+            "type": "bool"
+          }
+        },
+        "optional": {
+          "valid_until": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "ref": "SourceTime"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "fields": {
+          "budget_ns": {
+            "type": "u64"
+          },
+          "kind": {
+            "enum": [
+              "gripper"
+            ]
+          },
+          "plan_only": {
+            "type": "bool"
+          },
+          "position": {
+            "type": "number"
+          }
+        },
+        "optional": {
+          "effort": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "valid_until": {
+            "one_of": [
+              {
+                "type": "null"
+              },
+              {
+                "ref": "SourceTime"
+              }
+            ]
+          }
+        }
+      }
+    ]
   },
   "MotionRecord": {
     "one_of": [
