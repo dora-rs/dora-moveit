@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from dora_moveit.arm_exec.samples import Verdict
 
 STOP_ID_PREFIX = "arm-exec"
-STOP_KINDS = ("c", "l", "h")  # cancel, lease, health; fences use f<fence_seq>
+STOP_KINDS = ("c", "l", "h", "d")  # cancel, lease, health, deadline (Ruling B17); fences use f<fence_seq>
 
 # The schema's BACKEND_UNCONFIRMED details (contracts/arm_exec_v2.schema.json, ArmError); a test keeps them equal.
 UNCONFIRMED_DETAILS = frozenset((
@@ -135,8 +135,8 @@ class Authority:
         return f"{STOP_ID_PREFIX}:f{fence_seq}:{self._inst8}"
 
     def next_stop_id(self, kind: str) -> str:
-        """A new adapter stop id ``arm-exec:<kind><n>:<inst8>`` for a cancel (``c``), lease (``l``) or health (``h``)
-        stop; ``n`` counts per kind from 1."""
+        """A new adapter stop id ``arm-exec:<kind><n>:<inst8>`` for a cancel (``c``), lease (``l``), health (``h``)
+        or deadline (``d``) stop; ``n`` counts per kind from 1."""
         if kind not in STOP_KINDS:
             raise ValueError(f"stop kind must be one of {STOP_KINDS}, not {kind!r}")
         self._stop_n[kind] += 1
@@ -189,6 +189,10 @@ class Authority:
             return None
         ack = self._fences[seq].ack
         return copy.deepcopy(ack) if _same(req, ack["request"]) else _refused("OPERATION_CONFLICT")
+
+    def superseded(self, requested_operation_id: str) -> dict:
+        """The ``FENCE_SUPERSEDED`` error naming the latest revoke (``REFUSED`` ``LATCHED`` when there is none)."""
+        return self._superseded(requested_operation_id, self._latest_revoke)
 
     def _superseded(self, requested_operation_id: str, fence_seq: Optional[int]) -> dict:
         info = self._fences.get(fence_seq) if fence_seq is not None else None
@@ -274,7 +278,8 @@ class Authority:
 
     # ------------------------------------------------------------ health and leases
 
-    def _health_current(self, now_ns: int) -> bool:
+    def health_current(self, now_ns: int) -> bool:
+        """A current health pulse: ``now_ns`` is below ``health_until``."""
         return self.health_until is not None and now_ns < self.health_until
 
     def health(self, pulse: dict, now_ns: int) -> dict:
@@ -303,12 +308,14 @@ class Authority:
         expected = 1 if last is None else last + 1
         return sequence == expected and now_ns < valid_until_ns <= now_ns + self.config.lease_max_ttl_ns
 
-    def on_tick(self, now_ns: int, gate_latched: bool, leases: Dict[str, int]) -> List[Tuple[str, str]]:
+    def on_tick(self, now_ns: int, gate_latched: bool, leases: Dict[str, int],
+                deadlines: Optional[Dict[str, int]] = None) -> List[Tuple[str, str]]:
         """The stops due: ``("health", stop_id)`` when an armed domain's health lapsed (it latches and needs a
-        revoke), then ``("lease", motion_id)`` per lapsed lease, earliest first (no latch). A latched gate latches and
-        needs a revoke (arm_api settles the motions); its level is kept for ``revoke``."""
+        revoke), then per motion the earlier of a lapsed lease (``("lease", motion_id)``) and a passed hard deadline
+        (``("deadline", motion_id)``, Ruling B17; on a tie the deadline), earliest first; neither latches. A latched
+        gate latches and needs a revoke (arm_api settles the motions); its level is kept for ``revoke``."""
         actions: List[Tuple[str, str]] = []
-        if not self.latched and not self._health_current(now_ns):
+        if not self.latched and not self.health_current(now_ns):
             self.latched = True
             self.needs_revoke = True
             actions.append(("health", self.next_stop_id("h")))
@@ -316,9 +323,16 @@ class Authority:
         if gate_latched:
             self.latched = True
             self.needs_revoke = True
-        for motion_id, until in sorted(leases.items(), key=lambda item: (item[1], item[0])):
-            if now_ns >= until:
-                actions.append(("lease", motion_id))
+        deadlines = deadlines or {}
+        due: List[Tuple[int, str, str]] = []
+        for motion_id in set(leases) | set(deadlines):
+            passed = [(at, rank, kind) for at, rank, kind in ((deadlines.get(motion_id), 0, "deadline"),
+                                                               (leases.get(motion_id), 1, "lease"))
+                      if at is not None and now_ns >= at]
+            if passed:
+                at, _, kind = min(passed)
+                due.append((at, motion_id, kind))
+        actions.extend((kind, motion_id) for _, motion_id, kind in sorted(due))
         return actions
 
     # ------------------------------------------------------------ rearm
@@ -376,7 +390,7 @@ class Authority:
             return self._superseded(cited, self._latest_revoke)
         if now_ns >= d_adapter:  # 9
             return _refused("DEADLINE")
-        if not self._health_current(now_ns):  # 10
+        if not self.health_current(now_ns):  # 10
             return _refused("HEALTH")
         kind = getattr(system, "kind", None)  # 11
         value = getattr(system, "value", None)

@@ -588,6 +588,66 @@ def test_lease_ok_renew_needs_the_next_sequence():
 
 
 # =============================================================================
+# hard deadline passes (tick, now >= a motion's hard_deadline_ns; Ruling B17)
+# =============================================================================
+
+
+def test_deadline_passed_is_a_deadline_action_and_does_not_latch():
+    a, _ = armed()
+    leases, deadlines = {"m-arm": NOW + 400}, {"m-arm": NOW + 10}
+    assert a.on_tick(NOW + 9, False, leases, deadlines) == []
+    assert a.on_tick(NOW + 10, False, leases, deadlines) == [("deadline", "m-arm")]  # the lease is still alive
+    assert (a.latched, a.needs_revoke, a.control_epoch) == (False, False, 2)
+
+
+def test_deadline_or_lease_the_earlier_fires_and_a_tie_is_the_deadline():
+    a, _ = armed()
+    leases = {"m-a": NOW + 20, "m-b": NOW + 40, "m-c": NOW + 30}
+    deadlines = {"m-a": NOW + 30, "m-b": NOW + 10, "m-c": NOW + 30}
+    assert a.on_tick(NOW + 50, False, leases, deadlines) == [("deadline", "m-b"), ("lease", "m-a"),
+                                                              ("deadline", "m-c")]
+
+
+def test_deadline_comes_after_a_health_lapse_in_one_tick():
+    a, _ = armed()
+    until = a.health_until
+    assert a.on_tick(until, False, {"m-arm": until + 400}, {"m-arm": until}) == [
+        ("health", f"arm-exec:h1:{INST8}"), ("deadline", "m-arm")]
+
+
+def test_on_tick_without_deadlines_is_the_lease_rule():
+    a, _ = armed()
+    assert a.on_tick(NOW + 10, False, {"m-arm": NOW + 10}) == [("lease", "m-arm")]
+    assert a.on_tick(NOW + 10, False, {}, {}) == []
+
+
+def test_deadline_stop_ids_count_from_one():
+    a, _ = armed()
+    assert [a.next_stop_id("d"), a.next_stop_id("d")] == [f"arm-exec:d1:{INST8}", f"arm-exec:d2:{INST8}"]
+
+
+# =============================================================================
+# public helpers the server uses
+# =============================================================================
+
+
+def test_health_current_is_now_below_health_until():
+    a = new_authority()
+    assert not a.health_current(NOW)
+    healthy(a)
+    assert a.health_current(a.health_until - 1) and not a.health_current(a.health_until)
+
+
+def test_superseded_names_the_latest_revoke():
+    a = new_authority()
+    check_error(a.superseded("ev-1"), "REFUSED", "LATCHED")  # no revoke to name
+    do_revoke(a, "rv-1")
+    do_revoke(a, "rv-2")
+    err = check_error(a.superseded("rv-1"), "FENCE_SUPERSEDED")
+    assert err["superseded"] == superseded("rv-1", "rv-2", 2)
+
+
+# =============================================================================
 # arm_api gate observed latched
 # =============================================================================
 

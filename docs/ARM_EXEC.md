@@ -65,7 +65,7 @@ out of date. `versions.yaml` `arm_exec` carries the version `2.0` and a fingerpr
 | `robot_id` | id |
 | `resources` | `["arm","gripper"]` or `["arm"]` |
 | `simulated` | bool |
-| `max_pending` | int, at least 1 |
+| `max_pending` | int, at least 3 |
 | `max_motions` | int, at least 32 |
 | `health_max_ttl_ns` | u64 string, at least 1 |
 | `lease_max_ttl_ns` | u64 string, at least 1 |
@@ -120,8 +120,8 @@ result). A fresh `arm_command` can therefore do nothing positive until the gatew
 then rearm.
 
 Each fence and stop gets its own adapter stop id, which the gate forwards unchanged: `arm-exec:f<fence_seq>:<inst8>`
-(fence), `arm-exec:c<n>:<inst8>` (cancel), `:l<n>:` (lease), `:h<n>:` (health); `<inst8>` is the first 8 characters
-of `backend_instance`. Every stop stops the arm and the gripper.
+(fence), `arm-exec:c<n>:<inst8>` (cancel), `:l<n>:` (lease), `:h<n>:` (health), `:d<n>:` (hard deadline); `<inst8>` is
+the first 8 characters of `backend_instance`. Every stop stops the arm and the gripper.
 
 | Event | Rule |
 |---|---|
@@ -132,11 +132,12 @@ of `backend_instance`. Every stop stops the arm and the gripper.
 | `health` | Binding and `simulated` match. `sequence` above the last (equal with identical content: `{}` again; lower: `REFUSED` `HEALTH`). `issued_at_ns` at most now, now below `valid_until_ns`, and `valid_until_ns` minus now at most `health_max_ttl_ns`, else `REFUSED` `HEALTH`. Sets `health_until`. It never clears a latch. Value `{}` |
 | health lapses (tick, armed, now at least `health_until`) | Health stop; ACTIVE motions `CANCELED` `health_expired`; `latched`, `needs_revoke` |
 | lease lapses (tick, now at least a motion's `lease_until`) | Lease stop; that motion `ABORTED` `lease_expired`; the sibling's ACTIVE motion `CANCELED` `domain_stop`. Not latched |
+| hard deadline passes (tick, now at least a motion's `hard_deadline_ns`) | Deadline stop; that motion `ABORTED` `deadline`; the sibling's ACTIVE motion `CANCELED` `domain_stop`. Not latched. `renew` never moves it; when a lease and the deadline have both passed, the earlier one decides (a tie is the deadline) |
 | gate observed latched (operator estop, latching fault) | `latched`, `needs_revoke`; ACTIVE motions as `arm_api` settles them (`CANCELED` `estop`) |
 | `rearm` | See below |
 
-`max_pending` is the number of kept operation records. The oldest retire records are evicted first; the latest
-revoke and the latest rearm attempt never are. A new retire that would need one of those to go is `REFUSED`
+`max_pending` is the number of kept operation records, at least 3. The oldest retire records are evicted first; the
+latest revoke and the latest rearm attempt never are. A new retire that would need one of those to go is `REFUSED`
 `CAPACITY`. A revoke is never refused for capacity.
 
 ## Dispatch, lookup and renew

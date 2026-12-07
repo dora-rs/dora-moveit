@@ -15,6 +15,7 @@ KEYS = ("protocol", "port", "token", "robot_id", "resources", "simulated", "max_
         "health_max_ttl_ns", "lease_max_ttl_ns")
 RESOURCE_SETS = (["arm", "gripper"], ["arm"])
 MIN_MOTIONS = 32
+MIN_PENDING = 3  # Ruling B18: the latest revoke and the latest rearm attempt are never evicted, a retire needs a third
 
 
 @dataclass(frozen=True)
@@ -84,7 +85,7 @@ def load_arm_exec_config(path: Path, operator_port: int, app_port: Optional[int]
         raise _fail("resources", 'expected ["arm", "gripper"] or ["arm"]')
     if not isinstance(data["simulated"], bool):
         raise _fail("simulated", "expected true or false")
-    max_pending = _int(data, "max_pending", 1)
+    max_pending = _int(data, "max_pending", MIN_PENDING)
     max_motions = _int(data, "max_motions", MIN_MOTIONS)
     health = _ttl(data, "health_max_ttl_ns")
     lease = _ttl(data, "lease_max_ttl_ns")
