@@ -310,3 +310,24 @@ def test_load_schema_strict(tmp_path):
     with pytest.raises(WireError):
         load_schema(p)
 
+
+
+def test_huge_numbers_refused_by_parse():
+    for raw in [b'{"x":1e400}', b'{"x":-1e400}', b'{"x":' + b"9" * 400 + b"}", b"-" + b"9" * 400, b"[1e999]"]:
+        with pytest.raises(WireError):
+            parse_strict(raw)
+    assert parse_strict(b'{"x":' + b"9" * 300 + b"}")["x"] == int("9" * 300)
+
+
+def test_within_never_leaks_overflow():
+    s = _within_schema()
+    big = 10**400
+    for a, b, t in [
+        ({"x": big}, {"x": 1.0}, 1),
+        ({"x": 1.0}, {"x": -big}, 1),
+        ({"x": big}, {"x": big}, 1),
+        ({"x": 1}, {"x": 1}, big),
+        ({"x": float("inf")}, {"x": float("inf")}, 1),
+        ({"x": float("nan")}, {"x": 1.0}, 1),
+    ]:
+        _bad(s, "K", {"a": a, "b": b, "tol": t}, "within")

@@ -14,6 +14,8 @@ Schema vocabulary (a spec is a JSON object that may combine these keys):
   ``min``/``max`` bound the value (``text``: UTF-8 byte length).
 * ``{"checks": [[op, A, B], ...]}``: ``eq``/``lt``/``le`` on dotted paths, and
   ``["within", A, B, T]`` (maps A and B share one key set and every ``|A[k]-B[k]| <= T``).
+
+Integers beyond float range are refused (by ``parse_strict`` and by the arithmetic checks), like NaN and Infinity.
 """
 
 import json
@@ -57,6 +59,15 @@ def _float(text):
     if not math.isfinite(f):
         raise WireError(f"non-finite number {text}")
     return f
+
+
+def _int(text):
+    n = int(text)
+    try:
+        float(n)
+    except OverflowError:
+        raise WireError("integer beyond float range") from None
+    return n
 
 
 def _scan_depth(text: str) -> None:
@@ -112,6 +123,7 @@ def _parse(raw: bytes, limit: Optional[int]) -> Any:
             object_pairs_hook=_pairs,
             parse_constant=_constant,
             parse_float=_float,
+            parse_int=_int,
         )
     except WireError:
         raise
@@ -155,6 +167,13 @@ def u64_str(n: int) -> str:
 
 def _is_num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _finite(v: Any) -> bool:
+    try:
+        return _is_num(v) and math.isfinite(v)
+    except OverflowError:
+        return False
 
 
 def _jeq(a: Any, b: Any) -> bool:
@@ -344,14 +363,18 @@ class Schema:
         _, pa, pb, pt = check
         a, b, t = _lookup(value, pa, path), _lookup(value, pb, path), _lookup(value, pt, path)
         for name, m in ((pa, a), (pb, b)):
-            if not isinstance(m, dict) or not all(_is_num(v) for v in m.values()):
+            if not isinstance(m, dict) or not all(_finite(v) for v in m.values()):
                 raise WireError(f"{path}: check within: {name} is not a map of numbers")
-        if not _is_num(t) or t < 0:
+        if not _finite(t) or t < 0:
             raise WireError(f"{path}: check within: {pt} is not a non-negative number")
         if a.keys() != b.keys():
             raise WireError(f"{path}: check within failed: {pa} and {pb} have different keys")
         for k in a:
-            if abs(a[k] - b[k]) > t:
+            try:
+                far = abs(a[k] - b[k]) > t
+            except OverflowError:
+                raise WireError(f"{path}: check within: {k!r} is beyond float range") from None
+            if far:
                 raise WireError(f"{path}: check within failed at {k!r}: |{pa}-{pb}| > {pt}")
 
     # -- introspection --
