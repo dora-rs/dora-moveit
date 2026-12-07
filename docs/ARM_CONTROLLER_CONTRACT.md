@@ -33,7 +33,8 @@ on, with or without a gripper, and it must stamp (L1 `A9.source_stamps` fails it
 `arm_status` that carries `end_effector` (an unknown key), so an adapter that reports `end_effector` needs a 1.1
 core, and a 1.1 core refuses a stamped message, so an adapter that stamps needs a 1.2 core. A 1.2 core reads 1.0 and
 1.1 messages as before, and a message without the stamp group encodes byte for byte as in 1.1 (apart from
-`contract`). Adapters and core share one environment, so this holds wherever a package pins core 1.2 or later.
+`contract`). Adapters and core share one environment, so this holds wherever a package pins core ≥ this release. "1.1
+consumers keep working" holds for consumers that ignore unknown keys, not for the core's own nodes.
 
 ## Ports
 
@@ -190,7 +191,7 @@ evidence; nor is any receive time taken by a consumer.
 Compatibility. A 1.2 core reads 1.0 and 1.1 messages as before, and a message without the group encodes byte for
 byte as in 1.1 (apart from `contract`). The core's decoders are strict (unknown keys refused), so a **1.1 core
 refuses a stamped message**, as a 1.0 core refuses `end_effector`. An adapter that stamps needs a 1.2 core; adapters
-and core share one environment, so this holds wherever a package pins core 1.2 or later. "1.1 consumers keep
+and core share one environment, so this holds wherever a package pins core ≥ this release. "1.1 consumers keep
 working" holds for consumers that ignore unknown keys, not for the core's own nodes.
 
 Codec: `SourceStamp` and the `source` field of `JointState` and `ArmStatus` in `messages.py`; `Ack.stamp_mono_ns` for

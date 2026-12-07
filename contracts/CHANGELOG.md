@@ -21,7 +21,7 @@
   - Compatibility: a 1.2 core reads 1.0 and 1.1 messages as before, and a message without the group encodes byte for
     byte as in 1.1 (apart from `contract`). The core's decoders are strict (unknown keys refused), so a 1.1 core
     refuses a stamped message, as a 1.0 core refuses `end_effector`. An adapter that stamps needs a 1.2 core;
-    adapters and core share one environment, so this holds wherever a package pins core >= this release. "1.1
+    adapters and core share one environment, so this holds wherever a package pins core ≥ this release. "1.1
     consumers keep working" holds for consumers that ignore unknown keys, not for the core's own nodes.
   - `CONTRACT_VERSION` is `"1.2"`: an adapter built on `SetpointAdapterCore` reports `"1.2"` and must stamp. An
     adapter that reports `"1.1"` or `"1.0"` sends no stamps and stays valid.
