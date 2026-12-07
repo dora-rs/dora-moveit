@@ -86,3 +86,15 @@ def test_stamp_cases_must_fail_a9_and_are_judged_on_the_stop_scenario(tmp_path):
     for f in ("record.jsonl", "truth.jsonl"):
         (tmp_path / "stop" / f).write_text("{}\n")
     assert selftest.judge_case(case, report, tmp_path)["ok"]
+
+
+def test_the_selftest_runs_its_stand_ins_with_a_lossless_probe(tmp_path, monkeypatch):
+    seen = []
+
+    def fake(*a, **kw):
+        seen.append(kw.get("lossless_probe"))
+        raise selftest.UsageError("stop here")
+
+    monkeypatch.setattr(selftest, "run_l1", fake)
+    assert selftest.main(["--work", str(tmp_path), "--case", "good_setpoint"]) == 2
+    assert seen == [True]

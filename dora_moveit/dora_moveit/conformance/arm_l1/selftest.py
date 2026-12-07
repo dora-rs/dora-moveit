@@ -150,7 +150,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         t_case = time.time()
         try:
             report = run_l1(str(STAND_INS[case.mode]), case.mode, REF_ARM, work / case.name, env=case_env(case),
-                            log=lambda s: None, end_effector="gripper" if case.end_effector else None)
+                            log=lambda s: None, end_effector="gripper" if case.end_effector else None,
+                            lossless_probe=True)  # the reference stand-ins, never hardware
         except UsageError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2

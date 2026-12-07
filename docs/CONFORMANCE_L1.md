@@ -16,14 +16,14 @@ dora 1.1.
 ```bash
 .venv/bin/python -m dora_moveit.conformance.arm_l1.run --adapter "<dora node path | python -m module>" \
     --mode setpoint|trajectory --description <arm.yaml> --work DIR [--env K=V ...] [--set K=V ...] [--only <check id prefix>] \
-    [--end-effector gripper] [--confirm-each]
+    [--end-effector gripper] [--confirm-each] [--lossless-probe]
 .venv/bin/python -m dora_moveit.conformance.arm_l1.selftest [--work DIR] [--case NAME ...]
 ```
 
 | Command | What it does |
 |---|---|
-| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)`. `--end-effector gripper`: the adapter drives a gripper; the gripper scenarios run after the mode's and the `E` checks judge them (without it they are SKIP; see "End effector"). `--confirm-each`: see "Running it for a real arm package" |
-| `selftest.py` | Runs `run.py` against the good reference stand-ins (both modes, and the setpoint one with its fake gripper; every check PASS or SKIP) and against each of 12 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 9 minutes |
+| `run.py` | Runs every scenario of the mode (only those `--only` needs), one `dora run` each, then prints one line per check (`PASS\|FAIL\|SKIP <id> <detail>`) and `level: L1 PASS\|FAIL` (followed by `(overridden: K=V)` when `--set` was used). Report: `DIR/report.json`. `--env` is passed to the adapter node only (repeatable). `--set K=V` (repeatable) overrides a contract tolerance (any `ContractDefaults` field, a finite positive number); the report then has `defaults_overridden` (and `failed`, true when a check failed; the exit code follows it) and the level reads `L1 PASS (overridden: arrival_tolerance=0.04)`. `--end-effector gripper`: the adapter drives a gripper; the gripper scenarios run after the mode's and the `E` checks judge them (without it they are SKIP; see "End effector"). `--confirm-each`: see "Running it for a real arm package". `--lossless-probe`: see "The probe's transport" below (refused with `--confirm-each`) |
+| `selftest.py` | Runs `run.py` (with a lossless probe) against the good reference stand-ins (both modes, and the setpoint one with its fake gripper; every check PASS or SKIP) and against each of 12 bad ones (`REF_FAULT`; the check in the table below must FAIL). Prints a table; report `DIR/selftest_report.json`. About 9 minutes |
 
 Examples (the reference stand-ins on the reference arm):
 
@@ -106,6 +106,25 @@ JSON or null>, "raw": <hex, only when the bytes are not JSON>}`; `t` is the prob
 `rx_mono_ns`, the probe's `time.monotonic_ns()` at receipt, and a `sent` line of `stop` has `tx_mono_ns`, its
 `time.monotonic_ns()` just before the send (both read by `A9.source_stamps`). The probe's inputs `arm_joint_state` and
 `arm_status` have a queue of 1000 messages (`PROBE_QUEUE_SIZE`), so a stall of the probe does not drop a message.
+
+### The probe's transport
+
+In dora 1.1 an output reaches a consumer either through the daemon (lossless) or, after a startup handshake, over
+direct zenoh, which drops a message under congestion (`CongestionControl::Drop`). `A9.source_stamps` cannot tell such
+a drop from the adapter skipping a `seq`, so on a loaded host it can FAIL a correct adapter (`seq_gap`). A queue size
+does not prevent it.
+
+- **`--lossless-probe`.** The probe's inputs `arm_joint_state` and `arm_status` also declare `queue_policy:
+  backpressure`. dora then keeps those outputs on the daemon path, and no message is lost. The report records it
+  (`lossless_probe`).
+- **The cost.** On that path a consumer whose queue is full holds the producer: the adapter's `send_output` waits
+  until the probe takes a message, up to 60 s in dora-daemon 1.1, then drops. A real arm's control loop must never
+  wait on a test node.
+- **When it is used.** `--lossless-probe` is only for an adapter that is not hardware (fake, simulated, stand-in), and
+  it is refused together with `--confirm-each`. It is off by default. `dora-moveit-check` (L1 runs only against the
+  `kind: fake` adapter) and `selftest.py` turn it on.
+- **Without it,** on a real arm, a lost message can still show as one `seq_gap`. Run the scenario again before you
+  read it as a fault of the adapter.
 
 ## Scenarios
 

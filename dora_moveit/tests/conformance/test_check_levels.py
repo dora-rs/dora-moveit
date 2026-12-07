@@ -140,3 +140,16 @@ def test_builtin_package_name_checks_like_the_path(tmp_path):
 def test_unknown_builtin_package_is_a_usage_error(tmp_path, capsys):
     assert run.main(["check", "--package", "builtin:nope", "--arm", "ref_arm", "--workspace", str(tmp_path)]) == 2
     assert "known: arm_command, ref_arm" in capsys.readouterr().err
+
+
+def test_the_checks_l1_uses_a_lossless_probe(tmp_path, monkeypatch):
+    # the check runs L1 only against the arm's kind: fake adapter, never hardware
+    seen = []
+
+    def fake_run_l1(command, mode, description, work, env=None, **kwargs):
+        seen.append(kwargs.get("lossless_probe"))
+        return {"failed": False, "level": "L1 PASS", "checks": []}
+
+    monkeypatch.setattr(run, "run_l1", fake_run_l1)
+    run.run_level1([REF], "ref_arm", tmp_path / "ws", tmp_path / "work", {})
+    assert seen == [True]
