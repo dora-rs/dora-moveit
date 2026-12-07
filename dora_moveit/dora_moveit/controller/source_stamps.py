@@ -1,6 +1,8 @@
 """Contract 1.2 source stamps: ``SourceStamper`` (adapter side) and ``SourceTracker`` (consumer side)."""
 
 import dataclasses
+import subprocess
+import sys
 import time
 import uuid
 from typing import Callable, Dict, Optional
@@ -8,19 +10,38 @@ from typing import Callable, Dict, Optional
 from dora_moveit.controller.messages import ArmStatus, ContractError, JointState, SourceStamp, _ident
 
 BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
+MACOS_BOOT_ID_COMMAND = ("sysctl", "-n", "kern.bootsessionuuid")  # macOS has no BOOT_ID_PATH
+_WHERE = f"Linux {BOOT_ID_PATH} or macOS `{' '.join(MACOS_BOOT_ID_COMMAND)}`"
 
 
 def host_boot_id(path: str = BOOT_ID_PATH) -> str:
-    """The stamping host's boot id, stripped. Read once per call; callers cache it."""
+    """The stamping host's boot id, stripped: the file ``path`` (Linux ``/proc/sys/kernel/random/boot_id``); on macOS,
+    where it does not exist, ``sysctl -n kern.bootsessionuuid``. Either value must be an identifier
+    (``[A-Za-z0-9_.:-]``, 1 to 128 characters). Read once per call; callers cache it. ``RuntimeError`` when there is no
+    such value: stamping needs a host boot id."""
     try:
         with open(path, "r", encoding="ascii") as f:
-            value = f.read().strip()
+            value, source = f.read().strip(), path
+    except FileNotFoundError as exc:
+        if sys.platform != "darwin":
+            raise RuntimeError(f"source stamping needs a host boot id ({_WHERE}); {path} does not exist on this "
+                               f"{sys.platform} host") from exc
+        value, source = _macos_boot_id(), " ".join(MACOS_BOOT_ID_COMMAND)
     except (OSError, UnicodeDecodeError) as exc:
         raise RuntimeError(f"cannot read boot id from {path}: {exc}") from exc
     try:
         return _ident(value, "boot_id")
     except ContractError as exc:
-        raise RuntimeError(f"boot id read from {path} is not an identifier: {exc}") from exc
+        raise RuntimeError(f"boot id read from {source} is not an identifier: {exc}") from exc
+
+
+def _macos_boot_id() -> str:
+    cmd = " ".join(MACOS_BOOT_ID_COMMAND)
+    try:
+        out = subprocess.run(list(MACOS_BOOT_ID_COMMAND), capture_output=True, text=True, check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"cannot read boot id with `{cmd}`: {exc}") from exc
+    return out.stdout.strip()
 
 
 class SourceStamper:
@@ -54,8 +75,8 @@ class SourceStamper:
     def stamp_state(self, state: JointState, read_ns: int, uncertainty_ns: int = 0) -> JointState:
         return dataclasses.replace(state, source=self._next("state", read_ns, uncertainty_ns))
 
-    def stamp_status(self, status: ArmStatus, read_ns: int) -> ArmStatus:
-        source = self._next("status", read_ns, 0)
+    def stamp_status(self, status: ArmStatus, read_ns: int, uncertainty_ns: int = 0) -> ArmStatus:
+        source = self._next("status", read_ns, uncertainty_ns)
         stop = status.stop
         if stop is None:
             self._stop_key = None

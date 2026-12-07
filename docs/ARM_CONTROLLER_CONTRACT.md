@@ -181,7 +181,8 @@ Meanings.
   the change, never before it.
 - `seq`: +1 per published message of one port of one `source_instance`, from 1, never reused. Each port
   (`arm_joint_state`, `arm_status`) has its own counter; one `source_instance` per process start.
-- `boot_id`: the stamping host's `/proc/sys/kernel/random/boot_id`, stripped.
+- `boot_id`: the stamping host's `/proc/sys/kernel/random/boot_id`, stripped (on macOS, which has no such file:
+  `sysctl -n kern.bootsessionuuid`). Stamping needs one of the two: without, `SourceStamper` raises `RuntimeError`.
 
 Rules. Within one `source_instance` and port, `seq` rises by exactly 1 and `stamp_mono_ns` never decreases. A lost
 message stays visible as a gap (no renumbering). Rates are unchanged: `arm_joint_state` at least 20 Hz;
