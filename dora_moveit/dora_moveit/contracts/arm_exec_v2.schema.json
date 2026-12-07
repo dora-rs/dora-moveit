@@ -60,7 +60,8 @@
               "STOP_BEFORE_FENCE",
               "MOTION_ACTIVE",
               "GRIPPER_FAULT",
-              "NO_GRIPPER_STATE"
+              "NO_GRIPPER_STATE",
+              "JOINTS_MISSING"
             ]
           }
         }

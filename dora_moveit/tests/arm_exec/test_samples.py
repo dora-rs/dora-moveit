@@ -145,8 +145,9 @@ def test_window_uses_only_the_system_instance():
     s = new_store()
     feed_joints(s, 1, [100, 110, 120], inst="inst-1")
     feed_joints(s, 1, [130, 140], inst="inst-2")
-    assert s.joint_role(100, "inst-2", 10).kind == "ok"  # window of inst-2 alone
-    assert s.joint_role(100, "inst-2", 10).value["first_seq"] == "1"
+    assert s.joint_role(125, "inst-2", 10).kind == "ok"  # window of inst-2 alone
+    assert s.joint_role(125, "inst-2", 10).value["first_seq"] == "1"
+    assert s.joint_role(100, "inst-2", 10).detail == "NEW_INSTANCE"  # inst-1 stamps inside the time window
     assert s.joint_role(100, "inst-1", 10).detail == "NEW_INSTANCE"
 
 
@@ -197,6 +198,34 @@ def test_uncertainty_carried_end_to_end():
     SCHEMA.validate("SystemRole", sr)
     m = s.arrival({"j1": 0.0, "j2": 0.0}, 0.01, 100)
     assert m["sampled_at"]["uncertainty_ns"] == "4"
+
+
+def test_backwards_stamp_is_not_swallowed_by_the_anchor():
+    s = new_store()
+    for seq, ns in [(1, 100), (2, 120), (3, 90), (4, 130), (5, 140), (6, 150), (7, 160)]:
+        s.on_joint_state(js(seq, ns))
+    assert s.joint_role(105, "inst-1", 10) == Verdict("unconfirmed", "STAMP_BACKWARDS", None)
+
+
+def test_early_foreign_instance_inside_the_time_window():
+    s = new_store()
+    s.on_joint_state(js(1, 100, inst="inst-1"))
+    s.on_joint_state(js(1, 110, inst="inst-2"))
+    s.on_joint_state(js(2, 115, inst="inst-2"))
+    feed_joints(s, 2, [120, 130, 140, 150], inst="inst-1")
+    assert s.joint_role(105, "inst-1", 10) == Verdict("unconfirmed", "NEW_INSTANCE", None)
+    assert s.restart_required is True
+
+
+def test_missing_joint_in_window_is_joints_missing():
+    s = new_store()
+    for seq, ns in [(1, 100), (2, 110), (3, 120)]:
+        s.on_joint_state(JointState(1.0, {"arm": ChainState(("j1",), (0.0,), None)}, stamp(seq, ns)))
+    assert s.joint_role(100, "inst-1", 10) == Verdict("unconfirmed", "JOINTS_MISSING", None)
+    s2 = new_store()
+    s2.on_joint_state(js(1, 100))
+    s2.on_joint_state(JointState(1.0, {"arm": ChainState(("j1",), (0.0,), None)}, stamp(2, 110)))
+    assert s2.joint_role(100, "inst-1", 10).detail == "JOINTS_MISSING"  # one sample is enough
 
 
 # ---- system role --------------------------------------------------------

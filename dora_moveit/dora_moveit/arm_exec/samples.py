@@ -204,8 +204,10 @@ class SampleStore:
                     and e.source.source_instance == source_instance)
 
         start = 0
-        for i, e in enumerate(entries):  # anchor: the last good sample before the confirmation
-            if good(e) and e.source.stamp_mono_ns < after_ns:
+        for i, e in enumerate(entries):  # anchor: the last good sample before the confirmation, ahead of the window
+            if good(e):
+                if e.source.stamp_mono_ns >= after_ns:
+                    break  # the window began; a later lower stamp is a backwards break, not an anchor
                 start = i + 1
         region = entries[start:]
         first = next((i for i, e in enumerate(region) if good(e) and e.source.stamp_mono_ns >= after_ns), None)
@@ -216,9 +218,12 @@ class SampleStore:
                 if e.source is not None and e.source.boot_id == self.boot_id:
                     return _unconfirmed("NEW_INSTANCE")  # a stamped sample of another instance only
             return _pending()
-        for e in region[:first]:  # leading messages: foreign-instance stamps predate the window
+        for e in region[:first]:  # leading messages: only foreign stamps before the confirmation are skippable
             if e.detail is not None and e.detail != "NEW_INSTANCE":
                 return _unconfirmed(e.detail)
+            if (e.source is not None and e.source.boot_id == self.boot_id
+                    and e.source.source_instance != source_instance and e.source.stamp_mono_ns >= after_ns):
+                return _unconfirmed("NEW_INSTANCE")
         window = region[first:]
         for n, e in enumerate(window):
             if e.source is not None and e.source.boot_id == self.boot_id \
@@ -226,6 +231,8 @@ class SampleStore:
                 return _unconfirmed("NEW_INSTANCE")
             if n > 0 and e.detail is not None:
                 return _unconfirmed(e.detail)
+        if any(name not in e.positions for e in window for name in self.joint_names):
+            return _unconfirmed("JOINTS_MISSING")  # a sample that lacks a joint proves nothing about it
         if len(window) < 2:
             return _pending()
         start_src, end_src = window[0].source, window[-1].source
@@ -234,9 +241,8 @@ class SampleStore:
         stamps = [e.source.stamp_mono_ns for e in window]
         ranges = {}
         for name in self.joint_names:
-            values = [e.positions[name] for e in window if name in e.positions]
-            if values:
-                ranges[name] = max(values) - min(values)
+            values = [e.positions[name] for e in window]
+            ranges[name] = max(values) - min(values)
         return _ok({"source_id": JOINT_SOURCE_ID, "source_instance": source_instance,
                     "first_seq": u64_str(start_src.seq), "last_seq": u64_str(end_src.seq),
                     "samples": u64_str(len(window)),
