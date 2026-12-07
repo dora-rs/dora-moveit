@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from dora_moveit.arm_exec import ARM_EXEC_CONFIG_ENV, MAX_TOKEN, PROTOCOL
-from dora_moveit.arm_exec.codec import _ID_RE, WireError, parse_strict, u64
+from dora_moveit.arm_exec.codec import _ID_RE, U32_MAX, WireError, parse_strict, u64
 
 KEYS = ("protocol", "port", "token", "robot_id", "resources", "simulated", "max_pending", "max_motions",
         "health_max_ttl_ns", "lease_max_ttl_ns")
@@ -86,7 +86,7 @@ def load_arm_exec_config(path: Path, operator_port: int, app_port: Optional[int]
     if not isinstance(data["simulated"], bool):
         raise _fail("simulated", "expected true or false")
     max_pending = _int(data, "max_pending", MIN_PENDING)
-    max_motions = _int(data, "max_motions", MIN_MOTIONS)
+    max_motions = _int(data, "max_motions", MIN_MOTIONS, U32_MAX)  # Describe.max_motions is a u32
     health = _ttl(data, "health_max_ttl_ns")
     lease = _ttl(data, "lease_max_ttl_ns")
 

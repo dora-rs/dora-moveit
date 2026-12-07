@@ -66,7 +66,7 @@ out of date. `versions.yaml` `arm_exec` carries the version `2.0` and a fingerpr
 | `resources` | `["arm","gripper"]` or `["arm"]` |
 | `simulated` | bool |
 | `max_pending` | int, at least 3 |
-| `max_motions` | int, at least 32 |
+| `max_motions` | int, 32..4294967295 (a u32) |
 | `health_max_ttl_ns` | u64 string, at least 1 |
 | `lease_max_ttl_ns` | u64 string, at least 1 |
 

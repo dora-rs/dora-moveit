@@ -72,7 +72,7 @@ BAD = [
     ("resources", ["gripper"]), ("resources", ["gripper", "arm"]), ("resources", "arm"), ("resources", []),
     ("simulated", 1), ("simulated", "true"),
     ("max_pending", 0), ("max_pending", 2), ("max_pending", "8"), ("max_pending", False),
-    ("max_motions", 31), ("max_motions", 32.5), ("max_motions", "32"),
+    ("max_motions", 31), ("max_motions", 32.5), ("max_motions", "32"), ("max_motions", 4294967296),
     ("health_max_ttl_ns", "0"), ("health_max_ttl_ns", 5), ("health_max_ttl_ns", "07"),
     ("health_max_ttl_ns", "18446744073709551616"),
     ("lease_max_ttl_ns", "0"), ("lease_max_ttl_ns", 5), ("lease_max_ttl_ns", "-1"),
@@ -89,6 +89,11 @@ def test_bad_values_are_refused_with_the_key_named(tmp_path, key, value):
 def test_max_pending_of_three_is_the_least_accepted(tmp_path):
     """Ruling B18: the latest revoke and the latest rearm attempt are never evicted, so a retire needs a third."""
     assert load(tmp_path, max_pending=3).max_pending == 3
+
+
+def test_max_motions_is_at_most_the_u32_describe_reports(tmp_path):
+    """M4: ``Describe.max_motions`` is a u32, so a larger value would make every describe reply schema-invalid."""
+    assert load(tmp_path, max_motions=4294967295).max_motions == 4294967295
 
 
 def test_token_of_8192_bytes_is_accepted(tmp_path):
