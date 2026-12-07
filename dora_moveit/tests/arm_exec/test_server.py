@@ -1153,8 +1153,10 @@ RELATIVE = {"kind": "arm_relative", "dx": 0.0, "dy": 0.0, "dz": 0.01, "frame": "
 @pytest.mark.parametrize("failing", ["send_gripper", "execute"])
 def test_dispatch_whose_driver_call_and_stop_both_raise_latches_the_domain(rig, failing):
     """``send_gripper`` and an arm_relative's ``execute`` may reach the adapter before they raise; when the stop after
-    them raises too, a motion may run with no record, lease or deadline. The domain latches and needs a revoke, so a
-    retry is ``LATCHED`` (never a second motion) until revoke, evidence and rearm prove the domain stopped."""
+    them raises too, a motion may still run although its record is ``ABORTED`` ``failed`` (Ruling B24), with no lease
+    or deadline left to stop it. The domain latches and needs a revoke: a retry of the same dispatch returns that
+    record and a new motion is ``LATCHED`` (never a second motion) until revoke, evidence and rearm prove the domain
+    stopped."""
     rig.arm()
     rig.driver.relative = CartesianPath([HOME, MID], 1.0, "", 0.0)
     params = rig.dispatch_params(grip(0.0) if failing == "send_gripper" else dict(RELATIVE), motion_id="x-1")

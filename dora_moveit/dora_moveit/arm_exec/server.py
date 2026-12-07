@@ -330,8 +330,9 @@ class ArmExecServer:
     def _stop_after_failed_dispatch(self) -> None:
         """The driver call raised, perhaps after the motion reached the adapter (``send_gripper``, an arm_relative's
         ``execute``): stop the domain. When that stop raises too, the domain latches and needs a revoke
-        (``Authority.stop_failed``): a motion may run with no record, lease or deadline, so nothing dispatches again
-        before revoke, evidence and rearm prove the domain stopped. The motions stay ACTIVE."""
+        (``Authority.stop_failed``): a motion may still run although its record is ``ABORTED`` ``failed`` (Ruling
+        B24), with no lease or deadline left to stop it, so nothing dispatches again before revoke, evidence and rearm
+        prove the domain stopped. The motions stay ACTIVE."""
         try:
             self._send_stop(self.authority.next_stop_id("c"))
         except BaseException as exc:
