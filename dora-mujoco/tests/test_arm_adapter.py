@@ -1,4 +1,4 @@
-"""dora-mujoco as a setpoint adapter of the arm controller contract 1.1 (no dora: the node's parts are driven here)."""
+"""dora-mujoco as a setpoint adapter of the arm controller contract 1.2 (no dora: the node's parts are driven here)."""
 
 from __future__ import annotations
 
@@ -694,9 +694,7 @@ def test_sim_state_is_stamped_at_read(node):
 
 def test_sim_status_seq_rises_by_one(node):
     node.tick(1)
-    seqs = [decode_status(_last(node.sent, "arm_status")).source.seq]
     node.feed(_input("stop", encode_request("s1")))  # changes the status: sent
-    seqs.append(decode_status(_last(node.sent, "arm_status")).source.seq)
     n = sum(1 for p, _ in node.sent if p == "arm_status")
     node.feed(_input("control_input", pa.array(np.zeros(4))))  # nothing changes, period not elapsed: not sent
     assert sum(1 for p, _ in node.sent if p == "arm_status") == n
@@ -705,6 +703,7 @@ def test_sim_status_seq_rises_by_one(node):
     seqs = [s.source.seq for s in statuses]
     assert seqs == list(range(1, len(seqs) + 1)) and len(seqs) >= 3
     stop = [s.stop for s in statuses if s.stop is not None]
+    assert stop
     assert all(st.stamp_mono_ns is not None for st in stop)
     stamps = [s.source.stamp_mono_ns for s in statuses]
     assert stamps == sorted(stamps)
