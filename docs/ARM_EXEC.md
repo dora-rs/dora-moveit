@@ -297,8 +297,18 @@ final" collapses to the reply.
   `source_instance` changes after it was first seen, or its boot differs; it stays true for the life of the
   process, and positive ops then answer `BACKEND_UNCONFIRMED` `NEW_INSTANCE`.
 - `state` value (`StateValue`): `{binding, control_epoch, latched, joints: {names, positions, sample}, tool_pose,
-  gripper, gate, motions}`. `sample` is `{source_id, source_instance, seq, sampled_at}` or null. `tool_pose`,
-  `gripper` and `gate` are as in the `arm_api` status (JSON values). `motions` are the ACTIVE records.
+  gripper, gate, motions}`. `motions` are the ACTIVE records; `gate` is the `arm_api` status `gate` object (JSON).
+  Each stamped part carries `sample`, `{source_id, source_instance, seq, sampled_at}` or null:
+  - `joints.sample` is a `JointSample` (`source_id` is `arm_joint_state`).
+  - `tool_pose` is `{position, orientation, frame, age_s, sample}` as in the `arm_api` status: `position` (3
+    numbers, m) and `orientation` (4 numbers, `[x, y, z, w]`) are null before the first joint sample, `frame` is
+    `base`, and `sample` is the joint sample it was computed from (`JointSample`).
+  - `gripper` is null, or `{kind, position, target, id, state, fault, age_s, sample}` as in the `arm_api` status:
+    `kind` is `gripper`, `position` 0..1, `target` 0..1 or null, `id` text or null, `state` one of `idle`,
+    `moving`, `reached`, `blocked`, `failed`, `fault` text or null, and `sample` is the `arm_status` it came from
+    (`StatusSample`, `source_id` `arm_status`).
+  - `age_s` is `arm_api`'s: seconds since the app last received that part by its own receive clock (a duration,
+    never a wall-clock time), or null. `sample` is added to it, not a replacement.
 
 ## Errors
 

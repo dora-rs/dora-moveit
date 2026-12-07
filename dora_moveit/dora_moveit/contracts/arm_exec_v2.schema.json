@@ -728,6 +728,82 @@
       }
     }
   },
+  "GripperState": {
+    "fields": {
+      "age_s": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "min": 0,
+            "type": "number"
+          }
+        ]
+      },
+      "fault": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "text"
+          }
+        ]
+      },
+      "id": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "id"
+          }
+        ]
+      },
+      "kind": {
+        "enum": [
+          "gripper"
+        ]
+      },
+      "position": {
+        "max": 1,
+        "min": 0,
+        "type": "number"
+      },
+      "sample": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "ref": "StatusSample"
+          }
+        ]
+      },
+      "state": {
+        "enum": [
+          "idle",
+          "moving",
+          "reached",
+          "blocked",
+          "failed"
+        ]
+      },
+      "target": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "max": 1,
+            "min": 0,
+            "type": "number"
+          }
+        ]
+      }
+    }
+  },
   "HealthPulse": {
     "checks": [
       [
@@ -803,6 +879,25 @@
       },
       "window_start": {
         "ref": "SourceTime"
+      }
+    }
+  },
+  "JointSample": {
+    "fields": {
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_joint_state"
+        ]
+      },
+      "source_instance": {
+        "type": "id"
       }
     }
   },
@@ -1350,26 +1445,6 @@
       }
     }
   },
-  "Sample": {
-    "fields": {
-      "sampled_at": {
-        "ref": "SourceTime"
-      },
-      "seq": {
-        "min": 1,
-        "type": "u64"
-      },
-      "source_id": {
-        "enum": [
-          "arm_joint_state",
-          "arm_status"
-        ]
-      },
-      "source_instance": {
-        "type": "id"
-      }
-    }
-  },
   "SourceTime": {
     "checks": [
       [
@@ -1403,7 +1478,14 @@
         "type": "json"
       },
       "gripper": {
-        "type": "json"
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "ref": "GripperState"
+          }
+        ]
       },
       "joints": {
         "fields": {
@@ -1425,7 +1507,7 @@
                 "type": "null"
               },
               {
-                "ref": "Sample"
+                "ref": "JointSample"
               }
             ]
           }
@@ -1441,7 +1523,26 @@
         "max": 64
       },
       "tool_pose": {
-        "type": "json"
+        "ref": "ToolPose"
+      }
+    }
+  },
+  "StatusSample": {
+    "fields": {
+      "sampled_at": {
+        "ref": "SourceTime"
+      },
+      "seq": {
+        "min": 1,
+        "type": "u64"
+      },
+      "source_id": {
+        "enum": [
+          "arm_status"
+        ]
+      },
+      "source_instance": {
+        "type": "id"
       }
     }
   },
@@ -1525,6 +1626,64 @@
       "stop_state": {
         "enum": [
           "confirmed"
+        ]
+      }
+    }
+  },
+  "ToolPose": {
+    "fields": {
+      "age_s": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "min": 0,
+            "type": "number"
+          }
+        ]
+      },
+      "frame": {
+        "enum": [
+          "base"
+        ]
+      },
+      "orientation": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "list": {
+              "type": "number"
+            },
+            "max": 4,
+            "min": 4
+          }
+        ]
+      },
+      "position": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "list": {
+              "type": "number"
+            },
+            "max": 3,
+            "min": 3
+          }
+        ]
+      },
+      "sample": {
+        "one_of": [
+          {
+            "type": "null"
+          },
+          {
+            "ref": "JointSample"
+          }
         ]
       }
     }

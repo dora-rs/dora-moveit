@@ -257,13 +257,34 @@ def build():
     add("describe-max-motions-below-32", "Describe", mutated(describe_value(), "max_motions", 31), False)
 
     sample = {"source_id": "arm_joint_state", "source_instance": "adapter", "seq": "5", "sampled_at": st(140)}
-    add("sample", "Sample", sample)
+    status_sample = dict(sample, source_id="arm_status", seq="6")
+    tool_pose = {"position": [0.1, 0.0, 0.5], "orientation": [0.0, 0.0, 0.0, 1.0], "frame": "base", "age_s": 0.04,
+                 "sample": sample}
+    gripper = {"kind": "gripper", "position": 1.0, "target": 1.0, "id": "g-1", "state": "reached", "fault": None,
+               "age_s": 0.1, "sample": status_sample}
+    add("sample", "JointSample", sample)
+    add("sample-wrong-port", "JointSample", mutated(sample, "source_id", "arm_status"), False)
+    add("status-sample", "StatusSample", status_sample)
+    add("status-sample-wrong-port", "StatusSample", sample, False)
+    add("tool-pose", "ToolPose", tool_pose)
+    add("tool-pose-never-received", "ToolPose",
+        {"position": None, "orientation": None, "frame": "base", "age_s": None, "sample": None})
+    add("tool-pose-without-sample", "ToolPose", mutated(tool_pose, "sample", DELETE), False)
+    add("tool-pose-status-sample", "ToolPose", mutated(tool_pose, "sample", status_sample), False)
+    add("gripper-state", "GripperState", gripper)
+    add("gripper-state-unstamped", "GripperState", mutated(gripper, "sample", None))
+    add("gripper-state-bad-state", "GripperState", mutated(gripper, "state", "open"), False)
+    add("gripper-state-joint-sample", "GripperState", mutated(gripper, "sample", sample), False)
     state = {"binding": binding(), "control_epoch": "1", "latched": False,
              "joints": {"names": ["j1", "j2"], "positions": [0.5, -0.25], "sample": sample},
-             "tool_pose": {"position": [0.1, 0.0, 0.5]}, "gripper": None, "gate": {"state": "ok"},
+             "tool_pose": tool_pose, "gripper": gripper, "gate": {"state": "ok"},
              "motions": [record(phase="ACTIVE", reason="executing")]}
     add("state-value", "StateValue", state)
     add("state-value-no-sample", "StateValue", mutated(state, "joints.sample", None))
+    add("state-value-no-gripper", "StateValue", mutated(state, "gripper", None))
+    add("state-value-status-joint-sample", "StateValue", mutated(state, "joints.sample", status_sample), False)
+    add("state-tool-pose-untyped", "StateValue", mutated(state, "tool_pose", 42), False)
+    add("state-gripper-untyped", "StateValue", mutated(state, "gripper", "anything"), False)
     add("state-value-extra-key", "StateValue", mutated(state, "extra", 1), False)
 
     add("error-refused", "ArmError", {"code": "REFUSED", "detail": "LATCHED"})
