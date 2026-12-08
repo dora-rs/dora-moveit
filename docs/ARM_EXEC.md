@@ -136,7 +136,7 @@ the first 8 characters of `backend_instance`. Every stop stops the arm and the g
 | Event | Rule |
 |---|---|
 | `revoke` (new `operation_id`) | `stop_revision` at least the last one, else `FENCE_SUPERSEDED`. `fence_seq` +1, fence stop, every ACTIVE motion `CANCELED` `revoked`, `latched`, `needs_revoke` false (this revoke is the fresh fence a rearm needs), leases dropped. Value: `FenceAck` (`ack_at_ns`: the clock read immediately before the stop is sent; a stop id is unique, so its confirmation cannot precede it) |
-| `retire` (new `operation_id`) | The motion must be known and of `task_id`, else `NOT_FOUND`. A motion finalized by a revoke, or any retire while latched: `FENCE_SUPERSEDED` naming that revoke. `fence_seq` +1. Only if the motion is ACTIVE is there a fence stop: it ends `CANCELED` `retired`, and the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Otherwise no stop and the record just becomes final. Not latched afterwards. Value: `FenceAck` with a retire receipt |
+| `retire` (new `operation_id`) | The motion must be known and of `task_id`, else `NOT_FOUND`. A motion finalized by a revoke, or any retire while latched: `FENCE_SUPERSEDED` naming that revoke (the latest revoke once that one is no longer recorded). `fence_seq` +1. Only if the motion is ACTIVE is there a fence stop: it ends `CANCELED` `retired`, and the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Otherwise no stop and the record just becomes final. Not latched afterwards. Value: `FenceAck` with a retire receipt |
 | same `operation_id` again | Identical params: the original `FenceAck`, unchanged. Different params: `REFUSED` `OPERATION_CONFLICT` |
 | `cancel` | The motion must be ACTIVE (unknown: `NOT_FOUND`; final: `NOT_ACTIVE`). Cancel stop; every ACTIVE motion `CANCELED` `user`. No fence. Value: the record |
 | a stop that raises and is not sent again (a retire's fence stop, the cancel stop, the stop after a `dispatch` whose driver call raised) | No reply (the outcome is unknown); the motions stay ACTIVE; `latched`, `needs_revoke`. Lease, deadline and health stops are not in this row: they are sent again on the next tick |
@@ -147,9 +147,13 @@ the first 8 characters of `backend_instance`. Every stop stops the arm and the g
 | gate observed latched (operator estop, latching fault) | `latched`, `needs_revoke`; ACTIVE motions as `arm_api` settles them (`CANCELED` `estop`) |
 | `rearm` | See below |
 
-`max_pending` is the number of kept operation records, at least 3. The oldest retire records are evicted first; the
-latest revoke and the latest rearm attempt never are. A new retire that would need one of those to go is `REFUSED`
-`CAPACITY`. A revoke is never refused for capacity.
+`max_pending` is the number of kept operation records, at least 3. The oldest record is evicted first, whatever its
+kind; the latest revoke, the latest rearm attempt and the record just added never are. A new retire that would need
+one of those to go is `REFUSED` `CAPACITY`. A revoke is never refused for capacity. (Evicting retires before older
+revokes and attempts lost every new retire once those filled the records: a gateway replays the retire of the motion
+it is settling after that motion's revoke.) Besides the latest revoke and the latest rearm attempt, the newest records
+are kept, so a gateway that replays, after a revoke, the last N retires it sent before it needs `max_pending` of at
+least N + 2.
 
 ## Dispatch, lookup and renew
 

@@ -927,7 +927,7 @@ def test_max_pending_evicts_the_oldest_retire_and_keeps_latest_revoke_and_rearm(
     assert ack["fence_seq"] == "4" and a.fence(3) is None
 
 
-def test_max_pending_evicts_retires_before_an_older_revoke():
+def test_max_pending_evicts_the_oldest_unprotected_record_an_older_revoke_before_a_newer_retire():
     a = new_authority(max_pending=4)
     do_revoke(a, "rv-1", rev=1)
     healthy(a)
@@ -935,14 +935,46 @@ def test_max_pending_evicts_retires_before_an_older_revoke():
     check_rearmed(a.rearm(rearm_params(attempt("a-1"), f2), NOW, GATE_OK, system_ok(f2)))  # rv-1, rv-2, a-1
     m = Motion("m-arm", "task-1", "arm", False)
     check_ack(a.retire(retire_req("rt-1"), NOW, m, Calls().stop), "retire")  # fence 3: 4 records, none goes
-    check_ack(a.retire(retire_req("rt-2"), NOW, m, Calls().stop), "retire")  # fence 4: rt-1 goes, not rv-1
-    assert a.fence(3) is None and a.fence(1) is not None and a.fence(4) is not None
-    check_ack(a.retire(retire_req("rt-3"), NOW, m, Calls().stop), "retire")  # fence 5: rt-2 goes
-    assert a.fence(4) is None and a.fence(1) is not None and a.fence(5) is not None
-    do_revoke(a, "rv-3", rev=1, epoch=2)  # fence 6; the older revokes stay behind the retire rt-3
-    assert a.fence(5) is None and a.fence(1) is not None and a.fence(2) is not None
+    check_ack(a.retire(retire_req("rt-2"), NOW, m, Calls().stop), "retire")  # fence 4: rv-1 goes (oldest)
+    assert a.fence(1) is None and a.fence(3) is not None and a.fence(4) is not None
+    check_ack(a.retire(retire_req("rt-3"), NOW, m, Calls().stop), "retire")  # fence 5: rt-1 goes
+    assert a.fence(3) is None and a.fence(4) is not None and a.fence(5) is not None
+    do_revoke(a, "rv-3", rev=1, epoch=2)  # fence 6: rv-2 is no longer the latest revoke, and the oldest: it goes
+    assert a.fence(2) is None and a.fence(4) is not None and a.fence(5) is not None
     check_error(a.retire(retire_req("rt-4"), NOW, m, Calls().stop), "FENCE_SUPERSEDED")  # latched: not recorded
-    assert [a.fence(n) is not None for n in range(1, 7)] == [True, True, False, False, False, True]
+    assert [a.fence(n) is not None for n in range(1, 7)] == [False, False, False, True, True, True]
+
+
+@pytest.mark.parametrize("max_pending", [3, 16])
+def test_max_pending_keeps_the_latest_retire_through_many_motion_cycles(max_pending):
+    """A gateway settles each executed motion with retire -> revoke -> a replay of that retire -> rearm (found in a
+    gateway's fake-arm end-to-end run). With retires evicted first, the older revokes and rearm attempts filled every
+    record (after 8 cycles at max_pending 16, at once at 3); from then on each new retire was evicted as soon as its
+    revoke landed, and the replay of the retire was answered FENCE_SUPERSEDED (the domain is latched) instead of its
+    acknowledgement."""
+    a, _ = armed(new_authority(max_pending=max_pending))
+    for k in range(1, 21):
+        epoch, rev = a.control_epoch, k + 1
+        m = Motion(f"m-{k}", f"task-{k}", "arm", False)  # the motion had already ended: NO_FENCE_STOP
+        req = retire_req(f"rt-{k}", task=f"task-{k}", motion=f"m-{k}", epoch=epoch)
+        ack = check_ack(a.retire(copy.deepcopy(req), NOW, m, Calls().stop), "retire")
+        f = do_revoke(a, f"rv-{k + 1}", rev=rev, epoch=epoch)
+        assert a.retire(copy.deepcopy(req), NOW, m, Calls().stop) == ack, f"cycle {k}: the retire was evicted"
+        healthy(a, seq=k + 1)
+        att = attempt(f"a-{k + 1}", epoch, epoch + 1, rev, NOW + 100)
+        check_rearmed(a.rearm(rearm_params(att, f), NOW, GATE_OK, system_ok(f)))
+        assert len(a._records) <= max_pending
+
+
+def test_max_pending_evicts_an_older_retire_before_a_newer_revoke():
+    """Kind does not order eviction in either direction: an older retire goes before a newer, no longer latest,
+    revoke."""
+    a, _ = armed(new_authority(max_pending=3))  # rv-1 (fence 1), a-1
+    m = Motion("m-arm", "task-1", "arm", False)
+    check_ack(a.retire(retire_req("rt-1"), NOW, m, Calls().stop), "retire")  # fence 2: 3 records
+    do_revoke(a, "rv-2", rev=1, epoch=2)  # fence 3: rv-1 goes (oldest)
+    do_revoke(a, "rv-3", rev=1, epoch=2)  # fence 4: rt-1 goes (older than rv-2), not rv-2
+    assert [a.fence(n) is not None for n in range(1, 5)] == [False, False, True, True]
 
 
 def test_max_pending_never_evicts_the_retire_just_recorded():

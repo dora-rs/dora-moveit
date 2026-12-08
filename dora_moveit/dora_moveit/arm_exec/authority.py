@@ -160,13 +160,16 @@ class Authority:
         return sum(1 for r in self._records if self._protected(r)) + 1 <= self.config.max_pending
 
     def _evict(self) -> None:
+        """Drop the oldest record that is neither the latest revoke, the latest rearm attempt nor the record just
+        added, whatever its kind, until at most ``max_pending`` are kept. Kind does not order eviction: a gateway
+        replays the retire of the motion it is settling after that motion's revoke, so evicting retires before older
+        revokes and attempts made every new retire go once those filled the records."""
         newest = self._records[-1]
         while len(self._records) > self.config.max_pending:
             candidates = [r for r in self._records if r != newest and not self._protected(r)]
             if not candidates:
                 return  # only the latest revoke, the latest attempt and the newest record are left
-            retires = [r for r in candidates if r[0] == "fence" and self._fences[r[1]].kind == "retire"]
-            victim = (retires or candidates)[0]
+            victim = candidates[0]
             self._records.remove(victim)
             if victim[0] == "fence":
                 info = self._fences.pop(victim[1])
