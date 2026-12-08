@@ -1,5 +1,9 @@
 # Release Notes
 
+## 2026-12-08 — arm_command keeps a gateway's latest retire (arm-exec/2)
+
+`max_pending` now evicts the oldest operation record whatever its kind; the latest revoke, the latest rearm attempt and the record just added are still never evicted. Before, the oldest retire went first and older revokes and rearm attempts were kept. A gateway that settles each executed motion with retire, revoke, a replay of that retire and rearm filled the records with those revokes and attempts (after 8 motions at `max_pending` 16), and from then on each new retire was evicted when its revoke landed: the replay was answered `FENCE_SUPERSEDED` instead of the retire's `FenceAck`. Nothing on the wire changes; `arm_exec` stays 2.0. See "`max_pending`" in `docs/ARM_EXEC.md`.
+
 ## 2026-12-06 — A robot gateway drives the arm: arm-exec/2 (`arm_exec` 2.0)
 
 - **The protocol.** `arm-exec/2` (`arm_exec` 2.0, new) is a token-authenticated loopback UDP protocol. A robot gateway uses it to drive `arm_command` as the only positive authority over one stop domain (the arm and its gripper). Its ops are `describe`, `health`, `dispatch` (the SDK's `Motion`, with `budget_ns` and `valid_until` as a hard deadline, under a lease), `lookup`, `renew`, `cancel`, the fences `retire` and `revoke`, stop `evidence`, `rearm` and `state`. A motion that executed and ended `SUCCEEDED` carries `measured`, the stamped joint or gripper sample that confirms the arrival. The definition is the schema `dora_moveit/contracts/arm_exec_v2.schema.json` plus the test vectors `contracts/test_vectors/arm_exec_v2.json`, each pinned by a `.sha256` file; a gateway copies both byte for byte. See `docs/ARM_EXEC.md`.
