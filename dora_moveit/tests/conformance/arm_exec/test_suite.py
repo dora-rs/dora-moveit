@@ -110,6 +110,44 @@ def test_render_arm_exec_flow(tmp_path):
     assert "arm_status" in app["inputs"]
 
 
+# ------------------------------------------------------------------ step 7 without dora
+
+def test_step_7_retires_its_own_plan_only_move_whatever_step_4_left(monkeypatch):
+    """Step 7 does not lean on step 4 (which fails on an arm whose named poses are all where it starts): it plans the
+    far move without executing it, retires that, and expects NO_FENCE_STOP."""
+    calls = []
+    run = object.__new__(suite._Run)
+    run.binding, run.epoch, run.fence_seq, run.lease_ttl_ns = BINDING, 2, 1, LEASE_TTL_NS
+    run._numbers = iter(range(1, 100))
+    run.idle = run.require_armed = lambda: None
+    run._far_motion = lambda plan_only=False, **kw: (
+        {"kind": "arm_joints", "positions": {"j1": 1.0}, "plan_only": plan_only, "budget_ns": "30000000000",
+         "valid_until": None}, [1.0])
+    run.renew = lambda *args, **kw: None
+    run.k = type("K", (), {"forget": lambda self, mid: None})()
+    run.wait_final = lambda mid, **kw: ({"motion_id": mid, "phase": "SUCCEEDED", "reason": "", "executed": False,
+                                         "plan_only": True}, 0)
+    run.describe = lambda: {"latched": False, "control_epoch": "2"}
+
+    def ok(op, params, what=""):
+        calls.append((op, params))
+        if op == "dispatch":
+            return {}
+        assert op == "retire"
+        return {"request": params, "receipt": {"resource": "arm"}, "fence_seq": "2"}
+
+    def err(op, params, code, detail=None, what=""):
+        calls.append((op, params, code, detail))
+        return {"code": code, "detail": detail}
+    run.ok, run.err = ok, err
+    detail = run.s7_retire()
+    dispatch = calls[0][1]
+    assert calls[0][0] == "dispatch" and dispatch["motion"]["plan_only"] is True
+    assert [c[0] for c in calls[1:3]] == ["retire", "retire"] and calls[1][1]["motion_id"] == dispatch["motion_id"]
+    assert calls[3][0] == "evidence" and calls[3][2:] == ("BACKEND_UNCONFIRMED", "NO_FENCE_STOP")
+    assert "plan only" in detail and run.fence_seq == 2
+
+
 # ------------------------------------------------------------------ step 9a without dora
 
 class _Step9a:

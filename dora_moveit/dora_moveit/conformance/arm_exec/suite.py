@@ -363,7 +363,6 @@ class _Run:
         self.stop_revision = 0
         self.tolerance: Optional[float] = None
         self.pose: Optional[Tuple[str, List[float]]] = None
-        self.planned: Optional[Tuple[str, str]] = None  # step 4's (task_id, motion_id)
         self.moved: Optional[Tuple[str, str]] = None  # step 5's (task_id, motion_id)
         self._numbers = itertools.count(1)
 
@@ -652,7 +651,6 @@ class _Run:
         _require(d <= PLAN_END_TOL_RAD, f"plan.final_joints {plan['final_joints']} are {d:.2e} rad from {name}")
         q = [q0] + [p for _, p in tail]
         _require(still(q), f"the arm moved during a plan-only motion: ranges {_rad(joint_ranges(q))} rad")
-        self.planned = (task, mid)
         return (f"arm_named {name} plan only: SUCCEEDED, executed false, no measured, plan of {plan['points']} points "
                 f"ending {d:.1e} rad from the pose; the arm still")
 
@@ -729,9 +727,17 @@ class _Run:
         return ack
 
     def s7_retire(self) -> str:
-        _require(self.planned is not None, "not run: no plan-only motion from step 4 to retire")
-        task, mid = self.planned
-        ack = self._retire(self._retire_params(self.planned))
+        self.idle()
+        self.require_armed()
+        motion, _ = self._far_motion(plan_only=True)
+        task, mid = self._id("task"), self._id("plan")
+        self.ok("dispatch", self.dispatch_params(motion, task, mid))
+        self.renew(task, mid)
+        rec, _ = self.wait_final(mid)
+        self.k.forget(mid)
+        _require((rec["phase"], rec["executed"], rec.get("plan_only")) == ("SUCCEEDED", False, True),
+                 f"the plan-only far move: {_rec(rec)}, expected SUCCEEDED, executed false")
+        ack = self._retire(self._retire_params((task, mid)))
         d = self.describe()
         _require(d["latched"] is False, "the domain is latched after a retire")
         self.err("evidence", {"binding": self.binding, "control_epoch": str(self.epoch),
