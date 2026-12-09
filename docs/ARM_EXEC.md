@@ -421,10 +421,20 @@ What a gateway (or the SDK) must know beyond the schemas:
 7. An ACTIVE record's `reason` is `planning`, `executing` or `confirming` (an executed motion that `arm_api` ended,
    waiting for its arrival proof).
 8. Settle stop (2.1). To prove the arm still after an executed motion ended, `retire` it once no motion of the
-   stop domain is ACTIVE: the retire's fence stop is sent, and `evidence` after that fence turns positive as after a
-   revoke (`STOP_PENDING` until the adapter confirms the stop and the joint window fills), with no revoke, latch,
-   rearm or new `control_epoch`. While that stop is `issued` the gate holds setpoints, trajectories and gripper
-   commands (`stop_pending`), so hold dispatches to the stop domain until the evidence is in: a sibling motion sent
-   meanwhile can end `stopped`. 2.1 is a behaviour revision of `arm-exec/2` with no wire change (`describe.protocol`
-   and the capabilities are unchanged), so a gateway cannot tell 2.0 from 2.1: it still handles `NO_FENCE_STOP` by
-   revoking, which 2.0 answers after every success and 2.1 only in the cases of the retire row.
+   stop domain is ACTIVE: the retire's fence stop is sent, and `evidence` after that fence turns positive
+   (`STOP_PENDING` until the adapter confirms the stop and the joint window fills), with no revoke, latch, rearm or
+   new `control_epoch`. Until that evidence is in, settle one motion of a stop domain at a time and dispatch nothing
+   to the domain:
+   - while the stop is `issued` the gate drops (never queues) setpoints, trajectories and gripper commands and halts
+     the executor, so an arm motion dispatched meanwhile ends `ABORTED` `execution_failed` and a gripper motion
+     `ABORTED` `refused:stop_pending` (both `executed` true: each then needs its own settle);
+   - an ACTIVE motion in the domain makes that evidence `BACKEND_UNCONFIRMED` `MOTION_ACTIVE`.
+
+   The settle fence is an ordinary fence record and its stop report is not pinned: a fence that later retires
+   evicted (`max_pending`) answers `NOT_FOUND`; a report older than the kept 30 s history is gone and the evidence
+   stays `STOP_PENDING`; and the adapter holds one stop at a time, so a newer fence stop sent before it confirmed
+   this one can leave this one `issued` (`STOP_PENDING`). In each of these cases, and whenever the evidence is not
+   positive within the gateway's own bound, revoke as in 2.0. 2.1 is a behaviour revision of `arm-exec/2` with no
+   wire change (`describe.protocol` and the capabilities are unchanged), so a gateway cannot tell 2.0 from 2.1: it
+   still handles `NO_FENCE_STOP` by revoking, which 2.0 answers after every success and 2.1 only in the cases of the
+   retire row.
