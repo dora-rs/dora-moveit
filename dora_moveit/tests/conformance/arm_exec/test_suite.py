@@ -37,8 +37,8 @@ BINDING = {"robot_id": "conformance.ref_arm", "boot_id": "boot-1", "backend_inst
 
 
 def test_steps_are_in_the_design_order():
-    """Steps 1 to 12 of the Design, with B20's two deadline steps right after the lease lapse (9a, 9b) and 2.1's
-    settle stop right after the retire (7a): 15 steps."""
+    """Steps 1 to 12 of the Design, with B20's two deadline steps right after the lease lapse (9a, 9b) and the
+    settle stop step right after the retire (7a): 15 steps."""
     assert [n for n, _ in STEPS] == ["1", "2", "3", "4", "5", "6", "7", "7a", "8", "9", "9a", "9b", "10", "11",
                                      "12"]
     assert STEP_IDS == ("arm_exec.describe", "arm_exec.revoke_evidence", "arm_exec.rearm_health",

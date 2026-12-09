@@ -365,8 +365,8 @@ def test_retire_active_motion_sends_a_fence_stop_and_does_not_latch():
 
 def test_retire_final_motion_sends_no_stop():
     """Review Focus 4: the arm task already ended while the gripper closes; the retire sends no stop, so the gripper
-    motion continues; the fence is recorded without a stop id (its evidence answers NO_FENCE_STOP, Q1). 2.1: an
-    ACTIVE motion anywhere in the stop domain keeps this 2.0 answer for an executed motion too."""
+    motion continues; the fence is recorded without a stop id (its evidence answers NO_FENCE_STOP, Q1). Settle
+    stop: an ACTIVE motion anywhere in the stop domain keeps this answer for an executed motion too."""
     a, _ = armed()
     calls = Calls()
     arm_motion = Motion("m-arm", "task-1", "arm", active=False)
@@ -380,7 +380,7 @@ def test_retire_final_motion_sends_no_stop():
 
 
 def test_retire_without_the_domain_state_keeps_the_2_0_answer():
-    """A caller that does not say whether the stop domain is idle gets no settle stop (the 2.0 answer)."""
+    """A caller that does not say whether the stop domain is idle gets no settle stop (the earlier answer)."""
     a, _ = armed()
     calls = Calls()
     ack = check_ack(a.retire(retire_req(), NOW, Motion("m-arm", "task-1", "arm", False), calls.stop), "retire")
@@ -388,7 +388,7 @@ def test_retire_without_the_domain_state_keeps_the_2_0_answer():
 
 
 def test_retire_final_executed_motion_in_an_idle_domain_sends_a_settle_stop():
-    """2.1 settle stop: an ended executed motion (SUCCEEDED, ABORTED or CANCELED alike: the authority sees only that
+    """Settle stop: an ended executed motion (SUCCEEDED, ABORTED or CANCELED alike: the authority sees only that
     it ended) and nothing ACTIVE in the stop domain: the retire's fence stop is sent, so its evidence is positive."""
     a, _ = armed()
     calls = Calls()

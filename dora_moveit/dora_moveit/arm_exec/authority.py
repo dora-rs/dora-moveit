@@ -55,12 +55,12 @@ class MotionView(Protocol):
     resource: str
     active: bool
     revoked_by: Optional[int]  # the fence_seq of the revoke that finalized it
-    needs_proof: bool  # executed and not plan only: it may have moved the arm (2.1 settle stop)
+    needs_proof: bool  # executed and not plan only: it may have moved the arm (the settle stop)
 
 
 class FenceInfo(NamedTuple):
     ack: dict  # the FenceAck
-    stop_id: Optional[str]  # None: a retire that sent no stop (Q1; 2.1: plan only, or another motion ACTIVE)
+    stop_id: Optional[str]  # None: a retire that sent no stop (Q1; settle stop: plan only, or another motion ACTIVE)
     kind: str  # "revoke" | "retire"
 
 
@@ -251,9 +251,10 @@ class Authority:
     def retire(self, req: dict, now_ns: int, motion: Optional[MotionView], stop: Callable[[str], None],
                any_active: bool = True) -> dict:
         """Fence one task's motion; never latches. A fence stop when the motion is ACTIVE (the server then ends it
-        ``retired`` and the sibling's ACTIVE motion ``domain_stop``) or, 2.1's settle stop, when it ended after it
+        ``retired`` and the sibling's ACTIVE motion ``domain_stop``) or, the settle stop, when it ended after it
         executed and nothing in the stop domain is ACTIVE (``any_active`` false; the record stays as it is). Any
-        other retire sends no stop, as in 2.0, and so does a caller that does not pass ``any_active``."""
+        other retire sends no stop, as before the settle stop, and so does a caller that does not pass
+        ``any_active``."""
         err = self._scope(req, "eq", True)
         if err is not None:
             return err

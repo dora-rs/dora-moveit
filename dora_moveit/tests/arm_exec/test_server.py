@@ -384,7 +384,7 @@ def test_evidence_after_a_retire_of_a_plan_only_motion_has_no_fence_stop(rig):
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(grip(0.5, plan_only=True)))  # SUCCEEDED at once
     ack = rig.ok("retire", rig.retire_req())
-    assert stops(rig) == [f"arm-exec:f1:{INST8}"]  # no stop: nothing executed (2.1 too)
+    assert stops(rig) == [f"arm-exec:f1:{INST8}"]  # no stop: nothing executed (settle stop too)
     rig.err("evidence", rig.evidence_params(ack["fence_seq"]), "BACKEND_UNCONFIRMED", "NO_FENCE_STOP")
 
 
@@ -629,7 +629,7 @@ def _settle(rig, ack, still):
 
 
 def test_retire_after_success_sends_a_settle_stop_and_its_evidence_is_ok_without_a_revoke(rig):
-    """2.1 settle stop: retiring an executed SUCCEEDED motion in an idle domain sends the retire's fence stop; the
+    """Settle stop: retiring an executed SUCCEEDED motion in an idle domain sends the retire's fence stop; the
     record stays SUCCEEDED with its measured; evidence is positive; no latch, no revoke, the epoch unchanged."""
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(named()))
@@ -682,7 +682,7 @@ def test_retire_after_an_executed_abort_or_cancel_sends_a_settle_stop(rig, end, 
 
 
 def test_retire_of_an_ended_motion_while_a_sibling_is_active_sends_no_stop(rig):
-    """The 2.0 answer stays when the stop domain is not idle: a stop would end the gripper motion domain_stop."""
+    """The earlier answer stays when the stop domain is not idle: a stop would end the gripper motion domain_stop."""
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(named()))
     done = rig.run_to_succeeded()

@@ -19,7 +19,7 @@ from dora_moveit.conformance.arm_l1.scenarios import far_point
 from dora_moveit.description.arm import Chain
 
 # (step, id): the Design's steps 1 to 12, with Ruling B20's two hard-deadline steps right after the lease lapse and
-# 2.1's settle stop right after the retire (7a)
+# the settle stop step right after the retire (7a)
 STEPS: Tuple[Tuple[str, str], ...] = (
     ("1", "arm_exec.describe"),
     ("2", "arm_exec.revoke_evidence"),

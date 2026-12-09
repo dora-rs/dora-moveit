@@ -411,7 +411,7 @@ class ArmExecServer:
                                     any_active=self._any_active())
         if "code" not in ack and self.authority.fence_seq != before:  # a new fence, not a replay
             info = self.authority.fence(u64(ack["fence_seq"]))
-            # the motion was ACTIVE: its fence stop was sent. A settle stop (2.1: an ended executed motion, nothing
+            # the motion was ACTIVE: its fence stop was sent. A settle stop (an ended executed motion, nothing
             # ACTIVE) leaves every record as it is.
             if info is not None and info.stop_id is not None and was_active:
                 self._finalize(motion, "CANCELED", "retired")
