@@ -18,7 +18,8 @@ from dora_moveit.conformance.arm_api.checks import REACH_TOL, STILL_EPS, distanc
 from dora_moveit.conformance.arm_l1.scenarios import far_point
 from dora_moveit.description.arm import Chain
 
-# (step, id): the Design's steps 1 to 12, with Ruling B20's two hard-deadline steps right after the lease lapse
+# (step, id): the Design's steps 1 to 12, with Ruling B20's two hard-deadline steps right after the lease lapse and
+# the settle stop step right after the retire (7a)
 STEPS: Tuple[Tuple[str, str], ...] = (
     ("1", "arm_exec.describe"),
     ("2", "arm_exec.revoke_evidence"),
@@ -27,6 +28,7 @@ STEPS: Tuple[Tuple[str, str], ...] = (
     ("5", "arm_exec.move_measured"),
     ("6", "arm_exec.gripper"),
     ("7", "arm_exec.retire"),
+    ("7a", "arm_exec.settle_after_success"),
     ("8", "arm_exec.cancel"),
     ("9", "arm_exec.lease_lapse"),
     ("9a", "arm_exec.deadline_budget"),

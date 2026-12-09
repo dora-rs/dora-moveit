@@ -55,11 +55,12 @@ class MotionView(Protocol):
     resource: str
     active: bool
     revoked_by: Optional[int]  # the fence_seq of the revoke that finalized it
+    needs_proof: bool  # executed and not plan only: it may have moved the arm (the settle stop)
 
 
 class FenceInfo(NamedTuple):
     ack: dict  # the FenceAck
-    stop_id: Optional[str]  # None: a retire of a motion that was not ACTIVE sent no stop (Q1)
+    stop_id: Optional[str]  # None: a retire that sent no stop (Q1; settle stop: plan only, or another motion ACTIVE)
     kind: str  # "revoke" | "retire"
 
 
@@ -247,9 +248,13 @@ class Authority:
                    "revoked": True}
         return self._record_fence(seq, FenceInfo(self._ack(req, receipt, seq, now_ns), stop_id, "revoke"))
 
-    def retire(self, req: dict, now_ns: int, motion: Optional[MotionView], stop: Callable[[str], None]) -> dict:
-        """Fence one task's motion: a fence stop only if it is ACTIVE (the server then ends it ``retired`` and the
-        sibling's ACTIVE motion ``domain_stop``); never latches."""
+    def retire(self, req: dict, now_ns: int, motion: Optional[MotionView], stop: Callable[[str], None],
+               any_active: bool = True) -> dict:
+        """Fence one task's motion; never latches. A fence stop when the motion is ACTIVE (the server then ends it
+        ``retired`` and the sibling's ACTIVE motion ``domain_stop``) or, the settle stop, when it ended after it
+        executed and nothing in the stop domain is ACTIVE (``any_active`` false; the record stays as it is). Any
+        other retire sends no stop, as before the settle stop, and so does a caller that does not pass
+        ``any_active``."""
         err = self._scope(req, "eq", True)
         if err is not None:
             return err
@@ -267,7 +272,7 @@ class Authority:
         self.fence_seq += 1
         seq = self.fence_seq
         stop_id = None
-        if motion.active:
+        if motion.active or (motion.needs_proof and not any_active):
             stop_id = self._fence_stop_id(seq)
             try:
                 stop(stop_id)
