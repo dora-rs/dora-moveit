@@ -38,12 +38,13 @@ package code and are trusted like the adapter.
 
 ## L1: the adapter against the contract, fake arm (dora)
 
-`--level 1` runs A2's L1 (`arm_l1/run.py`, see `CONFORMANCE_L1.md`) against the arm's `kind: fake` adapter: its
+`--level 1` runs the L1 runner (`arm_l1/run.py`, see `CONFORMANCE_L1.md`) against the arm's `kind: fake` adapter: its
 `module` (as `python -m`) or `path`, `args`, `env` and `mode`, in `<work>/L1`, with a lossless probe
 (`--lossless-probe`: the adapter is a fake, so it may wait for the probe; see "The probe's transport" in
-`CONFORMANCE_L1.md`). `--set` is passed on with A2's meaning. Check ids are L1's `A1.*`–`A9.*`, plus `E1.*`–`E4.*` for an adapter that declares a gripper
+`CONFORMANCE_L1.md`). `--set` is passed on to the L1 runner, with its meaning there. Check ids are L1's `A1.*`–`A9.*`, plus `E1.*`–`E4.*` for an adapter that declares a gripper
 (`end_effector: {kind: gripper}`; SKIP otherwise); the L1 report goes verbatim under `levels.L1`, and L1 counts as PASS
-when no check FAILs (as in A2, a check of the other mode is SKIP). No fake adapter: one `SKIP L1` with the reason.
+when no check FAILs (as in the L1 runner, a check of the other mode is SKIP).
+No fake adapter: one `SKIP L1` with the reason.
 
 L1's `expiry` scenario (`A4.expiry_stop`) streams a step of `v` × (0.3 s + `setpoint_expiry_s` + 0.1 s) + 0.15 rad per joint toward the middle (`v` = the joint's velocity limit; 20 % of the range where there is none), so every joint is still more than 0.1 rad from the target when the check looks, and no further than that is driven; see `CONFORMANCE_L1.md`.
 
@@ -80,7 +81,7 @@ option) and fails its target L2 check. L1's selftest stays `arm_l1/selftest.py`.
 
 `report.json`: `tool, core_commit, core_commit_source, core_version, packages[{name, path, commit}], arm, requested_level, level,
 levels{L0{checks}, L1, L2}, renders{flow: render id}, overrides, work, workspace` (`core_commit_source` is `git` for a checkout, `direct_url` when the core was installed from a git dependency and the commit is the one pip recorded, or null, in which case `core_version` identifies the core; `commit` is null for a package
-that is not a git checkout; a level that was not run is null). `levels.L1` is A2's L1 report plus
+that is not a git checkout; a level that was not run is null). `levels.L1` is the L1 runner's report plus
 `package_adapter`. `levels.L2`: `adapter, package, sim_override, defaults_overridden, flow, render_id, record,
 dora_log, wall_s, exit_code, stopped, checks` (without a usable sim adapter: `skipped, checks`); `renders` also holds
 the L2 flow (`l2_<arm>`).
