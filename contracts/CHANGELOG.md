@@ -1,5 +1,21 @@
 # Interface changes
 
+## 2026-12-08 (arm_exec 2.1)
+
+- **`arm_exec` 2.1**: a behaviour revision of `arm-exec/2` (`docs/ARM_EXEC.md`, the `retire` row and gateway note
+  8). A `retire` of a motion that ended after it executed (`SUCCEEDED`, `ABORTED` or `CANCELED`, `executed` true)
+  now sends the retire's fence stop when no motion of the stop domain is ACTIVE (the settle stop). The record stays
+  as it is; `evidence` after that fence is positive, so a gateway proves the arm still after a success without a
+  revoke, a latch and a rearm. Where 2.0 answered `NO_FENCE_STOP` after every success, 2.1 answers it only for a
+  motion that never executed and for a retire while another motion of the domain is ACTIVE.
+  - No wire change: the schema, the test vectors and their SHA-256, `FenceAck`, `StopEnvelope`, `SystemRole`, the
+    stop id `arm-exec:f<seq>:<inst8>`, `describe.protocol` (`arm-exec/2`) and the capabilities are unchanged. A
+    gateway built for 2.0 works unchanged and gets the positive evidence.
+  - The `arm-exec` conformance suite has 15 steps (was 14): step 7 now retires step 4's plan-only motion (still
+    `NO_FENCE_STOP`), and the new step 7a `arm_exec.settle_after_success` retires step 5's success and asks for
+    positive evidence. Packages re-run `dora-moveit-check arm-exec` when they move their core pin.
+  - Not in this release: the stop watermark for late setpoints (contract 1.3, F-3).
+
 ## 2026-12-06 (arm_exec 2.0)
 
 - **`arm_exec` 2.0** (new): the wire contract of `arm-exec/2` (`docs/ARM_EXEC.md`), the token-authenticated loopback

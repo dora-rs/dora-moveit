@@ -363,6 +363,7 @@ class _Run:
         self.stop_revision = 0
         self.tolerance: Optional[float] = None
         self.pose: Optional[Tuple[str, List[float]]] = None
+        self.planned: Optional[Tuple[str, str]] = None  # step 4's (task_id, motion_id)
         self.moved: Optional[Tuple[str, str]] = None  # step 5's (task_id, motion_id)
         self._numbers = itertools.count(1)
 
@@ -651,6 +652,7 @@ class _Run:
         _require(d <= PLAN_END_TOL_RAD, f"plan.final_joints {plan['final_joints']} are {d:.2e} rad from {name}")
         q = [q0] + [p for _, p in tail]
         _require(still(q), f"the arm moved during a plan-only motion: ranges {_rad(joint_ranges(q))} rad")
+        self.planned = (task, mid)
         return (f"arm_named {name} plan only: SUCCEEDED, executed false, no measured, plan of {plan['points']} points "
                 f"ending {d:.1e} rad from the pose; the arm still")
 
@@ -712,25 +714,54 @@ class _Run:
         return (f"plan-only close: SUCCEEDED at once, not executed; close: SUCCEEDED {m['outcome']} at "
                 f"{m['position']:.3f}, measured from arm_status seq {m['seq']}")
 
-    def s7_retire(self) -> str:
-        _require(self.moved is not None, "not run: no motion from step 5 to retire")
-        task, mid = self.moved
-        params = {"binding": self.binding, "simulated": True, "operation_id": self._id("rt"),
-                  "control_epoch": str(self.epoch), "kind": "retire", "task_id": task, "motion_id": mid}
+    def _retire_params(self, moved: Tuple[str, str]) -> dict:
+        task, mid = moved
+        return {"binding": self.binding, "simulated": True, "operation_id": self._id("rt"),
+                "control_epoch": str(self.epoch), "kind": "retire", "task_id": task, "motion_id": mid}
+
+    def _retire(self, params: dict) -> dict:
         ack = self.ok("retire", params)
-        receipt = ack["receipt"]
-        _require(ack["request"] == params and receipt["resource"] == "arm" and int(ack["fence_seq"]) ==
+        _require(ack["request"] == params and ack["receipt"]["resource"] == "arm" and int(ack["fence_seq"]) ==
                  self.fence_seq + 1, f"retire: {ack}")
         self.fence_seq = int(ack["fence_seq"])
         again = self.ok("retire", params, "the same retire again")
         _require(again == ack, f"the same retire again: {again}, expected the original FenceAck")
+        return ack
+
+    def s7_retire(self) -> str:
+        _require(self.planned is not None, "not run: no plan-only motion from step 4 to retire")
+        task, mid = self.planned
+        ack = self._retire(self._retire_params(self.planned))
         d = self.describe()
         _require(d["latched"] is False, "the domain is latched after a retire")
         self.err("evidence", {"binding": self.binding, "control_epoch": str(self.epoch),
                               "after_fence_seq": ack["fence_seq"], "window_ns": str(EVIDENCE_WINDOW_NS)},
-                 "BACKEND_UNCONFIRMED", "NO_FENCE_STOP", "evidence after the retire of an ended motion")
-        return (f"retire {mid} (task {task}): fence {ack['fence_seq']} with a retire receipt, replayed unchanged; not "
-                f"latched; evidence after it: BACKEND_UNCONFIRMED NO_FENCE_STOP (no stop for an ended motion)")
+                 "BACKEND_UNCONFIRMED", "NO_FENCE_STOP", "evidence after the retire of a plan-only motion")
+        return (f"retire {mid} (task {task}, plan only): fence {ack['fence_seq']} with a retire receipt, replayed "
+                f"unchanged; not latched; evidence after it: BACKEND_UNCONFIRMED NO_FENCE_STOP (nothing executed, "
+                f"so no stop)")
+
+    def s7a_settle_after_success(self) -> str:
+        _require(self.moved is not None, "not run: no motion from step 5 to retire")
+        self.idle()
+        self.require_armed()
+        task, mid = self.moved
+        ended = self.lookup(mid)
+        _require((ended["phase"], ended["executed"]) == ("SUCCEEDED", True) and "measured" in ended,
+                 f"not run: {_rec(ended)}, expected step 5's SUCCEEDED with its measured")
+        t0 = time.monotonic()
+        ack = self._retire(self._retire_params(self.moved))
+        env, _ = self.evidence(ack)
+        settled = time.monotonic() - t0
+        d = self.describe()
+        _require(d["latched"] is False and d["control_epoch"] == str(self.epoch),
+                 f"after the settle stop: latched {d['latched']}, control_epoch {d['control_epoch']} (expected not "
+                 f"latched, {self.epoch})")
+        last = self.lookup(mid)
+        _require(last == ended, f"the record changed after the retire: {_rec(ended)} -> {_rec(last)}")
+        return (f"retire {mid} (task {task}, SUCCEEDED, executed): fence {ack['fence_seq']} with its settle stop "
+                f"{env['roles']['system']['stop_id']}; evidence positive {settled:.2f} s after the retire, no "
+                f"revoke; record unchanged with its measured; not latched, control_epoch {self.epoch}")
 
     def _far_motion(self, plan_only: bool = False, budget_ns: int = MOTION_BUDGET_S * NS,
                     valid_until: Optional[dict] = None) -> Tuple[dict, List[float]]:
@@ -971,7 +1002,8 @@ def _attempt(check_id: str, fn: Callable[[], Union[str, Check]], keeper: Keeper)
 def steps(run: _Run) -> List[Tuple[str, Callable[[], Union[str, Check]]]]:
     """The steps of ``run`` in the order of ``checks.STEPS``."""
     fns = (run.s1_describe, run.s2_revoke_evidence, run.s3_rearm_health, run.s4_plan_only, run.s5_move_measured,
-           run.s6_gripper, run.s7_retire, run.s8_cancel, run.s9_lease_lapse, run.s9a_deadline_budget,
+           run.s6_gripper, run.s7_retire,
+           run.s7a_settle_after_success, run.s8_cancel, run.s9_lease_lapse, run.s9a_deadline_budget,
            run.s9b_deadline_past, run.s10_health_lapse, run.s11_operator_motion, run.s12_operator_estop)
     return list(zip(STEP_IDS, fns))
 

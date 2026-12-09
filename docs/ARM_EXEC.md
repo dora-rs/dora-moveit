@@ -136,7 +136,7 @@ the first 8 characters of `backend_instance`. Every stop stops the arm and the g
 | Event | Rule |
 |---|---|
 | `revoke` (new `operation_id`) | `stop_revision` at least the last one, else `FENCE_SUPERSEDED`. `fence_seq` +1, fence stop, every ACTIVE motion `CANCELED` `revoked`, `latched`, `needs_revoke` false (this revoke is the fresh fence a rearm needs), leases dropped. Value: `FenceAck` (`ack_at_ns`: the clock read immediately before the stop is sent; a stop id is unique, so its confirmation cannot precede it) |
-| `retire` (new `operation_id`) | The motion must be known and of `task_id`, else `NOT_FOUND`. A motion finalized by a revoke, or any retire while latched: `FENCE_SUPERSEDED` naming that revoke (the latest revoke once that one is no longer recorded). `fence_seq` +1. Only if the motion is ACTIVE is there a fence stop: it ends `CANCELED` `retired`, and the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Otherwise no stop and the record just becomes final. Not latched afterwards. Value: `FenceAck` with a retire receipt |
+| `retire` (new `operation_id`) | The motion must be known and of `task_id`, else `NOT_FOUND`. A motion finalized by a revoke, or any retire while latched: `FENCE_SUPERSEDED` naming that revoke (the latest revoke once that one is no longer recorded). `fence_seq` +1. There is a fence stop in two cases. The motion is ACTIVE: it ends `CANCELED` `retired`, and the sibling's ACTIVE motion ends `CANCELED` `domain_stop`. Or (2.1, the settle stop) the motion has ended after it executed (`executed` true: `SUCCEEDED`, `ABORTED` or `CANCELED`) and no motion in the stop domain is ACTIVE: the record stays as it is (a `SUCCEEDED` keeps its `measured`). Otherwise (plan only or never executed, or another motion of the domain ACTIVE) no stop and the record stays final. Not latched afterwards. Value: `FenceAck` with a retire receipt |
 | same `operation_id` again | Identical params: the original `FenceAck`, unchanged. Different params: `REFUSED` `OPERATION_CONFLICT` |
 | `cancel` | The motion must be ACTIVE (unknown: `NOT_FOUND`; final: `NOT_ACTIVE`). Cancel stop; every ACTIVE motion `CANCELED` `user`. No fence. Value: the record |
 | a stop that raises and is not sent again (a retire's fence stop, the cancel stop, the stop after a `dispatch` whose driver call raised) | No reply (the outcome is unknown); the motions stay ACTIVE; `latched`, `needs_revoke`. Lease, deadline and health stops are not in this row: they are sent again on the next tick |
@@ -274,7 +274,8 @@ sequence with identical content answers `{}` again; anything else is `REFUSED` `
 
 The roles are built from the sample store:
 
-- **system:** the stop `arm_command` issued for that fence. A retire whose motion was not active has none:
+- **system:** the stop `arm_command` issued for that fence. A retire that sent no stop has none (since 2.1 only
+  the retire of a motion that never executed, or of an ended motion while another motion of the domain was ACTIVE):
   `BACKEND_UNCONFIRMED` `NO_FENCE_STOP` (the gateway revokes when it needs a proof). The last report of the stop
   in a stamped `arm_status` that continues the stream decides (a repeated or backwards `seq` or stamp, a gap and
   another instance never replace it): `issued` is `STOP_PENDING`; `failed` is `BACKEND_UNCONFIRMED` `STOP_FAILED`;
@@ -419,3 +420,11 @@ What a gateway (or the SDK) must know beyond the schemas:
    until revoke, evidence and rearm.
 7. An ACTIVE record's `reason` is `planning`, `executing` or `confirming` (an executed motion that `arm_api` ended,
    waiting for its arrival proof).
+8. Settle stop (2.1). To prove the arm still after an executed motion ended, `retire` it once no motion of the
+   stop domain is ACTIVE: the retire's fence stop is sent, and `evidence` after that fence turns positive as after a
+   revoke (`STOP_PENDING` until the adapter confirms the stop and the joint window fills), with no revoke, latch,
+   rearm or new `control_epoch`. While that stop is `issued` the gate holds setpoints, trajectories and gripper
+   commands (`stop_pending`), so hold dispatches to the stop domain until the evidence is in: a sibling motion sent
+   meanwhile can end `stopped`. 2.1 is a behaviour revision of `arm-exec/2` with no wire change (`describe.protocol`
+   and the capabilities are unchanged), so a gateway cannot tell 2.0 from 2.1: it still handles `NO_FENCE_STOP` by
+   revoking, which 2.0 answers after every success and 2.1 only in the cases of the retire row.
