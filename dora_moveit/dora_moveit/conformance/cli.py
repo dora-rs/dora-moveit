@@ -12,14 +12,14 @@ Every level up to ``--level`` runs, whatever the one below gave (more to read wh
 reached is the last of an unbroken run of levels with every check PASS.
 
 - L0: static checks, no dora (``arm_check/static_checks.py``).
-- L1: A2's L1 run (``arm_l1/run.py``, ``python -m dora_moveit.conformance.arm_l1.run``) against the arm's ``kind: fake`` adapter (its ``path`` or ``module``, ``args``,
+- L1: the L1 runner (``arm_l1/run.py``, ``python -m dora_moveit.conformance.arm_l1.run``) against the arm's ``kind: fake`` adapter (its ``path`` or ``module``, ``args``,
   ``env`` and ``mode``), in ``<work>/L1``; its report goes verbatim under ``levels.L1``. It counts as PASS when no
   check FAILs (a check of the other mode is SKIP). An adapter that declares a gripper (``end_effector``)
   also gets the end effector checks. No fake adapter: L1 is one SKIP with the reason.
 - L2: the arm's ``kind: sim`` adapter, the core backbone and the core's L2 app in one dataflow
   (``arm_l2/suite.py``), in ``<work>/L2``; six checks. No sim adapter, or a trajectory-mode one: six SKIPs.
 
-``--set`` overrides a contract default for both: L1 judges with it (A2 semantics); L2's executor gets the ones it
+``--set`` overrides a contract default for both: L1 judges with it (as the runner does); L2's executor gets the ones it
 reads and L2 judges with it. Both judge with the contract defaults + ``--set`` only: an adapter's own
 ``tolerances`` go into the executor's env, never into a judge.
 
@@ -33,9 +33,10 @@ is still written.
 runs the arm command interface (the ``arm_command`` app, ``builtin:arm_command``, added when not given) end to end:
 on the arm's sim adapter with both ports on, then on a fake adapter with the app port off (``arm_api/suite.py``).
 It is separate from the levels. Prints one line ``<PASS|FAIL|SKIP> <id> <detail>`` per check, then ``arm_api: PASS``
-(no FAIL) or ``arm_api: FAIL``; exit 0 / 1, 2 for a usage error or dora not found, 130 interrupted. The report is
-``<work>/arm_api/report.json`` (``--work`` defaults to ``<workspace>/conformance/<arm>``); ports not given are free
-loopback ports.
+(no check FAILs and at least one motion check ran) or ``arm_api: FAIL`` (when every motion check is SKIP, a line
+``no motion check ran: ...`` comes first); exit 0 / 1, 2 for a usage error or dora not found, 130 interrupted. The
+report is ``<work>/arm_api/report.json`` (``--work`` defaults to ``<workspace>/conformance/<arm>``); ports not given
+are free loopback ports.
 
     dora-moveit-check arm-exec --package DIR [--package DIR ...] --arm ARM --workspace DIR
                                --health-ttl-ns N --lease-ttl-ns N [--port N] [--operator-port N]
@@ -127,7 +128,7 @@ def _fake_adapter(packages: Sequence[Path], arm: str):
 
 def run_level1(packages: Sequence[Path], arm: str, workspace: Path, work: Path,
                overrides: Dict[str, float]) -> Tuple[dict, List[Check]]:
-    """``(levels.L1, checks for the level)``: the A2 L1 report verbatim, or a SKIP without a fake adapter."""
+    """``(levels.L1, checks for the level)``: the L1 runner's report verbatim, or a SKIP without a fake adapter."""
     found, why = _fake_adapter(packages, arm)
     if found is None:
         return {"skipped": why, "checks": [{"id": "L1", "status": "SKIP", "detail": why}]}, [Check("L1", "SKIP", why)]

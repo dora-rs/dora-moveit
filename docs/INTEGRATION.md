@@ -345,10 +345,10 @@ PASS static.core_untouched <core checkout> unchanged (git status)
 level: none
 ```
 
-The L1 scenarios and checks are A2's: they are
+The L1 scenarios and checks are the L1 runner's: they are
 in [`CONFORMANCE_L1.md`](CONFORMANCE_L1.md).
 
-To run L1 alone, without a manifest, call A2's runner directly:
+To run L1 alone, without a manifest, call the L1 runner directly:
 
 ```bash
 # the adapter as a dora node path
