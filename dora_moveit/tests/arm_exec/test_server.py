@@ -380,11 +380,11 @@ def test_a_newer_revoke_releases_the_older_stop_report(rig):
     assert f"arm-exec:f1:{INST8}" not in rig.server.samples._stops
 
 
-def test_evidence_after_a_retire_of_a_final_motion_has_no_fence_stop(rig):
+def test_evidence_after_a_retire_of_a_plan_only_motion_has_no_fence_stop(rig):
     rig.arm()
     rig.ok("dispatch", rig.dispatch_params(grip(0.5, plan_only=True)))  # SUCCEEDED at once
     ack = rig.ok("retire", rig.retire_req())
-    assert stops(rig) == [f"arm-exec:f1:{INST8}"]  # no stop for a final motion
+    assert stops(rig) == [f"arm-exec:f1:{INST8}"]  # no stop: nothing executed (2.1 too)
     rig.err("evidence", rig.evidence_params(ack["fence_seq"]), "BACKEND_UNCONFIRMED", "NO_FENCE_STOP")
 
 
@@ -617,6 +617,81 @@ def test_retire_active_motion_answers_a_fence_ack_and_cancels_the_sibling_domain
     assert rig.ok("describe", {})["latched"] is False
     assert rig.ok("retire", rig.retire_req()) == ack  # a replay: the original ack, no second stop
     assert stops(rig)[-1] == f"arm-exec:f2:{INST8}" and len(stops(rig)) == 2
+
+
+def _settle(rig, ack, still):
+    """After a settle stop: STOP_PENDING until the adapter confirms it, then positive evidence on that stop."""
+    rig.err("evidence", rig.evidence_params(ack["fence_seq"]), "STOP_PENDING")
+    rig.confirm(ack, still=still)
+    env = rig.ok("evidence", rig.evidence_params(ack["fence_seq"]))
+    assert env["fence"] == ack and env["roles"]["system"]["stop_id"] == f"arm-exec:f{ack['fence_seq']}:{INST8}"
+    return env
+
+
+def test_retire_after_success_sends_a_settle_stop_and_its_evidence_is_ok_without_a_revoke(rig):
+    """2.1 settle stop: retiring an executed SUCCEEDED motion in an idle domain sends the retire's fence stop; the
+    record stays SUCCEEDED with its measured; evidence is positive; no latch, no revoke, the epoch unchanged."""
+    rig.arm()
+    rig.ok("dispatch", rig.dispatch_params(named()))
+    done = rig.run_to_succeeded()
+    assert (done["phase"], done["executed"]) == ("SUCCEEDED", True) and "measured" in done
+    before = len(stops(rig))
+    ack = rig.ok("retire", rig.retire_req())
+    assert stops(rig)[before:] == [f"arm-exec:f2:{INST8}"]
+    assert rig.lookup("m-1") == done
+    assert rig.ok("retire", rig.retire_req()) == ack and len(stops(rig)) == before + 1  # a replay: no second stop
+    _settle(rig, ack, READY)
+    d = rig.ok("describe", {})
+    assert (d["latched"], d["control_epoch"]) == (False, "2")
+    assert rig.lookup("m-1") == done
+
+
+def _executed_aborted(rig):
+    rig.driver.plan_answer = (True, [HOME, MID, READY], "")
+    rig.step(0.05)
+    rig.driver.exec_answer = True
+    rig.step(0.05)
+    off = [READY[0] + 0.05] + READY[1:]
+    for _ in range(6):
+        rig.joints(off)
+        rig.step(0.1)
+    return off
+
+
+def _executed_canceled(rig):
+    rig.driver.plan_answer = (True, [HOME, MID, READY], "")
+    rig.step(0.05)
+    rig.ok("cancel", rig.cancel_params("m-1"))
+    rig.joints(MID)
+    rig.step(0.02)
+    return MID
+
+
+@pytest.mark.parametrize("end, phase", [(_executed_aborted, "ABORTED"), (_executed_canceled, "CANCELED")])
+def test_retire_after_an_executed_abort_or_cancel_sends_a_settle_stop(rig, end, phase):
+    rig.arm()
+    rig.ok("dispatch", rig.dispatch_params(named()))
+    where = end(rig)
+    ended = rig.lookup("m-1")
+    assert (ended["phase"], ended["executed"]) == (phase, True)
+    before = len(stops(rig))
+    ack = rig.ok("retire", rig.retire_req())
+    assert stops(rig)[before:] == [f"arm-exec:f2:{INST8}"]
+    _settle(rig, ack, where)
+    assert rig.lookup("m-1") == ended and rig.ok("describe", {})["latched"] is False
+
+
+def test_retire_of_an_ended_motion_while_a_sibling_is_active_sends_no_stop(rig):
+    """The 2.0 answer stays when the stop domain is not idle: a stop would end the gripper motion domain_stop."""
+    rig.arm()
+    rig.ok("dispatch", rig.dispatch_params(named()))
+    done = rig.run_to_succeeded()
+    rig.ok("dispatch", rig.dispatch_params(grip(0.0), motion_id="g-1", task_id="task-2"))
+    before = len(stops(rig))
+    ack = rig.ok("retire", rig.retire_req())
+    assert len(stops(rig)) == before and rig.server.authority.fence(2).stop_id is None
+    assert rig.lookup("g-1")["phase"] == "ACTIVE" and rig.lookup("m-1") == done
+    rig.err("evidence", rig.evidence_params(ack["fence_seq"]), "BACKEND_UNCONFIRMED", "NO_FENCE_STOP")
 
 
 def test_retire_replay_never_finalizes_a_later_sibling(rig):

@@ -58,6 +58,7 @@ class Motion:  # satisfies authority.MotionView
     resource: str
     active: bool
     revoked_by: Optional[int] = None
+    needs_proof: bool = True  # executed and not plan only
 
 
 class Calls:
@@ -364,17 +365,74 @@ def test_retire_active_motion_sends_a_fence_stop_and_does_not_latch():
 
 def test_retire_final_motion_sends_no_stop():
     """Review Focus 4: the arm task already ended while the gripper closes; the retire sends no stop, so the gripper
-    motion continues; the fence is recorded without a stop id (its evidence answers NO_FENCE_STOP, Q1)."""
+    motion continues; the fence is recorded without a stop id (its evidence answers NO_FENCE_STOP, Q1). 2.1: an
+    ACTIVE motion anywhere in the stop domain keeps this 2.0 answer for an executed motion too."""
     a, _ = armed()
     calls = Calls()
     arm_motion = Motion("m-arm", "task-1", "arm", active=False)
     gripper_motion = Motion("m-grip", "task-2", "gripper", active=True)
-    ack = check_ack(a.retire(retire_req(), NOW, arm_motion, calls.stop), "retire")
+    ack = check_ack(a.retire(retire_req(), NOW, arm_motion, calls.stop, any_active=True), "retire")
     assert calls.log == []  # no stop: the gripper motion continues
     assert gripper_motion.active
     assert a.fence(2) == FenceInfo(ack, None, "retire")
     assert ack["receipt"]["resource"] == "arm" and ack["fence_seq"] == "2"
     assert (a.fence_seq, a.latched, a.needs_revoke) == (2, False, False)
+
+
+def test_retire_without_the_domain_state_keeps_the_2_0_answer():
+    """A caller that does not say whether the stop domain is idle gets no settle stop (the 2.0 answer)."""
+    a, _ = armed()
+    calls = Calls()
+    ack = check_ack(a.retire(retire_req(), NOW, Motion("m-arm", "task-1", "arm", False), calls.stop), "retire")
+    assert calls.log == [] and a.fence(2) == FenceInfo(ack, None, "retire")
+
+
+def test_retire_final_executed_motion_in_an_idle_domain_sends_a_settle_stop():
+    """2.1 settle stop: an ended executed motion (SUCCEEDED, ABORTED or CANCELED alike: the authority sees only that
+    it ended) and nothing ACTIVE in the stop domain: the retire's fence stop is sent, so its evidence is positive."""
+    a, _ = armed()
+    calls = Calls()
+    req = retire_req()
+    ack = check_ack(a.retire(req, NOW + 7, Motion("m-arm", "task-1", "arm", False), calls.stop, any_active=False),
+                    "retire")
+    stop_id = f"arm-exec:f2:{INST8}"
+    assert calls.log == [("stop", stop_id)]
+    assert ack == {"request": req,
+                   "receipt": {"robot_id": "robot-1", "backend_instance": INSTANCE, "control_epoch": "2",
+                               "resource": "arm", "task_id": "task-1", "motion_id": "m-arm", "retired": True},
+                   "fence_seq": "2", "applied_fence_seq": "2", "ack_at_ns": u64_str(NOW + 7)}
+    assert a.fence(2) == FenceInfo(ack, stop_id, "retire")
+    assert (a.fence_seq, a.latched, a.needs_revoke) == (2, False, False)
+    assert a.latest_revoke().ack["fence_seq"] == "1"
+
+
+def test_retire_final_plan_only_motion_sends_no_stop_in_an_idle_domain():
+    """Nothing moved (plan only, or never executed): no settle stop; its evidence stays NO_FENCE_STOP."""
+    a, _ = armed()
+    calls = Calls()
+    motion = Motion("m-arm", "task-1", "arm", False, needs_proof=False)
+    ack = check_ack(a.retire(retire_req(), NOW, motion, calls.stop, any_active=False), "retire")
+    assert calls.log == [] and a.fence(2) == FenceInfo(ack, None, "retire")
+
+
+def test_retire_settle_stop_replay_sends_no_second_stop():
+    a, _ = armed()
+    calls = Calls()
+    motion = Motion("m-arm", "task-1", "arm", False)
+    ack = check_ack(a.retire(retire_req(), NOW, motion, calls.stop, any_active=False), "retire")
+    assert a.retire(retire_req(), NOW + 5, motion, calls.stop, any_active=False) == ack
+    assert calls.log == [("stop", f"arm-exec:f2:{INST8}")] and a.fence_seq == 2
+
+
+def test_retire_whose_settle_stop_raises_latches_and_needs_a_revoke():
+    a, _ = armed()
+
+    def failing_stop(stop_id):
+        raise OSError("driver down")
+
+    with pytest.raises(OSError):
+        a.retire(retire_req(), NOW, Motion("m-arm", "task-1", "arm", False), failing_stop, any_active=False)
+    assert a.latched and a.needs_revoke and a.fence(2) is None
 
 
 def test_retire_after_revoke_is_fence_superseded():
