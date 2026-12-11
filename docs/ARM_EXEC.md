@@ -1,5 +1,9 @@
 # arm-exec/2: the gateway protocol of `arm_command`
 
+> **Experimental / 实验性：** `arm-exec/2` (this protocol, its schema and its test vectors) is a working draft used by an early ARP (Agentic Robot Protocol) prototype. It may change without notice and is not a published ARP specification.
+>
+> `arm-exec/2`（本协议及其 schema 和测试向量）是 ARP（智能体机器人协议）早期原型所用的工作草案，可能随时变更，不是已发布的 ARP 规范。
+
 `arm-exec/2` is a token-authenticated loopback UDP protocol. A robot gateway uses it to drive the `arm_command` app
 of this repo as the only positive authority over one stop domain (the arm and its gripper): it dispatches motions
 under leases and health, fences with `retire` and `revoke`, asks for stop evidence and re-arms. The interface is
