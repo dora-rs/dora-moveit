@@ -47,7 +47,8 @@ from dora_moveit.collision_detection.collision_lib import (
     CollisionObjectType,
     create_sphere,
     create_box,
-    create_cylinder
+    create_cylinder,
+    scene_object_type_error,
 )
 from dora_moveit.config import load_config
 from dora_moveit.controller.state_input import StateInput, description_from_env
@@ -370,6 +371,12 @@ class PlanningSceneOperator:
         
         if action == "add":
             obj_data = command.get("object", {})
+            error = scene_object_type_error(obj_data.get("type", "box"))
+            if error:
+                print(f"[Scene] Cannot add {obj_data.get('name')!r}: {error}")
+                result["error"] = error
+                result["scene_version"] = self.scene_version
+                return result
             obj = SceneObject(
                 name=obj_data.get("name", f"object_{len(self.world_objects)}"),
                 obj_type=obj_data.get("type", "box"),

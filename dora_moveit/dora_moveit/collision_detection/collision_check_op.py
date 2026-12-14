@@ -45,6 +45,7 @@ from dora_moveit.collision_detection.collision_lib import (
     create_box,
     create_cylinder,
     create_sphere,
+    scene_object_type_error,
 )
 from dora_moveit.config import load_config
 
@@ -55,6 +56,9 @@ def parse_object(obj_data: dict) -> CollisionObject:
     """A scene object from its message form, read the same way as by the ``ompl`` planner."""
     name = obj_data["name"]
     kind = obj_data["type"]
+    error = scene_object_type_error(kind)
+    if error:
+        raise ValueError(f"object {name!r}: {error}")
     position = np.asarray(obj_data["position"], dtype=float)
     dims = np.asarray(obj_data["dimensions"], dtype=float).reshape(-1)
     need = _DIMENSIONS.get(kind, 2)
@@ -66,7 +70,9 @@ def parse_object(obj_data: dict) -> CollisionObject:
         return create_sphere(name, position, dims[0])
     if kind == "box":
         return create_box(name, position, dims[:3])
-    return create_cylinder(name, position, dims[0], dims[1])
+    if kind == "cylinder":
+        return create_cylinder(name, position, dims[0], dims[1])
+    raise AssertionError(f"no geometry for scene object type {kind!r}")  # SCENE_OBJECT_TYPES lists one more
 
 
 class CollisionCheckOperator:
