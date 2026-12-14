@@ -32,7 +32,7 @@ from dora import Node
 from dora_moveit.config import load_config
 from dora_moveit.config import is_dual_arm, get_arm_config
 from dora_moveit.controller.state_input import StateInput, description_from_env
-from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
+from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE, SOLVER_TYPES
 from dora_moveit.ik_solver.dls import DLSIKSolver
 from dora_moveit.ik_solver.advanced_ik_solver import TracIKSolver, DifferentialEvolutionIKSolver, IKRequest, IKResult
 
@@ -283,7 +283,12 @@ class IKOperator:
         Args:
             num_joints: Number of joints
             solver_type: "dls" (default), "tracik", "de" (differential evolution), or "simple"
+
+        Raises:
+            ValueError: for any other solver_type; no other solver is used in its place.
         """
+        if solver_type not in SOLVER_TYPES:
+            raise ValueError(f"unsupported IK solver type {solver_type!r} (supported: {', '.join(SOLVER_TYPES)})")
         if solver_type == "dls":
             self.solver = DLSIKSolver()
             print("[IK] Using DLS solver")
@@ -293,9 +298,11 @@ class IKOperator:
         elif solver_type == "de":
             self.solver = DifferentialEvolutionIKSolver()
             print("[IK] Using Differential Evolution solver")
-        else:
+        elif solver_type == "simple":
             self.solver = NumericalIKSolver(num_joints)
             print("[IK] Using simple numerical solver")
+        else:
+            raise AssertionError(f"no solver for IK solver type {solver_type!r}")  # SOLVER_TYPES lists one more
 
         self.solver_type = solver_type
         self.current_joints: Optional[np.ndarray] = None
@@ -386,8 +393,8 @@ def main():
 
     node = Node()
     config = load_config()
-    # Solver selectable via IK_SOLVER_TYPE env (default "dls").
-    # "de" / "simple" use the pure-numpy NumericalIKSolver — no tracikpy needed.
+    # Solver selectable via IK_SOLVER_TYPE env (default "dls"; one of SOLVER_TYPES).
+    # IKOperator refuses any other value, so a wrong one stops the node here, at start.
     solver_type = os.environ.get("IK_SOLVER_TYPE", DEFAULT_SOLVER_TYPE)
     ik_op = IKOperator(num_joints=config.NUM_JOINTS, solver_type=solver_type)
     description = description_from_env()
