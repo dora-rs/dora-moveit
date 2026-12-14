@@ -44,7 +44,8 @@ from dora_moveit.collision_detection.collision_lib import (
     CollisionObject,
     create_sphere,
     create_box,
-    create_cylinder
+    create_cylinder,
+    scene_object_type_error,
 )
 from dora_moveit.collision_detection.arm_model import ArmCollisionModel
 from dora_moveit.config import load_config
@@ -577,12 +578,15 @@ class PlannerOperator:
             scene_version = update_data.get("version", 0)
             if scene_version <= self.last_scene_version:
                 return  # Already processed this version
-            self.last_scene_version = scene_version
 
-            # Full scene sync - clear and rebuild
+            # Full scene sync: every object is read before the scene changes, so a broadcast with an object
+            # that cannot be read is refused whole and the previous obstacles and version stay
+            objects = [self._parse_obstacle(obj_data) for obj_data in update_data.get("world_objects", [])]
             self.planner.clear_obstacles()
-            for obj_data in update_data.get("world_objects", []):
-                self._add_obstacle_from_data(obj_data)
+            for obj in objects:
+                self.planner.add_obstacle(obj)
+                print(f"[Planner] Added obstacle: {obj.name}")
+            self.last_scene_version = scene_version
             return
 
         # Otherwise handle as single object command
@@ -590,7 +594,9 @@ class PlannerOperator:
 
         if action == "add":
             if "object" in update_data:
-                self._add_obstacle_from_data(update_data["object"])
+                obj = self._parse_obstacle(update_data["object"])
+                self.planner.add_obstacle(obj)
+                print(f"[Planner] Added obstacle: {obj.name}")
         elif action == "remove":
             self.planner.collision_checker.remove_environment_object(update_data["name"])
             print(f"[Planner] Removed obstacle: {update_data['name']}")
@@ -598,17 +604,20 @@ class PlannerOperator:
             self.planner.clear_obstacles()
             print("[Planner] Cleared all obstacles")
 
-    def _add_obstacle_from_data(self, obj_data: dict):
-        """Helper to add an obstacle from object data dictionary"""
-        if obj_data["type"] == "sphere":
-            obj = create_sphere(obj_data["name"], np.array(obj_data["position"]), obj_data["dimensions"][0])
-        elif obj_data["type"] == "box":
-            obj = create_box(obj_data["name"], np.array(obj_data["position"]), np.array(obj_data["dimensions"]))
-        else:
-            obj = create_cylinder(obj_data["name"], np.array(obj_data["position"]),
-                                  obj_data["dimensions"][0], obj_data["dimensions"][1])
-        self.planner.add_obstacle(obj)
-        print(f"[Planner] Added obstacle: {obj_data['name']}")
+    def _parse_obstacle(self, obj_data: dict) -> CollisionObject:
+        """An obstacle from its message form; raises ValueError for a type that is not a scene object type."""
+        kind = obj_data["type"]
+        error = scene_object_type_error(kind)
+        if error:
+            raise ValueError(f"object {obj_data['name']!r}: {error}")
+        if kind == "sphere":
+            return create_sphere(obj_data["name"], np.array(obj_data["position"]), obj_data["dimensions"][0])
+        if kind == "box":
+            return create_box(obj_data["name"], np.array(obj_data["position"]), np.array(obj_data["dimensions"]))
+        if kind == "cylinder":
+            return create_cylinder(obj_data["name"], np.array(obj_data["position"]),
+                                   obj_data["dimensions"][0], obj_data["dimensions"][1])
+        raise AssertionError(f"no geometry for scene object type {kind!r}")  # SCENE_OBJECT_TYPES lists one more
 
 
 def main():

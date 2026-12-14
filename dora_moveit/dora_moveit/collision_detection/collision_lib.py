@@ -33,6 +33,18 @@ class CollisionObjectType(Enum):
     CAPSULE = "capsule"
 
 
+# The object types a planning scene may hold. Every reader of a scene object refuses any other type, so an object
+# is never checked as a shape it is not. CAPSULE has no scene geometry and is not one of them.
+SCENE_OBJECT_TYPES = ("box", "cylinder", "sphere")
+
+
+def scene_object_type_error(kind) -> Optional[str]:
+    """The refusal message for a scene object of type ``kind``; None when the type is supported."""
+    if kind in SCENE_OBJECT_TYPES:
+        return None
+    return f"unsupported object type {kind!r} (supported: {', '.join(SCENE_OBJECT_TYPES)})"
+
+
 @dataclass
 class CollisionObject:
     """Represents a collision object in the scene"""
