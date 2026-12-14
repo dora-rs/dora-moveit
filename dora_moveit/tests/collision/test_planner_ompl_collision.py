@@ -71,6 +71,18 @@ def test_path_runs_from_start_to_goal(arm_op, planner):
         assert op.planner.is_motion_valid(start, traj[1]), seed
 
 
+@pytest.mark.parametrize("planner", ["rrt_star", "prm", "no_such_planner"])
+def test_unsupported_planner_refused(arm_op, monkeypatch, planner):
+    ran = []
+    for name in ("plan_rrt", "plan_rrt_connect"):
+        real = getattr(arm_op.planner, name)
+        monkeypatch.setattr(arm_op.planner, name, lambda req, real=real, name=name: (ran.append(name), real(req))[1])
+    traj, status = arm_op.process_plan_request(request(home(arm_op), GOAL, planner=planner))
+    assert ran == []  # no other algorithm runs in its place
+    assert not status["success"] and not traj
+    assert status["message"] == f"unsupported planner '{planner}' (supported: rrt, rrt_connect)"
+
+
 def test_goal_in_collision_refused(arm_op):
     add(arm_op, AT_GOAL)
     traj, status = arm_op.process_plan_request(request(home(arm_op), GOAL))
