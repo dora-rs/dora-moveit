@@ -3,11 +3,13 @@
 import json
 
 import numpy as np
+import pytest
 
 from dora_moveit.config import load_config
 from dora_moveit.ik_solver import DEFAULT_SOLVER_TYPE
+from dora_moveit.ik_solver.advanced_ik_solver import DifferentialEvolutionIKSolver, TracIKSolver
 from dora_moveit.ik_solver.dls import DLSIKSolver
-from dora_moveit.ik_solver.ik_op import IKOperator, _json_default
+from dora_moveit.ik_solver.ik_op import IKOperator, NumericalIKSolver, _json_default
 
 from .test_dls import SEEDS, angle
 
@@ -21,6 +23,22 @@ def _fk(op, q):
 def test_default_solver_is_dls(six_joint_description_env):
     assert DEFAULT_SOLVER_TYPE == "dls"
     assert isinstance(IKOperator(num_joints=6).solver, DLSIKSolver)
+
+
+@pytest.mark.parametrize("solver_type, solver_class", [
+    ("dls", DLSIKSolver), ("tracik", TracIKSolver), ("de", DifferentialEvolutionIKSolver),
+    ("simple", NumericalIKSolver),
+])
+def test_each_solver_type_builds_its_solver(six_joint_description_env, solver_type, solver_class):
+    assert type(IKOperator(num_joints=6, solver_type=solver_type).solver) is solver_class
+
+
+@pytest.mark.parametrize("solver_type", ["DLS", "trac_ik", "no_such_solver", ""])
+def test_unsupported_solver_type_refused(six_joint_description_env, solver_type):
+    # a wrong IK_SOLVER_TYPE stops the IK node at start; it never runs another solver in its place
+    with pytest.raises(ValueError) as exc:
+        IKOperator(num_joints=6, solver_type=solver_type)
+    assert str(exc.value) == f"unsupported IK solver type {solver_type!r} (supported: dls, tracik, de, simple)"
 
 
 def test_position_only_request_holds_seed_orientation(six_joint_description_env):
