@@ -916,7 +916,9 @@ class MoveGroup(GripperRequests):
     # ==================== Planner config ==================== #
 
     def set_planner_id(self, planner_id):
-        """Set planning algorithm ('rrt_connect', 'rrt_star', 'rrt', 'prm')."""
+        """Set planning algorithm for the ompl planner: 'rrt_connect' (default) or 'rrt'.
+
+        The planner refuses any other name: the plan fails with "unsupported planner"."""
         self._planner_id = planner_id
 
     def set_planning_time(self, seconds):

@@ -4,12 +4,12 @@ OMPL Motion Planner Operator for Dora-MoveIt
 ============================================
 
 Motion planning operator using OMPL-like algorithms with integrated
-collision checking. Supports multiple planning algorithms:
+collision checking. Supports two planning algorithms, chosen by the request's ``planner``:
 
-- RRT (Rapidly-exploring Random Trees)
-- RRT-Connect
-- PRM (Probabilistic Roadmap)
-- RRT* (Optimal RRT)
+- ``rrt_connect``: RRT-Connect (the default)
+- ``rrt``: RRT (Rapidly-exploring Random Trees)
+
+Any other ``planner`` is refused with a failed plan_status; no other algorithm runs in its place.
 
 The planner checks the arm against the planning scene objects and against itself with the
 collision spheres built from the arm description (arm_model.py). PLANNER_COLLISION=off
@@ -55,8 +55,6 @@ class PlannerType(Enum):
     """Available planning algorithms"""
     RRT = "rrt"
     RRT_CONNECT = "rrt_connect"
-    RRT_STAR = "rrt_star"
-    PRM = "prm"
 
 
 @dataclass
@@ -472,8 +470,10 @@ class OMPLPlanner:
         try:
             if request.planner_type == PlannerType.RRT:
                 result = self.plan_rrt(request)
+            elif request.planner_type == PlannerType.RRT_CONNECT:
+                result = self.plan_rrt_connect(request)
             else:
-                result = self.plan_rrt_connect(request)  # RRT-Connect is the default
+                raise ValueError(f"no algorithm for planner {request.planner_type.value!r}")
         finally:
             self._ignore_pairs = frozenset()
             self._relaxed_env = frozenset()
@@ -511,7 +511,13 @@ class PlannerOperator:
         
         start_config = np.array(request_data["start"])
         goal_config = np.array(request_data["goal"])
-        planner_type = PlannerType(request_data.get("planner", "rrt_connect"))
+        planner_name = request_data.get("planner", "rrt_connect")
+        if planner_name not in {p.value for p in PlannerType}:
+            supported = ", ".join(sorted(p.value for p in PlannerType))
+            message = f"unsupported planner {planner_name!r} (supported: {supported})"
+            print(f"\n[Plan #{self.plan_count}] FAILED: {message}")
+            return [], error_status(self.plan_count, message)
+        planner_type = PlannerType(planner_name)
         max_time = request_data.get("max_time", 5.0)
         dual_mode = request_data.get("mode") == "dual_arm"
 
